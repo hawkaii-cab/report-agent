@@ -1,0 +1,66 @@
+// M3 — AI.FORECAST (built-in TimesFM) projection + expected-range grounding.
+// One AI.FORECAST call forecasts all 7 headline series from the IST-day history that
+// ENDS the day before reportDate. The horizon-1 point (reportDate itself) is the
+// expected-range backtest — "was the actual inside its predicted band?"; horizon
+// 2..8 are the forward 7-day projection. No CREATE MODEL, no connection — built-in.
+const { query, addDays } = require('./lib');
+
+// Each headline series as (sid, dt, v) — one daily value per IST day, full history.
+// sid matches the report modules' / render.js's seriesKey.
+const SERIES_UNION = `
+  SELECT 'total_collection' sid, istDate dt, SUM(amount) v
+    FROM \`bwi-cabswalle.reporting.v_collection_daily\` GROUP BY istDate
+  UNION ALL SELECT 'subscription_revenue', istDate, revenue
+    FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
+  UNION ALL SELECT 'booking_revenue', istDate, booking_revenue
+    FROM \`bwi-cabswalle.reporting.v_booking_daily\`
+  UNION ALL SELECT 'suvidha_revenue', istDate, SUM(net_revenue) v
+    FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
+  UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
+    FROM \`bwi-cabswalle.reporting.v_users_daily\`
+  UNION ALL SELECT 'active_users_daily', istDate, active_drivers
+    FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
+  UNION ALL SELECT 'wallet_consumption', istDate, SUM(amount) v
+    FROM \`bwi-cabswalle.reporting.v_consumption_daily\` GROUP BY istDate`;
+
+const HISTORY_DAYS = 90;   // context window fed to TimesFM
+const HORIZON = 4;         // reportDate (grounding) + 3 forward days
+const CONFIDENCE = 0.95;   // 95% prediction interval — conservative, few false alarms
+
+// Forecast every headline series. Returns:
+//   grounding: { seriesKey: { low, high, expected } }    — the band for reportDate
+//   forecast:  { seriesKey: [ { pointDate, value, low, high } x7 ] } — reportDate+1..+7
+async function buildForecast(reportDate) {
+  const start = addDays(reportDate, -HISTORY_DAYS);
+  const rows = await query(
+    `SELECT sid, CAST(DATE(forecast_timestamp) AS STRING) AS dt,
+            forecast_value AS v, prediction_interval_lower_bound AS lo,
+            prediction_interval_upper_bound AS hi
+     FROM AI.FORECAST(
+       (SELECT sid, dt, v FROM (${SERIES_UNION})
+        WHERE dt BETWEEN DATE(@start) AND DATE_SUB(DATE(@d), INTERVAL 1 DAY)),
+       data_col => 'v', timestamp_col => 'dt', id_cols => ['sid'],
+       horizon => ${HORIZON}, confidence_level => ${CONFIDENCE})
+     ORDER BY sid, dt`,
+    { start, d: reportDate }
+  );
+
+  const grounding = {};
+  const forecast = {};
+  for (const r of rows) {
+    // every headline series here is non-negative — clamp the band floor at 0 so a
+    // wide 95% interval can't imply negative revenue / negative onboardings.
+    const v = Number(r.v);
+    const lo = Math.max(0, Number(r.lo));
+    const hi = Number(r.hi);
+    if (r.dt === reportDate) {
+      grounding[r.sid] = { low: lo, high: hi, expected: v };
+    } else if (r.dt > reportDate) {
+      (forecast[r.sid] = forecast[r.sid] || []).push(
+        { pointDate: r.dt, value: v, low: lo, high: hi });
+    }
+  }
+  return { grounding, forecast };
+}
+
+module.exports = { buildForecast };

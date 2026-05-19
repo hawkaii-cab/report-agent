@@ -1,0 +1,339 @@
+// M2 — render the daily executive PDF from reporting.ReportMetrics / ReportTimeseries.
+// The rollup (reports/run.js) computes every number; this module only lays them out.
+//   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
+// Output: ./out/report-<date>.pdf
+const fs = require('fs');
+const path = require('path');
+const pdfmake = require('pdfmake');
+const { query, yesterdayIST } = require('../reports/lib');
+const { areaChart, barChart, stackedAreaChart } = require('./charts');
+
+// --- fonts: Roboto TTFs ship inside the pdfmake package; carry the ₹ glyph ---
+const FONT_DIR = path.join(path.dirname(require.resolve('pdfmake/package.json')), 'fonts', 'Roboto');
+pdfmake.setFonts({
+  Roboto: {
+    normal: path.join(FONT_DIR, 'Roboto-Regular.ttf'),
+    bold: path.join(FONT_DIR, 'Roboto-Medium.ttf'),
+    italics: path.join(FONT_DIR, 'Roboto-Italic.ttf'),
+    bolditalics: path.join(FONT_DIR, 'Roboto-MediumItalic.ttf'),
+  },
+});
+pdfmake.setLocalAccessPolicy((p) => p.startsWith(FONT_DIR)); // fonts only
+pdfmake.setUrlAccessPolicy(() => false);                     // no external fetches
+
+const BRAND = '#2563eb';
+const INK = '#1f2937';
+const MUTED = '#6b7280';
+const UP = '#16a34a';
+const DOWN = '#dc2626';
+const CARD = '#f4f6f9';
+const ALERT = '#d97706'; // metric outside its AI.FORECAST expected range
+
+// Report layout order. `color` is the section accent; the chart is a stacked-area
+// composition when `components` is set (its category series, bottom->top of stack),
+// otherwise a single-series chart of `series` in the section colour — `chartType`
+// 'area' for revenue trends, 'bar' for daily counts.
+const SECTIONS = [
+  { name: 'collection',   title: 'Collection',           series: 'total_collection',     color: '#2563eb',
+    components: ['subscription_collection', 'wallet_collection', 'suvidha_collected'] },
+  { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
+    components: ['new_user_subscription', 'old_user_subscription'] },
+  { name: 'booking',      title: 'Booking Revenue',      series: 'booking_revenue',      color: '#0891b2', chartType: 'area' },
+  { name: 'suvidha',      title: 'Suvidha Revenue',      series: 'suvidha_revenue',      color: '#ea580c',
+    components: ['taxes_permit_puc_revenue', 'challan_revenue'] },
+  { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a', chartType: 'bar' },
+  { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'bar',
+    seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
+  { name: 'consumption',  title: 'Consumption',          series: 'wallet_consumption',   color: '#4f46e5',
+    components: ['booking_consumption', 'suvidha_consumption', 'others_consumption'] },
+];
+
+// Stacked-composition band colours, applied in component order.
+const COMPONENT_PALETTE = ['#2563eb', '#f59e0b', '#10b981'];
+
+const sectionColor = (reportName) =>
+  (SECTIONS.find((s) => s.name === reportName) || {}).color || BRAND;
+
+// --- formatting ---
+
+const num = (v) => Math.round(Number(v) || 0).toLocaleString('en-IN');
+const fmtValue = (v, unit) => (unit === 'inr' ? '₹' : '') + num(v);
+
+// { text, color } for a percent delta; em-dash when there is no baseline.
+function deltaText(pct) {
+  if (pct == null) return { text: '— ', color: MUTED };
+  const p = Number(pct);
+  return { text: `${p >= 0 ? '+' : ''}${p.toFixed(1)}% vs prev day`, color: p >= 0 ? UP : DOWN };
+}
+
+// { text, color } for the AI.FORECAST expected-range verdict, or null when the metric
+// has no forecast grounding (e.g. the windowed active-users headlines).
+function rangeText(m) {
+  if (m.expectedLow == null || m.expectedHigh == null) return null;
+  const band = `${fmtValue(m.expectedLow, m.unit)}–${fmtValue(m.expectedHigh, m.unit)}`;
+  return m.inRange
+    ? { text: `within expected ${band}`, color: MUTED }
+    : { text: `OUTSIDE expected ${band}`, color: ALERT };
+}
+
+function prettyDate(dateStr) {
+  return new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+// --- data ---
+
+async function fetchData(reportDate) {
+  const metrics = await query(
+    'SELECT reportName, section, metricKey, metricLabel, value, priorValue, pctDelta, ' +
+    'unit, insightText, expectedLow, expectedHigh, inRange ' +
+    'FROM `bwi-cabswalle.reporting.ReportMetrics` WHERE reportDate = DATE(@d) ' +
+    'ORDER BY reportName, section, metricKey',
+    { d: reportDate }
+  );
+  const series = await query(
+    'SELECT reportName, seriesKey, CAST(pointDate AS STRING) AS pointDate, value, ' +
+    'kind, lowerBound, upperBound ' +
+    'FROM `bwi-cabswalle.reporting.ReportTimeseries` WHERE reportDate = DATE(@d) ORDER BY pointDate',
+    { d: reportDate }
+  );
+  return { metrics, series };
+}
+
+// --- pdf building blocks ---
+
+// A KPI card: label / big value / delta — used in the cover grid.
+function kpiCard(m) {
+  const d = deltaText(m.pctDelta);
+  return {
+    stack: [
+      { text: m.metricLabel.toUpperCase(), fontSize: 7, bold: true,
+        color: sectionColor(m.reportName), characterSpacing: 0.4 },
+      { text: fmtValue(m.value, m.unit), fontSize: 15, bold: true, color: INK, margin: [0, 3, 0, 1] },
+      { text: d.text.replace(' vs prev day', ''), fontSize: 8, color: d.color },
+    ],
+    fillColor: CARD,
+    margin: [8, 8, 8, 8],
+  };
+}
+
+// The cover grid of headline KPIs, 4 per row (white gutters between cards).
+function kpiGrid(cards) {
+  const rows = [];
+  for (let i = 0; i < cards.length; i += 4) {
+    const row = cards.slice(i, i + 4).map(kpiCard);
+    while (row.length < 4) row.push({ text: '', border: [false, false, false, false] });
+    rows.push(row);
+  }
+  return {
+    table: { widths: ['*', '*', '*', '*'], body: rows },
+    layout: {
+      hLineWidth: () => 4, vLineWidth: () => 4,
+      hLineColor: () => 'white', vLineColor: () => 'white',
+      paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 0, paddingBottom: () => 0,
+    },
+    margin: [0, 0, 0, 0],
+  };
+}
+
+// One report section: heading, headline number(s), breakdown table, trend chart,
+// insight. `seriesRows` = every ReportTimeseries row for this report.
+function reportSection(sec, metrics, seriesRows) {
+  const rows = metrics.filter((m) => m.reportName === sec.name);
+  // deterministic order: headlines small-to-large (7d before 30d), breakdown big-first
+  const headline = rows.filter((m) => m.section === 'headline')
+    .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
+  const breakdown = rows.filter((m) => m.section === 'breakdown')
+    .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+  const insight = (rows.find((m) => m.metricKey === 'ai_insight') || {}).insightText;
+
+  const block = [];
+  // each section owns a page — heading carries the section accent colour
+  block.push({
+    columns: [
+      { canvas: [{ type: 'rect', x: 0, y: 1, w: 4, h: 16, color: sec.color }], width: 4 },
+      { text: sec.title, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0] },
+    ],
+    pageBreak: 'before',
+    margin: [0, 0, 0, 10],
+  });
+
+  // Headline metric(s) — shown large, with delta + forecast expected-range verdict.
+  block.push({
+    columns: headline.map((m) => {
+      const d = deltaText(m.pctDelta);
+      const r = rangeText(m);
+      const lines = [
+        { text: m.metricLabel, fontSize: 8, color: MUTED },
+        { text: fmtValue(m.value, m.unit), fontSize: 20, bold: true, color: INK, margin: [0, 2, 0, 1] },
+        { text: d.text, fontSize: 8, color: d.color },
+      ];
+      if (r) lines.push({ text: r.text, fontSize: 8, color: r.color, margin: [0, 1, 0, 0] });
+      return { stack: lines };
+    }),
+    columnGap: 24,
+    margin: [12, 0, 0, 8],
+  });
+
+  // Breakdown table.
+  if (breakdown.length) {
+    block.push({
+      table: {
+        widths: ['*', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'BREAKDOWN', fontSize: 7, color: MUTED, border: [false, false, false, true] },
+            { text: 'VALUE', fontSize: 7, color: MUTED, alignment: 'right', border: [false, false, false, true] },
+            { text: 'Δ vs PREV', fontSize: 7, color: MUTED, alignment: 'right', border: [false, false, false, true] },
+          ],
+          ...breakdown.map((m) => {
+            const d = deltaText(m.pctDelta);
+            return [
+              { text: m.metricLabel, fontSize: 9, color: INK },
+              { text: fmtValue(m.value, m.unit), fontSize: 9, color: INK, alignment: 'right' },
+              { text: d.text.replace(' vs prev day', ''), fontSize: 9, color: d.color, alignment: 'right' },
+            ];
+          }),
+        ],
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: () => '#e5e7eb',
+        // gap before the value/delta columns so right-aligned headers don't touch
+        paddingLeft: (i) => (i === 0 ? 0 : 16),
+        paddingRight: () => 0,
+        paddingTop: () => 3, paddingBottom: () => 3,
+      },
+      margin: [12, 0, 0, 8],
+    });
+  }
+
+  // Trend chart — stacked composition for breakdown reports, single-series otherwise.
+  const forecastPts = seriesRows
+    .filter((s) => s.seriesKey === sec.series && s.kind === 'forecast')
+    .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  const actualDates = [...new Set(seriesRows
+    .filter((s) => s.kind !== 'forecast').map((s) => s.pointDate))].sort();
+
+  if (sec.components && actualDates.length) {
+    const components = sec.components.map((key, i) => {
+      const byDate = {};
+      seriesRows.filter((s) => s.seriesKey === key && s.kind !== 'forecast')
+        .forEach((s) => { byDate[s.pointDate] = Number(s.value) || 0; });
+      const label = (metrics.find((m) => m.reportName === sec.name && m.metricKey === key) || {})
+        .metricLabel || key;
+      return { name: label, color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length],
+        values: actualDates.map((d) => byDate[d] || 0) };
+    });
+    block.push({ svg: stackedAreaChart(actualDates, components, forecastPts,
+      { width: 515, height: 210 }), width: 515 });
+    block.push({ text: 'Stacked = category breakdown · dashed = 3-day total forecast · shaded = 95% range',
+      fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
+  } else if (actualDates.length) {
+    if (sec.seriesLabel) {
+      block.push({ text: sec.seriesLabel, fontSize: 8, color: MUTED, margin: [12, 2, 0, 2] });
+    }
+    const actual = seriesRows
+      .filter((s) => s.seriesKey === sec.series && s.kind !== 'forecast')
+      .map((s) => ({ pointDate: s.pointDate, value: s.value }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+    const chart = sec.chartType === 'bar' ? barChart : areaChart;
+    block.push({ svg: chart(actual, forecastPts, { width: 515, height: 210, color: sec.color }), width: 515 });
+    if (forecastPts.length) {
+      const cap = sec.chartType === 'bar'
+        ? 'Solid bars = actual · faded = 3-day forecast · shaded = 95% range'
+        : 'Solid = actual · dashed = 3-day forecast · shaded = 95% range';
+      block.push({ text: cap, fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
+    }
+  }
+
+  // AI insight paragraph.
+  if (insight) {
+    block.push({
+      table: { widths: ['*'], body: [[{ text: insight, fontSize: 9, italics: true, color: INK }]] },
+      layout: {
+        hLineWidth: () => 0, vLineWidth: () => 0,
+        paddingLeft: () => 10, paddingRight: () => 10, paddingTop: () => 8, paddingBottom: () => 8,
+        fillColor: () => CARD,
+      },
+      margin: [12, 8, 0, 0],
+    });
+  }
+
+  return block;
+}
+
+function buildDoc({ metrics, series }, reportDate) {
+  // headline KPIs across all sections, in layout order, for the cover grid
+  const kpis = [];
+  for (const sec of SECTIONS) {
+    const hl = metrics
+      .filter((m) => m.reportName === sec.name && m.section === 'headline')
+      .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
+    kpis.push(...hl);
+  }
+  const execInsight = (metrics.find(
+    (m) => m.reportName === 'executive_summary' && m.metricKey === 'ai_insight'
+  ) || {}).insightText;
+
+  const content = [
+    { text: 'Cabswale', fontSize: 24, bold: true, color: BRAND },
+    { text: 'Daily Executive Report', fontSize: 14, color: INK, margin: [0, 0, 0, 2] },
+    { text: prettyDate(reportDate), fontSize: 10, color: MUTED, margin: [0, 0, 0, 16] },
+  ];
+
+  if (execInsight) {
+    content.push(
+      { text: 'EXECUTIVE SUMMARY', fontSize: 8, bold: true, color: MUTED, characterSpacing: 0.5, margin: [0, 0, 0, 4] },
+      { text: execInsight, fontSize: 10, color: INK, lineHeight: 1.25, margin: [0, 0, 0, 16] }
+    );
+  }
+
+  content.push(
+    { text: 'KEY METRICS', fontSize: 8, bold: true, color: MUTED, characterSpacing: 0.5, margin: [0, 0, 0, 6] },
+    kpiGrid(kpis)
+  );
+
+  // one block per report section
+  for (const sec of SECTIONS) {
+    const rows = series.filter((s) => s.reportName === sec.name);
+    content.push(...reportSection(sec, metrics, rows));
+  }
+
+  return {
+    pageSize: 'A4',
+    pageMargins: [40, 44, 40, 48],
+    // liga:false — Roboto's fi/fl ligature glyphs embed a broken ToUnicode map in
+    // pdfmake, so copied/extracted text drops a char ("significant" -> "signifcant").
+    defaultStyle: { font: 'Roboto', fontSize: 10, color: INK, fontFeatures: { liga: false } },
+    footer: (page, count) => ({
+      columns: [
+        { text: 'cabswale — confidential', fontSize: 7, color: MUTED },
+        { text: `${page} / ${count}`, fontSize: 7, color: MUTED, alignment: 'right' },
+      ],
+      margin: [40, 0, 40, 0],
+    }),
+    content,
+  };
+}
+
+async function main() {
+  const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  console.log(`render — reportDate ${reportDate} (IST)`);
+
+  const data = await fetchData(reportDate);
+  if (!data.metrics.length) {
+    throw new Error(`no rows in reporting.ReportMetrics for ${reportDate} — run the rollup first`);
+  }
+
+  const outDir = path.join(__dirname, '..', 'out');
+  fs.mkdirSync(outDir, { recursive: true });
+  const outFile = path.join(outDir, `report-${reportDate}.pdf`);
+  await pdfmake.createPdf(buildDoc(data, reportDate)).write(outFile);
+  console.log(`wrote ${outFile}`);
+}
+
+main().catch((e) => { console.error('FATAL:', e.message || e); process.exit(1); });

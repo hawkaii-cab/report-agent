@@ -1,0 +1,18 @@
+{
+  "name": "report-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "cabswale daily executive report agent — BigQuery rollup (reports/) + PDF service (service/).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "report:run": "node reports/run.js",
+    "report:pdf": "node service/render.js"
+  },
+  "dependencies": {
+    "@google-cloud/bigquery": "^7.9.0",
+    "echarts": "^6.0.0",
+    "pdfmake": "^0.3.8"
+  }
+}

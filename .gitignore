@@ -1,0 +1,5 @@
+node_modules/
+*-service-account.json
+*.ndjson
+out/
+.DS_Store

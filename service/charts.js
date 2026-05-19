@@ -1,0 +1,213 @@
+// Chart rendering for the executive PDF — Apache ECharts in SSR mode.
+// echarts.init(null, …, { ssr: true, renderer: 'svg' }) renders a chart to an SVG
+// string in pure Node (no browser, no node-canvas); pdfmake embeds that string via
+// an { svg } node. `animation: false` keeps the SVG static and pdfmake-friendly.
+//
+// Two builders, one per data shape — both draw 7-day actual + 3-day AI.FORECAST
+// projection with a 95% confidence band, in a caller-supplied accent colour:
+//   areaChart — gradient-filled smooth line, for revenue trends
+//   barChart  — rounded gradient bars, for daily counts
+const echarts = require('echarts');
+
+// Compact Indian-notation number for axis ticks / point labels (1.9L, 88k, 12).
+function fmtShort(v) {
+  const n = Number(v) || 0;
+  const a = Math.abs(n);
+  if (a >= 1e7) return (n / 1e7).toFixed(1).replace(/\.0$/, '') + 'Cr';
+  if (a >= 1e5) return (n / 1e5).toFixed(1).replace(/\.0$/, '') + 'L';
+  if (a >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(Math.round(n));
+}
+
+// '#rrggbb' + alpha -> 'rgba(r,g,b,a)', for gradient colour stops.
+function rgba(hex, alpha) {
+  const h = hex.replace('#', '');
+  return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ` +
+    `${parseInt(h.slice(4, 6), 16)}, ${alpha})`;
+}
+
+// Vertical (top -> bottom) linear gradient.
+const vGrad = (stops) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: stops });
+
+// Shared geometry: actual over the first aN slots, forecast over the rest, plus the
+// stacked confidence-band arrays. The forecast/band bridge the last actual point
+// (index aN-1) so the projection visually continues from it.
+//   actual   = [{ pointDate:'YYYY-MM-DD', value }]
+//   forecast = [{ pointDate, value, low, high }]   (may be empty — then actual only)
+function prep(actual, forecast) {
+  const fc = forecast || [];
+  const aN = actual.length;
+  const hasFc = fc.length > 0;
+  const allDates = [...actual.map((p) => p.pointDate), ...fc.map((p) => p.pointDate)];
+  const n = allDates.length;
+  const lastA = aN ? Number(actual[aN - 1].value) || 0 : 0;
+
+  const actualData = [...actual.map((p) => Number(p.value) || 0), ...fc.map(() => null)];
+  const fcLine = allDates.map((_, i) => {
+    if (i === aN - 1) return hasFc ? lastA : null;
+    if (i >= aN) return Number(fc[i - aN].value) || 0;
+    return null;
+  });
+  const bandLow = allDates.map((_, i) => {
+    if (i === aN - 1) return hasFc ? lastA : null;
+    if (i >= aN) return Number(fc[i - aN].low) || 0;
+    return null;
+  });
+  const bandHeight = allDates.map((_, i) => {
+    if (i === aN - 1) return hasFc ? 0 : null;
+    if (i >= aN) { const f = fc[i - aN]; return (Number(f.high) || 0) - (Number(f.low) || 0); }
+    return null;
+  });
+  return { allDates, aN, n, actualData, fcLine, bandLow, bandHeight,
+    fcValues: fc.map((p) => Number(p.value) || 0) };
+}
+
+// The two stacked series that draw the 95% confidence band (invisible lower bound +
+// shaded high-low height) — ECharts' standard confidence-interval recipe.
+function bandSeries(g, color) {
+  return [
+    { type: 'line', data: g.bandLow, stack: 'band', symbol: 'none', silent: true,
+      smooth: true, lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 } },
+    { type: 'line', data: g.bandHeight, stack: 'band', symbol: 'none', silent: true,
+      smooth: true, lineStyle: { opacity: 0 }, areaStyle: { color: rgba(color, 0.13) } },
+  ];
+}
+
+// Common axes. boundaryGap=false hugs the line to the edges; true centres bars.
+function axes(g, boundaryGap) {
+  return {
+    xAxis: {
+      type: 'category', data: g.allDates.map((d) => d.slice(8)), boundaryGap,
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#888', fontSize: 9 },
+    },
+    yAxis: {
+      type: 'value', splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 9, formatter: fmtShort },
+    },
+  };
+}
+
+function render(width, height, option) {
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height });
+  chart.setOption({ animation: false, ...option });
+  const svg = chart.renderToSVGString();
+  chart.dispose();
+  return svg;
+}
+
+// Gradient-filled smooth area line + dashed forecast — for revenue trends.
+function areaChart(actual, forecast, opts = {}) {
+  const { width = 515, height = 210, color = '#2563eb' } = opts;
+  const g = prep(actual, forecast);
+  return render(width, height, {
+    grid: { left: 6, right: 50, top: 24, bottom: 6, containLabel: true },
+    ...axes(g, false),
+    series: [
+      ...bandSeries(g, color),
+      // actual — smooth line with a vivid->faint gradient fill
+      { type: 'line', data: g.actualData, smooth: true, symbol: 'circle', symbolSize: 5,
+        lineStyle: { color, width: 2.5 }, itemStyle: { color },
+        areaStyle: { color: vGrad([
+          { offset: 0, color: rgba(color, 0.40) },
+          { offset: 1, color: rgba(color, 0.03) }]) },
+        label: { show: true, position: 'top', fontSize: 9, fontWeight: 'bold', color,
+          formatter: (o) => (o.dataIndex === g.aN - 1 ? fmtShort(o.value) : '') } },
+      // forecast — dashed continuation
+      { type: 'line', data: g.fcLine, smooth: true, symbol: 'circle', symbolSize: 4,
+        lineStyle: { color, width: 2.5, type: 'dashed' }, itemStyle: { color },
+        label: { show: true, position: 'top', fontSize: 9, color,
+          formatter: (o) => (o.dataIndex === g.n - 1 ? fmtShort(o.value) : '') } },
+    ],
+  });
+}
+
+// Rounded gradient bars (solid actual, translucent forecast) — for daily counts.
+function barChart(actual, forecast, opts = {}) {
+  const { width = 515, height = 210, color = '#2563eb' } = opts;
+  const g = prep(actual, forecast);
+  const solidFill = vGrad([
+    { offset: 0, color: rgba(color, 0.95) }, { offset: 1, color: rgba(color, 0.55) }]);
+  const fcFill = vGrad([
+    { offset: 0, color: rgba(color, 0.38) }, { offset: 1, color: rgba(color, 0.16) }]);
+  // one bar series — per-point itemStyle: solid for actual slots, translucent for forecast
+  const barData = g.allDates.map((_, i) => {
+    const isFc = i >= g.aN;
+    return {
+      value: isFc ? g.fcValues[i - g.aN] : g.actualData[i],
+      itemStyle: { color: isFc ? fcFill : solidFill, borderRadius: [3, 3, 0, 0] },
+    };
+  });
+  return render(width, height, {
+    grid: { left: 6, right: 50, top: 24, bottom: 6, containLabel: true },
+    ...axes(g, true),
+    series: [
+      ...bandSeries(g, color),
+      { type: 'bar', data: barData, barWidth: '58%',
+        showBackground: true, backgroundStyle: { color: rgba(color, 0.05) },
+        label: { show: true, position: 'top', fontSize: 9, color,
+          formatter: (o) => (o.dataIndex === g.aN - 1 || o.dataIndex === g.n - 1
+            ? fmtShort(o.value) : '') } },
+    ],
+  });
+}
+
+// Stacked-area composition — each category a coloured band, bands sum to the total;
+// the total's dashed 3-day forecast + 95% band continue from the top of the stack.
+//   actualDates = ['YYYY-MM-DD' x7]
+//   components  = [{ name, color, values:[7 numbers] }]  (bottom -> top of stack)
+//   forecast    = [{ pointDate, value, low, high }]      (the total; may be empty)
+function stackedAreaChart(actualDates, components, forecast, opts = {}) {
+  const { width = 515, height = 210 } = opts;
+  const FC = '#334155'; // slate — the total forecast, distinct from the category palette
+  const fc = forecast || [];
+  const aN = actualDates.length;
+  const allDates = [...actualDates, ...fc.map((p) => p.pointDate)];
+  const n = allDates.length;
+  // total at the last actual day = sum of every component there — the stack's top edge
+  const lastTotal = components.reduce((s, c) => s + (Number(c.values[aN - 1]) || 0), 0);
+
+  const at = (i, pick) => {
+    if (i === aN - 1) return fc.length ? pick.bridge : null;
+    if (i >= aN) return pick.fc(fc[i - aN]);
+    return null;
+  };
+  const fcLine = allDates.map((_, i) => at(i, { bridge: lastTotal, fc: (f) => Number(f.value) || 0 }));
+  const bandLow = allDates.map((_, i) => at(i, { bridge: lastTotal, fc: (f) => Number(f.low) || 0 }));
+  const bandHeight = allDates.map((_, i) =>
+    at(i, { bridge: 0, fc: (f) => (Number(f.high) || 0) - (Number(f.low) || 0) }));
+
+  const compSeries = components.map((c) => ({
+    type: 'line', name: c.name, stack: 'comp', symbol: 'none',
+    data: [...c.values.map((v) => Number(v) || 0), ...fc.map(() => null)],
+    lineStyle: { width: 1, color: c.color }, itemStyle: { color: c.color },
+    areaStyle: { color: rgba(c.color, 0.85) },
+  }));
+
+  return render(width, height, {
+    legend: { data: components.map((c) => c.name), top: 0, left: 'center',
+      itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } },
+    grid: { left: 6, right: 50, top: 28, bottom: 6, containLabel: true },
+    xAxis: { type: 'category', data: allDates.map((d) => d.slice(8)), boundaryGap: false,
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#888', fontSize: 9 } },
+    yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 9, formatter: fmtShort } },
+    series: [
+      // 95% band of the total forecast (behind everything)
+      { type: 'line', data: bandLow, stack: 'band', symbol: 'none', silent: true, smooth: true,
+        lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 } },
+      { type: 'line', data: bandHeight, stack: 'band', symbol: 'none', silent: true, smooth: true,
+        lineStyle: { opacity: 0 }, areaStyle: { color: rgba(FC, 0.12) } },
+      // stacked category bands
+      ...compSeries,
+      // total — dashed 3-day forecast
+      { type: 'line', data: fcLine, smooth: true, symbol: 'circle', symbolSize: 4,
+        lineStyle: { color: FC, width: 2, type: 'dashed' }, itemStyle: { color: FC },
+        label: { show: true, position: 'top', fontSize: 9, color: FC,
+          formatter: (o) => (o.dataIndex === n - 1 ? fmtShort(o.value) : '') } },
+    ],
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, fmtShort };

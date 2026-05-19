@@ -1,0 +1,153 @@
+// report-agent rollup entry point.
+// Computes one IST day's report metrics + trend series + AI.FORECAST projection +
+// AI insights and writes them to reporting.ReportMetrics / reporting.ReportTimeseries.
+//   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
+//   AI_INSIGHTS=false        skip the AI insight step (numeric rollup only)
+//   FORECAST=false           skip the AI.FORECAST step (no projection / grounding)
+const fs = require('fs');
+const path = require('path');
+const { query, yesterdayIST, writeReportMetrics, writeReportTimeseries } = require('./lib');
+const { generateInsight } = require('./insights');
+const { buildForecast } = require('./forecast');
+
+// Report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
+// Add a module here to add a report section; nothing else changes.
+const REPORTS = [
+  require('./collection'),
+  require('./subscription'),
+  require('./booking'),
+  require('./suvidha'),
+  require('./users'),
+  require('./active-users'),
+  require('./consumption'),
+];
+
+const AI_ON = process.env.AI_INSIGHTS !== 'false';
+const FORECAST_ON = process.env.FORECAST !== 'false';
+
+// Apply L3 metric views from reports/sql/ (CREATE OR REPLACE VIEW — idempotent).
+async function applyViews() {
+  const dir = path.join(__dirname, 'sql');
+  if (!fs.existsSync(dir)) return;
+  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql'));
+  for (const f of files) await query(fs.readFileSync(path.join(dir, f), 'utf8'));
+  console.log(`  ${files.length} view(s) applied`);
+}
+
+function fmtDelta(p) {
+  if (p == null) return '   — ';
+  return `${p >= 0 ? '+' : ''}${p.toFixed(1)}%`;
+}
+
+function summaryRow(reportName, insightText) {
+  return {
+    reportName, section: 'summary', metricKey: 'ai_insight', metricLabel: 'AI Insight',
+    value: null, priorValue: null, pctDelta: null, unit: null, insightText,
+  };
+}
+
+// One-line projection summary of a forecast series, for the insight prompt.
+function projectionNote(label, points) {
+  if (!points || !points.length) return null;
+  const vals = points.map((p) => p.value);
+  const lo = Math.round(Math.min(...vals)).toLocaleString('en-IN');
+  const hi = Math.round(Math.max(...vals)).toLocaleString('en-IN');
+  return `${points.length}-day projection for ${label}: ${lo}–${hi}`;
+}
+
+async function main() {
+  const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  console.log(`report-agent rollup — reportDate ${reportDate} (IST)${AI_ON ? '' : '  [AI off]'}\n`);
+
+  await applyViews();
+
+  // AI.FORECAST projection + expected-range grounding for every headline series.
+  let fc = { grounding: {}, forecast: {} };
+  if (FORECAST_ON) {
+    try {
+      fc = await buildForecast(reportDate);
+      console.log(`  forecast computed — ${Object.keys(fc.forecast).length} series`);
+    } catch (e) {
+      console.error(`  forecast skipped: ${e.message || e}`);
+    }
+  }
+
+  let ok = 0, failed = 0;
+  const headlines = [];
+  for (const mod of REPORTS) {
+    try {
+      const { metrics, series } = await mod.build(reportDate);
+
+      // Expected-range grounding — attach the reportDate band to headline metrics
+      // whose metricKey matches a forecast series (6 of 7; active_users windows skip).
+      for (const m of metrics) {
+        const g = fc.grounding[m.metricKey];
+        if (g) {
+          m.expectedLow = g.low;
+          m.expectedHigh = g.high;
+          m.inRange = m.value >= g.low && m.value <= g.high;
+        }
+      }
+
+      // Forecast rows for this report's primary (charted) series.
+      const seriesKeys = [...new Set(series.map((s) => s.seriesKey))];
+      const primaryKey = seriesKeys.find((k) => fc.forecast[k]);
+      const fcRows = [];
+      let projection = null;
+      if (primaryKey) {
+        for (const p of fc.forecast[primaryKey]) {
+          fcRows.push({
+            reportName: mod.REPORT_NAME, seriesKey: primaryKey, pointDate: p.pointDate,
+            value: p.value, kind: 'forecast', lowerBound: p.low, upperBound: p.high,
+          });
+        }
+        // Projection note only when a headline metric IS the charted series — skips
+        // active_users, whose headline is a window count, not the daily series, so a
+        // daily-active projection must not be narrated against the window metric.
+        const hl = metrics.find((m) => m.section === 'headline' && m.metricKey === primaryKey);
+        if (hl) projection = projectionNote(hl.metricLabel, fc.forecast[primaryKey]);
+      }
+
+      if (AI_ON) {
+        try {
+          metrics.push(summaryRow(mod.REPORT_NAME,
+            await generateInsight(mod.REPORT_NAME, metrics, reportDate, projection)));
+        } catch (e) {
+          console.error(`  ${mod.REPORT_NAME} — insight skipped: ${e.message || e}`);
+        }
+      }
+
+      await writeReportMetrics(reportDate, mod.REPORT_NAME, metrics);
+      await writeReportTimeseries(reportDate, mod.REPORT_NAME, [...series, ...fcRows]);
+      for (const m of metrics) if (m.section === 'headline') headlines.push(m);
+      console.log(`\n  ${mod.REPORT_NAME} — ${metrics.length} metrics, ` +
+        `${series.length} trend + ${fcRows.length} forecast points:`);
+      for (const m of metrics) {
+        if (m.metricKey === 'ai_insight') continue;
+        const flag = m.inRange === false ? '  ⚠ outside range' : '';
+        console.log(`    ${m.metricKey.padEnd(26)} ${String(Math.round(m.value)).padStart(11)}` +
+          `  ${fmtDelta(m.pctDelta)}${flag}`);
+      }
+      ok++;
+    } catch (e) {
+      failed++;
+      console.error(`\n  ${mod.REPORT_NAME} — FAILED: ${e.message || e}`);
+    }
+  }
+
+  // Executive-summary insight synthesising every report's headline metrics.
+  if (AI_ON && headlines.length) {
+    try {
+      const text = await generateInsight('executive summary', headlines, reportDate);
+      await writeReportMetrics(reportDate, 'executive_summary', [summaryRow('executive_summary', text)]);
+      console.log('\n  executive_summary — insight written');
+    } catch (e) {
+      console.error(`  executive_summary — insight skipped: ${e.message || e}`);
+    }
+  }
+
+  console.log(`\ndone — ${ok} ok, ${failed} failed.`);
+  if (failed) process.exit(1);
+}
+
+main().catch((e) => { console.error('FATAL:', e.message || e); process.exit(1); });
