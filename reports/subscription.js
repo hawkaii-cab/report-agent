@@ -1,6 +1,7 @@
 // Report 2 — Subscription Revenue: subscription-payment revenue (IST day), split into
-// new (driver's first-ever subscription) vs old (renewal); plus active membership count.
-const { query, addDays, pctDelta, priorMetricValue } = require('./lib');
+// new (driver's first-ever subscription) vs old (renewal); plus active membership count
+// from DriversMembershipHistory (start/end period overlap — has true per-day history).
+const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'subscription';
 
@@ -18,12 +19,16 @@ async function build(reportDate) {
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
   const val = (ds, f) => Number(day(ds)[f] || 0);
 
-  // active_membership — current-state count (stock metric; no per-day history in source).
-  const [mem] = await query(
-    'SELECT COUNT(*) AS n FROM `bwi-cabswalle.production.drivers` WHERE membershipActive = TRUE'
+  // active_membership — per-day count from DriversMembershipHistory by period overlap.
+  const memRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, active_count ' +
+    'FROM `bwi-cabswalle.reporting.v_membership_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
   );
-  const activeMembership = Number(mem.n || 0);
-  const priorMembership = await priorMetricValue(REPORT_NAME, 'active_membership', reportDate);
+  const memOn = (ds) => Number((memRows.find((r) => r.istDate === ds) || {}).active_count || 0);
+  const activeMembership = memOn(reportDate);
+  const priorMembership = memOn(prior);
 
   const mk = (section, key, label, value, priorValue, unit) => ({
     reportName: REPORT_NAME, section, metricKey: key, metricLabel: label,
@@ -44,6 +49,7 @@ async function build(reportDate) {
     series.push({ reportName: REPORT_NAME, seriesKey: 'subscription_count',    pointDate: ds, value: val(ds, 'payment_count') });
     series.push({ reportName: REPORT_NAME, seriesKey: 'new_user_subscription', pointDate: ds, value: val(ds, 'new_user_revenue') });
     series.push({ reportName: REPORT_NAME, seriesKey: 'old_user_subscription', pointDate: ds, value: val(ds, 'old_user_revenue') });
+    series.push({ reportName: REPORT_NAME, seriesKey: 'active_membership',     pointDate: ds, value: memOn(ds) });
   }
   return { metrics, series };
 }

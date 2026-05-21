@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```
+npm run report:run                       # rollup yesterday IST → reporting.ReportMetrics / ReportTimeseries
+npm run report:pdf                       # render yesterday's PDF → out/report-<date>.pdf
+REPORT_DATE=2026-05-19 npm run report:run
+REPORT_DATE=2026-05-19 npm run report:pdf
+AI_INSIGHTS=false npm run report:run     # skip AI prose (numeric rollup only)
+FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
+```
+
+Both entry points read the **`REPORT_DATE` env var, NOT argv** — passing the date as a positional argument to `node service/render.js` is silently ignored and you'll get a PDF for the default day. See `service/render.js:354` and `reports/run.js`.
+
+No test suite, no linter — verification = re-run rollup + render and inspect the PDF in `out/`. Single-section debugging: temporarily reduce the `REPORTS` array in `reports/run.js`.
+
+There is no separate BigQuery `bq` step for the L3 views — `applyViews()` in `reports/run.js` reapplies every `reports/sql/*.sql` (idempotent `CREATE OR REPLACE VIEW`) on each rollup, so editing a `.sql` file is enough; just re-run the rollup.
+
+## Architecture
+
+Two layers, joined through BigQuery `reporting.*` tables — the rollup and the renderer never share JS state:
+
+```
+businessDataset.* / production.*                     ← source tables
+        ↓
+reports/sql/v_*_daily.sql                            ← L3 views (one per report, IST-day grouped)
+        ↓
+reports/<name>.js  ( build(reportDate) → { metrics, series } )
+reports/forecast.js  (single AI.FORECAST call over SERIES_UNION → grounding + 1-day projection)
+reports/insights.js  (AI.GENERATE / Gemini 2.5 Flash → prose paragraph per section)
+        ↓
+reports/run.js  (orchestrator: applyViews → forecast → each report → insights → writeReportMetrics/Timeseries)
+        ↓
+reporting.ReportMetrics  /  reporting.ReportTimeseries
+        ↓
+service/render.js  ← SECTIONS array drives layout · pdfmake + ECharts-SSR svg charts
+        ↓
+out/report-<date>.pdf
+```
+
+**Each report module** (`reports/<name>.js`) exports `{ REPORT_NAME, build(reportDate) }`. `build` returns `{ metrics, series }`:
+- `metrics`: rows for `reporting.ReportMetrics` — `{ reportName, section ('headline'|'breakdown'|'summary'), metricKey, metricLabel, value, priorValue, pctDelta, unit, insightText }`. `metricKey` is the join handle between rollup, forecast grounding, render and the AI insight prompt.
+- `series`: rows for `reporting.ReportTimeseries` — `{ reportName, seriesKey, pointDate, value }`. `kind` defaults to `'actual'`; `run.js` appends `kind:'forecast'` rows from `buildForecast()`.
+
+`reports/lib.js` provides shared infra:
+- `query(sql, params)` — parameterised BQ query (location `US`, project `bwi-cabswalle`, service-account file `partnersdb-service-account.json` — gitignored).
+- `yesterdayIST()`, `addDays(dateStr, n)` — **all calendar arithmetic is `Asia/Kolkata`**, never UTC. `DATE(timestamp, 'Asia/Kolkata')` is the canonical bucketing call in views.
+- `priorMetricValue(reportName, metricKey, reportDate)` — for stock metrics (e.g. `premium_users`) whose prior-day baseline cannot be recomputed from source history. Only use it as a last resort: most "current state" tables have a sibling history table (e.g. `businessDataset.DriversMembershipHistory` for active membership) that lets you compute a true per-day count via period-overlap and skip the stored-prior-row workaround entirely.
+- `replaceScope(table, reportDate, reportName, rows)` — DELETE-then-load-job per (date, report) scope; idempotent under rapid re-runs and never streaming-buffered.
+
+## Adding a new chart / series — full path
+
+Adding a new daily series and trend chart touches **four** places (you can't skip any):
+
+1. **`reports/sql/v_<name>_daily.sql`** — define / widen the L3 view (IST-bucketed, one row per day per category if applicable).
+2. **`reports/<report>.js`** — extend the `defs` array (or equivalent) so a `metric` and 7 `series` rows are emitted.
+3. **`reports/forecast.js`** — append the new series to `SERIES_UNION` so `AI.FORECAST` writes a 1-day forward point. Series not registered here render without the dashed forecast tail.
+4. **`service/render.js`** — add a `multiCharts` entry (per-chart area-basic, the dominant style) or a section entry in `SECTIONS`. `multiCharts` produces one `areaBasicChart` per subseries; `components` produces a single stacked-area composition; the default is the single-series `area` / `bar` / `area-basic` per `chartType`.
+
+The four worked examples in git history: `wallet_topup`, `premium_onboarded_daily`, `active_users_daily` (chart-only — series already existed), and the consumption multiCharts swap.
+
+## Render layout conventions
+
+`service/render.js:36-62` — the `SECTIONS` array is the single source of truth for ordering, accent colour, and chart style. Each section gets its own page (`pageBreak: 'before'` on the heading). Inside a `multiCharts` section, every 3rd chart starts a new page so each page caps at 2 charts (`render.js:237`).
+
+Render contract: `render.js` ONLY reads `reporting.ReportMetrics` / `reporting.ReportTimeseries` — never source tables. If a metric or series doesn't show up in the PDF, check those tables first (it means the rollup didn't emit it), not the renderer.
+
+## Domain model (do not confuse)
+
+- **Collection** = gross money in (driver-side payments).
+- **Revenue** = cabswale's net take.
+- **Consumption** = money OUT of driver wallets (`businessDataset.Wallet`, debit-side: `category IN ('booking','suvidha','others')`).
+- **Wallet top-up** = money IN to driver wallets (`category = 'walletTopUp'`, all credits). Lives in the same view as consumption but is explicitly excluded from the `wallet_consumption` total — see `reports/consumption.js` `DEBIT_CATS`.
+- **`drivers.lastAccess`** is a single moving-max field per driver — **NOT** a per-day fact. The correct source for daily active drivers is `production.driverDailyStats.appAccess` (see `reports/active-users.js` header comment for the rationale).

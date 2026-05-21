@@ -37,7 +37,12 @@ const SECTIONS = [
   { name: 'collection',   title: 'Collection',           series: 'total_collection',     color: '#2563eb',
     components: ['subscription_collection', 'wallet_collection', 'suvidha_collected'] },
   { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
-    components: ['new_user_subscription', 'old_user_subscription'] },
+    multiCharts: [
+      { series: 'subscription_revenue',  title: 'Total Subscription Revenue' },
+      { series: 'new_user_subscription', title: "New-user Subscription (driver's first-ever)" },
+      { series: 'old_user_subscription', title: 'Old-user Subscription (renewals)' },
+      { series: 'active_membership',     title: 'Active Membership (period-overlap)' },
+    ] },
   { name: 'booking',      title: 'Booking Revenue',      series: 'booking_revenue',      color: '#0891b2',
     multiCharts: [
       { series: 'booking_revenue',      title: 'Booking Revenue' },
