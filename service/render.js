@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const pdfmake = require('pdfmake');
 const { query, yesterdayIST } = require('../reports/lib');
-const { areaChart, barChart, stackedAreaChart } = require('./charts');
+const { areaChart, barChart, stackedAreaChart, areaBasicChart } = require('./charts');
 
 // --- fonts: Roboto TTFs ship inside the pdfmake package; carry the ₹ glyph ---
 const FONT_DIR = path.join(path.dirname(require.resolve('pdfmake/package.json')), 'fonts', 'Roboto');
@@ -39,8 +39,12 @@ const SECTIONS = [
   { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
     components: ['new_user_subscription', 'old_user_subscription'] },
   { name: 'booking',      title: 'Booking Revenue',      series: 'booking_revenue',      color: '#0891b2', chartType: 'area' },
-  { name: 'suvidha',      title: 'Suvidha Revenue',      series: 'suvidha_revenue',      color: '#ea580c',
-    components: ['taxes_permit_puc_revenue', 'challan_revenue'] },
+  { name: 'suvidha',      title: 'Suvidha Consumption',  series: 'suvidha_total',  color: '#ea580c',
+    multiCharts: [
+      { series: 'suvidha_total',       title: 'Total (all 8 Suvidha tables)' },
+      { series: 'suvidha_non_challan', title: 'SuvidhaAitp + SuvidhaBorderTax + SuvidhaPuc + SuvidhaRcMobileUpdate + SuvidhaStateTax + SuvidhaStateTaxCheck' },
+      { series: 'suvidha_challan',     title: 'SuvidhaChallanRequests + SuvidhaChallanCheck' },
+    ] },
   { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a', chartType: 'bar' },
   { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'bar',
     seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
@@ -218,7 +222,22 @@ function reportSection(sec, metrics, seriesRows) {
   const actualDates = [...new Set(seriesRows
     .filter((s) => s.kind !== 'forecast').map((s) => s.pointDate))].sort();
 
-  if (sec.components && actualDates.length) {
+  if (sec.multiCharts && actualDates.length) {
+    // Multi-chart section: one filled-area chart per subseries, labelled at every
+    // actual point, with the standard 1-day forecast continuation + 95% band.
+    for (const mc of sec.multiCharts) {
+      block.push({ text: mc.title, fontSize: 8, color: MUTED, italics: true, margin: [12, 6, 0, 2] });
+      const actual = seriesRows
+        .filter((s) => s.seriesKey === mc.series && s.kind !== 'forecast')
+        .map((s) => ({ pointDate: s.pointDate, value: s.value }))
+        .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+      const fc = seriesRows
+        .filter((s) => s.seriesKey === mc.series && s.kind === 'forecast')
+        .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
+        .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+      block.push({ svg: areaBasicChart(actual, fc, { width: 515, height: 140, color: sec.color }), width: 515 });
+    }
+  } else if (sec.components && actualDates.length) {
     const components = sec.components.map((key, i) => {
       const byDate = {};
       seriesRows.filter((s) => s.seriesKey === key && s.kind !== 'forecast')
@@ -230,7 +249,7 @@ function reportSection(sec, metrics, seriesRows) {
     });
     block.push({ svg: stackedAreaChart(actualDates, components, forecastPts,
       { width: 515, height: 210 }), width: 515 });
-    block.push({ text: 'Stacked = category breakdown · dashed = 3-day total forecast · shaded = 95% range',
+    block.push({ text: 'Stacked = category breakdown · dashed = 1-day total forecast · shaded = 95% range',
       fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
   } else if (actualDates.length) {
     if (sec.seriesLabel) {
@@ -244,8 +263,8 @@ function reportSection(sec, metrics, seriesRows) {
     block.push({ svg: chart(actual, forecastPts, { width: 515, height: 210, color: sec.color }), width: 515 });
     if (forecastPts.length) {
       const cap = sec.chartType === 'bar'
-        ? 'Solid bars = actual · faded = 3-day forecast · shaded = 95% range'
-        : 'Solid = actual · dashed = 3-day forecast · shaded = 95% range';
+        ? 'Solid bars = actual · faded = 1-day forecast · shaded = 95% range'
+        : 'Solid = actual · dashed = 1-day forecast · shaded = 95% range';
       block.push({ text: cap, fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
     }
   }

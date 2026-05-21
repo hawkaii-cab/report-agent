@@ -3,7 +3,7 @@
 // string in pure Node (no browser, no node-canvas); pdfmake embeds that string via
 // an { svg } node. `animation: false` keeps the SVG static and pdfmake-friendly.
 //
-// Two builders, one per data shape — both draw 7-day actual + 3-day AI.FORECAST
+// Two builders, one per data shape — both draw 7-day actual + 1-day AI.FORECAST
 // projection with a 95% confidence band, in a caller-supplied accent colour:
 //   areaChart — gradient-filled smooth line, for revenue trends
 //   barChart  — rounded gradient bars, for daily counts
@@ -153,7 +153,7 @@ function barChart(actual, forecast, opts = {}) {
 }
 
 // Stacked-area composition — each category a coloured band, bands sum to the total;
-// the total's dashed 3-day forecast + 95% band continue from the top of the stack.
+// the total's dashed 1-day forecast + 95% band continue from the top of the stack.
 //   actualDates = ['YYYY-MM-DD' x7]
 //   components  = [{ name, color, values:[7 numbers] }]  (bottom -> top of stack)
 //   forecast    = [{ pointDate, value, low, high }]      (the total; may be empty)
@@ -201,7 +201,7 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
         lineStyle: { opacity: 0 }, areaStyle: { color: rgba(FC, 0.12) } },
       // stacked category bands
       ...compSeries,
-      // total — dashed 3-day forecast
+      // total — dashed 1-day forecast
       { type: 'line', data: fcLine, smooth: true, symbol: 'circle', symbolSize: 4,
         lineStyle: { color: FC, width: 2, type: 'dashed' }, itemStyle: { color: FC },
         label: { show: true, position: 'top', fontSize: 9, color: FC,
@@ -210,4 +210,34 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, fmtShort };
+// Filled smooth area with EVERY actual point labelled, plus the standard dashed
+// 1-day AI.FORECAST continuation and 95% band shared with the other chart types.
+// Shorter default height so several stack on one page.
+//   actual   = [{ pointDate:'YYYY-MM-DD', value }]
+//   forecast = [{ pointDate, value, low, high }]  (optional; omit for actuals-only)
+function areaBasicChart(actual, forecast, opts = {}) {
+  const { width = 515, height = 140, color = '#2563eb' } = opts;
+  const g = prep(actual, forecast);
+  return render(width, height, {
+    grid: { left: 6, right: 50, top: 22, bottom: 6, containLabel: true },
+    ...axes(g, false),
+    series: [
+      ...bandSeries(g, color),
+      // actual — smooth filled area with a label at every point
+      { type: 'line', data: g.actualData, smooth: true, symbol: 'circle', symbolSize: 5,
+        lineStyle: { color, width: 2.5 }, itemStyle: { color },
+        areaStyle: { color: vGrad([
+          { offset: 0, color: rgba(color, 0.40) },
+          { offset: 1, color: rgba(color, 0.03) }]) },
+        label: { show: true, position: 'top', fontSize: 9, fontWeight: 'bold', color,
+          formatter: (o) => (o.dataIndex < g.aN ? fmtShort(o.value) : '') } },
+      // forecast — dashed continuation, label only the last point
+      { type: 'line', data: g.fcLine, smooth: true, symbol: 'circle', symbolSize: 4,
+        lineStyle: { color, width: 2.5, type: 'dashed' }, itemStyle: { color },
+        label: { show: true, position: 'top', fontSize: 9, color,
+          formatter: (o) => (o.dataIndex === g.n - 1 ? fmtShort(o.value) : '') } },
+    ],
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, fmtShort };

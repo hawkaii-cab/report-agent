@@ -1,8 +1,8 @@
 // M3 — AI.FORECAST (built-in TimesFM) projection + expected-range grounding.
 // One AI.FORECAST call forecasts all 7 headline series from the IST-day history that
 // ENDS the day before reportDate. The horizon-1 point (reportDate itself) is the
-// expected-range backtest — "was the actual inside its predicted band?"; horizon
-// 2..8 are the forward 7-day projection. No CREATE MODEL, no connection — built-in.
+// expected-range backtest — "was the actual inside its predicted band?"; horizon 2
+// is the 1-day-ahead forward projection. No CREATE MODEL, no connection — built-in.
 const { query, addDays } = require('./lib');
 
 // Each headline series as (sid, dt, v) — one daily value per IST day, full history.
@@ -14,8 +14,12 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
   UNION ALL SELECT 'booking_revenue', istDate, booking_revenue
     FROM \`bwi-cabswalle.reporting.v_booking_daily\`
-  UNION ALL SELECT 'suvidha_revenue', istDate, SUM(net_revenue) v
+  UNION ALL SELECT 'suvidha_total', istDate, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
+  UNION ALL SELECT 'suvidha_non_challan', istDate, amount
+    FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'non_challan'
+  UNION ALL SELECT 'suvidha_challan', istDate, amount
+    FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'challan'
   UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
     FROM \`bwi-cabswalle.reporting.v_users_daily\`
   UNION ALL SELECT 'active_users_daily', istDate, active_drivers
@@ -24,12 +28,12 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_consumption_daily\` GROUP BY istDate`;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM
-const HORIZON = 4;         // reportDate (grounding) + 3 forward days
+const HORIZON = 2;         // reportDate (grounding) + 1 forward day
 const CONFIDENCE = 0.95;   // 95% prediction interval — conservative, few false alarms
 
 // Forecast every headline series. Returns:
-//   grounding: { seriesKey: { low, high, expected } }    — the band for reportDate
-//   forecast:  { seriesKey: [ { pointDate, value, low, high } x7 ] } — reportDate+1..+7
+//   grounding: { seriesKey: { low, high, expected } }     — the band for reportDate
+//   forecast:  { seriesKey: [ { pointDate, value, low, high } ] } — reportDate+1 only
 async function buildForecast(reportDate) {
   const start = addDays(reportDate, -HISTORY_DAYS);
   const rows = await query(

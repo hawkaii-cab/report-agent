@@ -89,21 +89,24 @@ async function main() {
         }
       }
 
-      // Forecast rows for this report's primary (charted) series.
+      // Forecast rows for every series in this report that AI.FORECAST covered.
+      // (Most reports have one — multi-chart sections like suvidha have several.)
       const seriesKeys = [...new Set(series.map((s) => s.seriesKey))];
-      const primaryKey = seriesKeys.find((k) => fc.forecast[k]);
+      const forecastedKeys = seriesKeys.filter((k) => fc.forecast[k]);
       const fcRows = [];
-      let projection = null;
-      if (primaryKey) {
-        for (const p of fc.forecast[primaryKey]) {
+      for (const k of forecastedKeys) {
+        for (const p of fc.forecast[k]) {
           fcRows.push({
-            reportName: mod.REPORT_NAME, seriesKey: primaryKey, pointDate: p.pointDate,
+            reportName: mod.REPORT_NAME, seriesKey: k, pointDate: p.pointDate,
             value: p.value, kind: 'forecast', lowerBound: p.low, upperBound: p.high,
           });
         }
-        // Projection note only when a headline metric IS the charted series — skips
-        // active_users, whose headline is a window count, not the daily series, so a
-        // daily-active projection must not be narrated against the window metric.
+      }
+      // Projection note only when a headline metric IS one of the forecasted series —
+      // skips active_users, whose headline is a window count, not the daily series.
+      let projection = null;
+      const primaryKey = forecastedKeys[0];
+      if (primaryKey) {
         const hl = metrics.find((m) => m.section === 'headline' && m.metricKey === primaryKey);
         if (hl) projection = projectionNote(hl.metricLabel, fc.forecast[primaryKey]);
       }
