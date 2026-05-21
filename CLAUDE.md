@@ -9,7 +9,7 @@ npm run report:run                       # rollup yesterday IST → reporting.Re
 npm run report:pdf                       # render yesterday's PDF → out/report-<date>.pdf
 REPORT_DATE=2026-05-19 npm run report:run
 REPORT_DATE=2026-05-19 npm run report:pdf
-AI_INSIGHTS=false npm run report:run     # skip AI prose (numeric rollup only)
+AI_INSIGHTS=true  npm run report:run     # opt in to AI insight prose (off by default)
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
 ```
 

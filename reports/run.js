@@ -2,7 +2,7 @@
 // Computes one IST day's report metrics + trend series + AI.FORECAST projection +
 // AI insights and writes them to reporting.ReportMetrics / reporting.ReportTimeseries.
 //   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
-//   AI_INSIGHTS=false        skip the AI insight step (numeric rollup only)
+//   AI_INSIGHTS=true         opt in to the AI insight step (off by default)
 //   FORECAST=false           skip the AI.FORECAST step (no projection / grounding)
 const fs = require('fs');
 const path = require('path');
@@ -22,7 +22,7 @@ const REPORTS = [
   require('./consumption'),
 ];
 
-const AI_ON = process.env.AI_INSIGHTS !== 'false';
+const AI_ON = process.env.AI_INSIGHTS === 'true';
 const FORECAST_ON = process.env.FORECAST !== 'false';
 
 // Apply L3 metric views from reports/sql/ (CREATE OR REPLACE VIEW — idempotent).

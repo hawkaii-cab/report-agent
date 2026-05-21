@@ -159,8 +159,8 @@ function kpiGrid(cards) {
   };
 }
 
-// One report section: heading, headline number(s), breakdown table, trend chart,
-// insight. `seriesRows` = every ReportTimeseries row for this report.
+// One report section: heading, headline number(s), breakdown table, trend chart.
+// `seriesRows` = every ReportTimeseries row for this report.
 function reportSection(sec, metrics, seriesRows) {
   const rows = metrics.filter((m) => m.reportName === sec.name);
   // deterministic order: headlines small-to-large (7d before 30d), breakdown big-first
@@ -168,7 +168,6 @@ function reportSection(sec, metrics, seriesRows) {
     .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
   const breakdown = rows.filter((m) => m.section === 'breakdown')
     .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
-  const insight = (rows.find((m) => m.metricKey === 'ai_insight') || {}).insightText;
 
   const block = [];
   // each section owns a page — heading carries the section accent colour
@@ -187,11 +186,11 @@ function reportSection(sec, metrics, seriesRows) {
       const d = deltaText(m.pctDelta);
       const r = rangeText(m);
       const lines = [
-        { text: m.metricLabel, fontSize: 8, color: MUTED },
-        { text: fmtValue(m.value, m.unit), fontSize: 20, bold: true, color: INK, margin: [0, 2, 0, 1] },
-        { text: d.text, fontSize: 8, color: d.color },
+        { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
+        { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
+        { text: d.text, fontSize: 9, color: d.color },
       ];
-      if (r) lines.push({ text: r.text, fontSize: 8, color: r.color, margin: [0, 1, 0, 0] });
+      if (r) lines.push({ text: r.text, fontSize: 9, color: r.color, margin: [0, 1, 0, 0] });
       return { stack: lines };
     }),
     columnGap: 24,
@@ -205,28 +204,28 @@ function reportSection(sec, metrics, seriesRows) {
         widths: ['*', 'auto', 'auto'],
         body: [
           [
-            { text: 'BREAKDOWN', fontSize: 7, color: MUTED, border: [false, false, false, true] },
-            { text: 'VALUE', fontSize: 7, color: MUTED, alignment: 'right', border: [false, false, false, true] },
-            { text: 'Δ vs PREV', fontSize: 7, color: MUTED, alignment: 'right', border: [false, false, false, true] },
+            { text: 'BREAKDOWN', fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, border: [false, false, false, true] },
+            { text: 'VALUE',     fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: 'right', border: [false, false, false, true] },
+            { text: 'Δ vs PREV', fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: 'right', border: [false, false, false, true] },
           ],
           ...breakdown.map((m) => {
             const d = deltaText(m.pctDelta);
             return [
-              { text: m.metricLabel, fontSize: 9, color: INK },
-              { text: fmtValue(m.value, m.unit), fontSize: 9, color: INK, alignment: 'right' },
-              { text: d.text.replace(' vs prev day', ''), fontSize: 9, color: d.color, alignment: 'right' },
+              { text: m.metricLabel, fontSize: 11, color: INK },
+              { text: fmtValue(m.value, m.unit), fontSize: 11, bold: true, color: INK, alignment: 'right' },
+              { text: d.text.replace(' vs prev day', ''), fontSize: 11, bold: true, color: d.color, alignment: 'right' },
             ];
           }),
         ],
       },
       layout: {
-        hLineWidth: (i) => (i === 1 ? 0.5 : 0),
+        hLineWidth: (i) => (i === 1 ? 1.2 : 0),
         vLineWidth: () => 0,
-        hLineColor: () => '#e5e7eb',
+        hLineColor: () => '#1f2937',
         // gap before the value/delta columns so right-aligned headers don't touch
         paddingLeft: (i) => (i === 0 ? 0 : 16),
         paddingRight: () => 0,
-        paddingTop: () => 3, paddingBottom: () => 3,
+        paddingTop: () => 5, paddingBottom: () => 5,
       },
       margin: [12, 0, 0, 8],
     });
@@ -245,7 +244,7 @@ function reportSection(sec, metrics, seriesRows) {
     // actual point, with the standard 1-day forecast continuation + 95% band.
     // Cap each page at 2 charts: every 3rd chart starts a new page.
     sec.multiCharts.forEach((mc, i) => {
-      const title = { text: mc.title, fontSize: 8, color: MUTED, italics: true, margin: [12, 6, 0, 2] };
+      const title = { text: mc.title, fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] };
       if (i > 0 && i % 2 === 0) title.pageBreak = 'before';
       block.push(title);
       const actual = seriesRows
@@ -256,7 +255,7 @@ function reportSection(sec, metrics, seriesRows) {
         .filter((s) => s.seriesKey === mc.series && s.kind === 'forecast')
         .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-      block.push({ svg: areaBasicChart(actual, fc, { width: 515, height: 140, color: sec.color }), width: 515 });
+      block.push({ svg: areaBasicChart(actual, fc, { width: 515, height: 240, color: sec.color }), width: 515 });
     });
   } else if (sec.components && actualDates.length) {
     const components = sec.components.map((key, i) => {
@@ -269,12 +268,12 @@ function reportSection(sec, metrics, seriesRows) {
         values: actualDates.map((d) => byDate[d] || 0) };
     });
     block.push({ svg: stackedAreaChart(actualDates, components, forecastPts,
-      { width: 515, height: 210 }), width: 515 });
+      { width: 515, height: 280 }), width: 515 });
     block.push({ text: 'Stacked = category breakdown · dashed = 1-day total forecast · shaded = 95% range',
       fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
   } else if (actualDates.length) {
     if (sec.seriesLabel) {
-      block.push({ text: sec.seriesLabel, fontSize: 8, color: MUTED, margin: [12, 2, 0, 2] });
+      block.push({ text: sec.seriesLabel, fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] });
     }
     const actual = seriesRows
       .filter((s) => s.seriesKey === sec.series && s.kind !== 'forecast')
@@ -283,26 +282,13 @@ function reportSection(sec, metrics, seriesRows) {
     const chart = sec.chartType === 'bar' ? barChart
       : sec.chartType === 'area-basic' ? areaBasicChart
       : areaChart;
-    block.push({ svg: chart(actual, forecastPts, { width: 515, height: 210, color: sec.color }), width: 515 });
+    block.push({ svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color }), width: 515 });
     if (forecastPts.length) {
       const cap = sec.chartType === 'bar'
         ? 'Solid bars = actual · faded = 1-day forecast · shaded = 95% range'
         : 'Solid = actual · dashed = 1-day forecast · shaded = 95% range';
       block.push({ text: cap, fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
     }
-  }
-
-  // AI insight paragraph.
-  if (insight) {
-    block.push({
-      table: { widths: ['*'], body: [[{ text: insight, fontSize: 9, italics: true, color: INK }]] },
-      layout: {
-        hLineWidth: () => 0, vLineWidth: () => 0,
-        paddingLeft: () => 10, paddingRight: () => 10, paddingTop: () => 8, paddingBottom: () => 8,
-        fillColor: () => CARD,
-      },
-      margin: [12, 8, 0, 0],
-    });
   }
 
   return block;
@@ -317,22 +303,11 @@ function buildDoc({ metrics, series }, reportDate) {
       .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
     kpis.push(...hl);
   }
-  const execInsight = (metrics.find(
-    (m) => m.reportName === 'executive_summary' && m.metricKey === 'ai_insight'
-  ) || {}).insightText;
-
   const content = [
     { text: 'Cabswale', fontSize: 24, bold: true, color: BRAND },
     { text: 'Daily Executive Report', fontSize: 14, color: INK, margin: [0, 0, 0, 2] },
     { text: prettyDate(reportDate), fontSize: 10, color: MUTED, margin: [0, 0, 0, 16] },
   ];
-
-  if (execInsight) {
-    content.push(
-      { text: 'EXECUTIVE SUMMARY', fontSize: 8, bold: true, color: MUTED, characterSpacing: 0.5, margin: [0, 0, 0, 4] },
-      { text: execInsight, fontSize: 10, color: INK, lineHeight: 1.25, margin: [0, 0, 0, 16] }
-    );
-  }
 
   content.push(
     { text: 'KEY METRICS', fontSize: 8, bold: true, color: MUTED, characterSpacing: 0.5, margin: [0, 0, 0, 6] },
