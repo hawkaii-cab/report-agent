@@ -1,5 +1,10 @@
 // Report 6 — Active Users: distinct drivers who opened the app, over the trailing 7-day
 // and 30-day windows. Source: production.driverDailyStats (appAccess).
+//
+// Why not businessDataset.drivers.lastAccess: lastAccess is a moving max per driver,
+// not a per-day fact, so any past window is silently eroded by drivers who accessed
+// again later — the prior-period count drops ~30% vs truth, producing spurious deltas.
+// Per-day history requires the daily-stats fact table.
 const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'active_users';

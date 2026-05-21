@@ -4,6 +4,6 @@ CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_users_daily` AS
 SELECT
   DATE(onboardedAt, 'Asia/Kolkata') AS istDate,
   COUNT(*)                          AS onboarded_users
-FROM `bwi-cabswalle.production.drivers`
+FROM `bwi-cabswalle.businessDataset.drivers`
 WHERE onboardedAt IS NOT NULL
 GROUP BY 1;

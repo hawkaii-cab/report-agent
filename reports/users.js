@@ -18,8 +18,8 @@ async function build(reportDate) {
 
   // premium_users — current-state count (stock metric; prior comes from yesterday's row).
   const [prem] = await query(
-    'SELECT COUNT(*) AS n FROM `bwi-cabswalle.production.drivers` ' +
-    'WHERE premiumDriverStatusPremiumDriver = TRUE'
+    'SELECT COUNT(*) AS n FROM `bwi-cabswalle.businessDataset.drivers` ' +
+    'WHERE premium = TRUE'
   );
   const premiumUsers = Number(prem.n || 0);
   const priorPremium = await priorMetricValue(REPORT_NAME, 'premium_users', reportDate);
