@@ -22,6 +22,8 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'challan'
   UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
     FROM \`bwi-cabswalle.reporting.v_users_daily\`
+  UNION ALL SELECT 'premium_onboarded_daily', istDate, premium_onboarded
+    FROM \`bwi-cabswalle.reporting.v_users_daily\`
   UNION ALL SELECT 'active_users_daily', istDate, active_drivers
     FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
   UNION ALL SELECT 'wallet_consumption', istDate, SUM(amount) v

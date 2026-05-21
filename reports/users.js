@@ -9,12 +9,14 @@ async function build(reportDate) {
   const windowStart = addDays(reportDate, -6);
 
   const rows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, onboarded_users ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, onboarded_users, premium_onboarded ' +
     'FROM `bwi-cabswalle.reporting.v_users_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
-  const onboardedOn = (ds) => Number((rows.find((r) => r.istDate === ds) || {}).onboarded_users || 0);
+  const rowOn = (ds) => rows.find((r) => r.istDate === ds) || {};
+  const onboardedOn = (ds) => Number(rowOn(ds).onboarded_users || 0);
+  const premiumOnboardedOn = (ds) => Number(rowOn(ds).premium_onboarded || 0);
 
   // premium_users — current-state count (stock metric; prior comes from yesterday's row).
   const [prem] = await query(
@@ -37,7 +39,8 @@ async function build(reportDate) {
   const series = [];
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
-    series.push({ reportName: REPORT_NAME, seriesKey: 'onboarded_users', pointDate: ds, value: onboardedOn(ds) });
+    series.push({ reportName: REPORT_NAME, seriesKey: 'onboarded_users',         pointDate: ds, value: onboardedOn(ds) });
+    series.push({ reportName: REPORT_NAME, seriesKey: 'premium_onboarded_daily', pointDate: ds, value: premiumOnboardedOn(ds) });
   }
   return { metrics, series };
 }

@@ -45,7 +45,11 @@ const SECTIONS = [
       { series: 'suvidha_non_challan', title: 'SuvidhaAitp + SuvidhaBorderTax + SuvidhaPuc + SuvidhaRcMobileUpdate + SuvidhaStateTax + SuvidhaStateTaxCheck' },
       { series: 'suvidha_challan',     title: 'SuvidhaChallanRequests + SuvidhaChallanCheck' },
     ] },
-  { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a', chartType: 'area-basic' },
+  { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a',
+    multiCharts: [
+      { series: 'onboarded_users',         title: 'Onboarded Drivers' },
+      { series: 'premium_onboarded_daily', title: 'Premium Drivers (of those onboarded that day, currently premium)' },
+    ] },
   { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'bar',
     seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
   { name: 'consumption',  title: 'Consumption',          series: 'wallet_consumption',   color: '#4f46e5',
