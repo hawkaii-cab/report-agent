@@ -45,7 +45,7 @@ const SECTIONS = [
       { series: 'suvidha_non_challan', title: 'SuvidhaAitp + SuvidhaBorderTax + SuvidhaPuc + SuvidhaRcMobileUpdate + SuvidhaStateTax + SuvidhaStateTaxCheck' },
       { series: 'suvidha_challan',     title: 'SuvidhaChallanRequests + SuvidhaChallanCheck' },
     ] },
-  { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a', chartType: 'bar' },
+  { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a', chartType: 'area-basic' },
   { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'bar',
     seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
   { name: 'consumption',  title: 'Consumption',          series: 'wallet_consumption',   color: '#4f46e5',
@@ -259,7 +259,9 @@ function reportSection(sec, metrics, seriesRows) {
       .filter((s) => s.seriesKey === sec.series && s.kind !== 'forecast')
       .map((s) => ({ pointDate: s.pointDate, value: s.value }))
       .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-    const chart = sec.chartType === 'bar' ? barChart : areaChart;
+    const chart = sec.chartType === 'bar' ? barChart
+      : sec.chartType === 'area-basic' ? areaBasicChart
+      : areaChart;
     block.push({ svg: chart(actual, forecastPts, { width: 515, height: 210, color: sec.color }), width: 515 });
     if (forecastPts.length) {
       const cap = sec.chartType === 'bar'
