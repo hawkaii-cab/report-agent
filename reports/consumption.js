@@ -1,5 +1,5 @@
-// Report 7 — Consumption: money spent OUT of driver wallets (IST day). wallet_consumption
-// = total wallet debits; booking/suvidha/others = its components. Source: Wallet.
+// Report 7 — Consumption: daily wallet movement (IST day). wallet_consumption = total
+// debits (booking + suvidha + others); wallet_topup = credit-only inflow.  Source: Wallet.
 const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'consumption';
@@ -14,9 +14,11 @@ async function build(reportDate) {
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
-  // cat=null sums all debit categories (total wallet consumption).
+  // cat=null sums the three debit categories — total wallet consumption (outflow).
+  // walletTopUp lives in the same view but is excluded from that total.
+  const DEBIT_CATS = ['booking', 'suvidha', 'others'];
   const sumFor = (ds, cat) => rows
-    .filter((r) => r.istDate === ds && (cat === null || r.category === cat))
+    .filter((r) => r.istDate === ds && (cat === null ? DEBIT_CATS.includes(r.category) : r.category === cat))
     .reduce((s, r) => s + Number(r.amount || 0), 0);
 
   const defs = [
@@ -24,6 +26,7 @@ async function build(reportDate) {
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking Consumption', cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha Consumption', cat: 'suvidha' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other Consumption',   cat: 'others' },
+    { section: 'breakdown', key: 'wallet_topup',        label: 'Wallet Top-up',       cat: 'walletTopUp' },
   ];
 
   const metrics = defs.map((d) => {

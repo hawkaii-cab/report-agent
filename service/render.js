@@ -38,7 +38,11 @@ const SECTIONS = [
     components: ['subscription_collection', 'wallet_collection', 'suvidha_collected'] },
   { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
     components: ['new_user_subscription', 'old_user_subscription'] },
-  { name: 'booking',      title: 'Booking Revenue',      series: 'booking_revenue',      color: '#0891b2', chartType: 'area' },
+  { name: 'booking',      title: 'Booking Revenue',      series: 'booking_revenue',      color: '#0891b2',
+    multiCharts: [
+      { series: 'booking_revenue',      title: 'Booking Revenue' },
+      { series: 'trips_phone_exchange', title: 'Trips with Phone Exchange' },
+    ] },
   { name: 'suvidha',      title: 'Suvidha Consumption',  series: 'suvidha_total',  color: '#ea580c',
     multiCharts: [
       { series: 'suvidha_total',       title: 'Total (all 8 Suvidha tables)' },
@@ -50,10 +54,15 @@ const SECTIONS = [
       { series: 'onboarded_users',         title: 'Onboarded Drivers' },
       { series: 'premium_onboarded_daily', title: 'Premium Drivers (of those onboarded that day, currently premium)' },
     ] },
-  { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'bar',
+  { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'area-basic',
     seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
   { name: 'consumption',  title: 'Consumption',          series: 'wallet_consumption',   color: '#4f46e5',
-    components: ['booking_consumption', 'suvidha_consumption', 'others_consumption'] },
+    multiCharts: [
+      { series: 'wallet_consumption',  title: 'Wallet Consumption (total wallet debits)' },
+      { series: 'booking_consumption', title: 'Booking Consumption' },
+      { series: 'suvidha_consumption', title: 'Suvidha Consumption' },
+      { series: 'wallet_topup',        title: 'Wallet Top-up (credits in)' },
+    ] },
 ];
 
 // Stacked-composition band colours, applied in component order.
@@ -229,8 +238,11 @@ function reportSection(sec, metrics, seriesRows) {
   if (sec.multiCharts && actualDates.length) {
     // Multi-chart section: one filled-area chart per subseries, labelled at every
     // actual point, with the standard 1-day forecast continuation + 95% band.
-    for (const mc of sec.multiCharts) {
-      block.push({ text: mc.title, fontSize: 8, color: MUTED, italics: true, margin: [12, 6, 0, 2] });
+    // Cap each page at 2 charts: every 3rd chart starts a new page.
+    sec.multiCharts.forEach((mc, i) => {
+      const title = { text: mc.title, fontSize: 8, color: MUTED, italics: true, margin: [12, 6, 0, 2] };
+      if (i > 0 && i % 2 === 0) title.pageBreak = 'before';
+      block.push(title);
       const actual = seriesRows
         .filter((s) => s.seriesKey === mc.series && s.kind !== 'forecast')
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
@@ -240,7 +252,7 @@ function reportSection(sec, metrics, seriesRows) {
         .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
       block.push({ svg: areaBasicChart(actual, fc, { width: 515, height: 140, color: sec.color }), width: 515 });
-    }
+    });
   } else if (sec.components && actualDates.length) {
     const components = sec.components.map((key, i) => {
       const byDate = {};

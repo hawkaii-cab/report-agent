@@ -27,7 +27,10 @@ const SERIES_UNION = `
   UNION ALL SELECT 'active_users_daily', istDate, active_drivers
     FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
   UNION ALL SELECT 'wallet_consumption', istDate, SUM(amount) v
-    FROM \`bwi-cabswalle.reporting.v_consumption_daily\` GROUP BY istDate`;
+    FROM \`bwi-cabswalle.reporting.v_consumption_daily\`
+    WHERE category IN ('booking', 'suvidha', 'others') GROUP BY istDate
+  UNION ALL SELECT 'wallet_topup', istDate, amount
+    FROM \`bwi-cabswalle.reporting.v_consumption_daily\` WHERE category = 'walletTopUp'`;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM
 const HORIZON = 2;         // reportDate (grounding) + 1 forward day

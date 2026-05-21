@@ -177,11 +177,20 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
   const bandHeight = allDates.map((_, i) =>
     at(i, { bridge: 0, fc: (f) => (Number(f.high) || 0) - (Number(f.low) || 0) }));
 
-  const compSeries = components.map((c) => ({
+  // Per-day totals across all stacked components — labelled at the top of the stack.
+  const totals = actualDates.map((_, i) =>
+    components.reduce((s, c) => s + (Number(c.values[i]) || 0), 0));
+
+  const compSeries = components.map((c, idx) => ({
     type: 'line', name: c.name, stack: 'comp', symbol: 'none',
     data: [...c.values.map((v) => Number(v) || 0), ...fc.map(() => null)],
     lineStyle: { width: 1, color: c.color }, itemStyle: { color: c.color },
     areaStyle: { color: rgba(c.color, 0.85) },
+    // Top component carries the per-day stack-total label.
+    ...(idx === components.length - 1 ? {
+      label: { show: true, position: 'top', fontSize: 9, fontWeight: 'bold', color: '#1f2937',
+        formatter: (o) => (o.dataIndex < aN ? fmtShort(totals[o.dataIndex]) : '') },
+    } : {}),
   }));
 
   return render(width, height, {
