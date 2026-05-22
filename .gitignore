@@ -3,3 +3,5 @@ node_modules/
 *.ndjson
 out/
 .DS_Store
+.env
+.env.local

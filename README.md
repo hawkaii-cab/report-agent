@@ -17,16 +17,44 @@ production.*       ─┼─► reports/sql/v_*_daily.sql ──► reports/<nam
 npm install
 npm run report:run                       # rollup for yesterday IST  → reporting.*
 npm run report:pdf                       # render PDF                → out/report-<date>.pdf
+npm run report:notify                    # WhatsApp the PDF          → Interakt template push
 REPORT_DATE=2026-05-19 npm run report:run
 REPORT_DATE=2026-05-19 npm run report:pdf
 ```
 
 Environment flags:
-- `REPORT_DATE=YYYY-MM-DD` — override the report day (default: yesterday IST). **Both scripts read this from `process.env`, not argv.**
+- `REPORT_DATE=YYYY-MM-DD` — override the report day (default: yesterday IST). **All scripts read this from `process.env`, not argv.**
 - `AI_INSIGHTS=true` — opt in to the per-section AI insight prose (off by default).
 - `FORECAST=false` — skip the `AI.FORECAST` step (no projection, no expected-range grounding).
+- `WHATSAPP_NOTIFY=true` — opt in to the WhatsApp send step (off by default; the script is a no-op without it).
 
 Auth: `partnersdb-service-account.json` (gitignored), BigQuery project `bwi-cabswalle`, location `US`.
+
+### WhatsApp delivery (`report:notify`)
+
+Uploads `out/report-<date>.pdf` to GCS, gets a 7-day signed URL, and POSTs the Interakt `daily_business_report` template once per recipient (template has a PDF document header + one body variable — the human-readable date, e.g. `20 May, 2026`). HTTP shape mirrors `cabswale-customers/backend/functions/process/whatsapp.js`, which already drives the same Interakt account in production.
+
+Required env vars when `WHATSAPP_NOTIFY=true`:
+
+| var | example | notes |
+|---|---|---|
+| `INTERAKT_API_KEY` | `Tm9Jam9iLU…` | From Interakt dashboard → Developer Settings. |
+| `WHATSAPP_RECIPIENTS` | `+919999999999,+918888888888` | Comma-separated; India numbers only (matches `cabswale-customers` convention). |
+| `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default. Must be an approved template tied to a PublicAPI campaign. |
+| `WHATSAPP_TEMPLATE_LANG` | `en` | Default. |
+| `WHATSAPP_GCS_BUCKET` | `bwi-cabswalle.appspot.com` | Default — the existing cabswale Firebase Storage bucket (Firebase Storage *is* GCS; same `@google-cloud/storage` client). PDFs upload to `reports/report-<date>.pdf`. Override only if you want a separate bucket. |
+
+The service account in `partnersdb-service-account.json` already has access to the BigQuery project, but verify it carries `roles/storage.objectAdmin` (or at least `objectCreator` + `objectViewer`) on the bucket if signed-URL generation fails.
+
+Typical daily run:
+
+```bash
+REPORT_DATE=2026-05-21 npm run report:run \
+  && REPORT_DATE=2026-05-21 npm run report:pdf \
+  && REPORT_DATE=2026-05-21 WHATSAPP_NOTIFY=true npm run report:notify
+```
+
+`report:notify` is decoupled from `report:pdf` on purpose — re-rendering the PDF for a debug regen won't accidentally re-send. The script exits 0 (no-op) when `WHATSAPP_NOTIFY` is unset, so the cron line can carry it unconditionally and you flip the flag to enable.
 
 ## Domain model
 
@@ -145,4 +173,5 @@ reports/
 service/
   charts.js             ECharts SVG SSR — areaChart, areaBasicChart, stackedAreaChart, barChart
   render.js             pdfmake — SECTIONS array drives layout; reads reporting.* only
+  notify.js             WhatsApp delivery — PDF → GCS signed URL → Interakt template POST
 ```
