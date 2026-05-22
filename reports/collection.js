@@ -13,7 +13,6 @@ const METRICS = [
   { key: 'subscription_collection', label: 'Subscription Collection', section: 'breakdown', cat: 'subscription', field: 'amount' },
   { key: 'wallet_collection',       label: 'Wallet Collection',       section: 'breakdown', cat: 'wallet',       field: 'amount' },
   { key: 'suvidha_collected',       label: 'Suvidha Collected',       section: 'breakdown', cat: 'suvidha',      field: 'amount' },
-  { key: 'suvidha_tax',             label: 'Suvidha Tax Amount',      section: 'breakdown', cat: 'suvidha',      field: 'suvidhaTax' },
 ];
 
 async function build(reportDate) {
