@@ -14,6 +14,7 @@ const { buildForecast } = require('./forecast');
 // Add a module here to add a report section; nothing else changes.
 const REPORTS = [
   require('./collection'),
+  require('./revenue'),
   require('./subscription'),
   require('./booking'),
   require('./suvidha'),

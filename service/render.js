@@ -36,6 +36,8 @@ const ALERT = '#d97706'; // metric outside its AI.FORECAST expected range
 const SECTIONS = [
   { name: 'collection',   title: 'Collection',           series: 'total_collection',     color: '#2563eb', chartType: 'area-basic',
     seriesLabel: 'Total Collection (subscription + wallet + suvidha)' },
+  { name: 'revenue',      title: 'Revenue',              series: 'total_revenue',        color: '#b45309', chartType: 'area-basic',
+    seriesLabel: 'Total Revenue (subscription + booking + suvidha net)' },
   { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
     multiCharts: [
       { series: 'subscription_revenue',  title: 'Total Subscription Revenue' },
@@ -331,14 +333,6 @@ function buildDoc({ metrics, series }, reportDate) {
     { text: 'This report is under active development.', fontSize: 12, color: INK, margin: [0, 16, 0, 6] },
     { text: 'Numbers have not been fully validated end-to-end — treat figures as indicative, not authoritative.',
       fontSize: 11, color: MUTED, margin: [0, 0, 0, 16] },
-    { text: 'Known gaps:', fontSize: 11, bold: true, color: INK, margin: [0, 4, 0, 4] },
-    { ul: [
-      { text: 'Premium-driver daily snapshot logging is pending.', fontSize: 11, color: MUTED },
-      { text: 'Active-user counts still depend on production.driverDailyStats (slated to move into businessDataset).',
-        fontSize: 11, color: MUTED },
-      { text: 'Forecast bands and AI insights are advisory and may be revised as inputs stabilise.',
-        fontSize: 11, color: MUTED },
-    ] }
   );
 
   return {

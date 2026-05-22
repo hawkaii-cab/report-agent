@@ -10,6 +10,15 @@ const { query, addDays } = require('./lib');
 const SERIES_UNION = `
   SELECT 'total_collection' sid, istDate dt, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_collection_daily\` GROUP BY istDate
+  UNION ALL SELECT 'total_revenue', s.istDate,
+    s.revenue + IFNULL(b.booking_revenue, 0) + IFNULL(su.net_revenue, 0)
+    FROM \`bwi-cabswalle.reporting.v_subscription_daily\` s
+    LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\` b ON s.istDate = b.istDate
+    LEFT JOIN (
+      SELECT istDate, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue
+      FROM \`bwi-cabswalle.reporting.v_collection_daily\`
+      WHERE category = 'suvidha' GROUP BY istDate
+    ) su ON s.istDate = su.istDate
   UNION ALL SELECT 'subscription_revenue', istDate, revenue
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
   UNION ALL SELECT 'booking_revenue', istDate, booking_revenue
