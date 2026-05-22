@@ -87,17 +87,17 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
 | Onboarded Drivers ⏩ | `onboarded_users` | `businessDataset.drivers` | `v_users_daily` | `COUNT(*)` per `DATE(onboardedAt, 'Asia/Kolkata')` — pure flow metric |
-| Premium Drivers (cohort) ⏩ | `premium_onboarded_daily` | `businessDataset.drivers` | `v_users_daily` | `COUNTIF(premium = TRUE)` on the same onboarding cohort — **cohort-quality view**, not same-day conversion: older days have had more conversion runway, so the trend slopes upward toward the past |
+| Premium Drivers ⏩ | `premium_users_daily` | `businessDataset.DriverDailySnapshot` | — (direct table read) | `premiumDrivers` per `snapshotDate` — total premium count frozen at the post-midnight snapshot, a real per-day stock series |
 
-> The breakdown-table metric `premium_users` is a **stock count** (`COUNT(*) FROM drivers WHERE premium = TRUE`), not the cohort series — its prior day comes from yesterday's stored row via `priorMetricValue()`.
+> The breakdown-table metric `premium_users` reads the same snapshot column (current = `reportDate`'s row, prior = `reportDate-1`'s row), so no `priorMetricValue()` workaround.
 
 ### 6 · Active Users (1 area-basic chart)
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
-| Daily active drivers ⏩ | `active_users_daily` | `production.driverDailyStats` | `v_active_users_daily` | `COUNT(DISTINCT driverId) WHERE appAccess = TRUE` per IST day. The 7d / 30d headline numbers come from the same fact table via windowed `COUNT(DISTINCT … BETWEEN d-6 AND d)` (not from this view) |
+| Daily active drivers ⏩ | `active_users_daily` | `businessDataset.DriverDailySnapshot` | `v_active_users_daily` | `activeToday` column per IST day — drivers whose `lastAccess` fell on that calendar day in IST, captured at the post-midnight snapshot. The 7d / 30d headline numbers come from the same snapshot's `activeUsers7d` / `activeUsers30d` columns (single-row lookup per day, not the view) |
 
-> **Why not `drivers.lastAccess`?** It's a moving-max per driver, not a per-day fact — any past window is silently eroded by drivers who accessed again later, dropping the prior-period count ~30% vs truth and producing spurious deltas. The fact-table source removes that bias.
+> **About `drivers.lastAccess`.** It's a moving-max per driver, so any past window queried live drifts as drivers access again later. The snapshot table freezes the windowed counts once a day (written by `syncTableDaily` in `bwi-cabswalle/functions/process/bigQuerySync.js` right after `syncBusinessDrivers()`), giving a real per-day fact without that bias. `production.driverDailyStats` is no longer used.
 
 ### 7 · Consumption (4 area-basic charts)
 
@@ -136,7 +136,7 @@ reports/
   booking.js            section 3 (TripsConfirmed)
   suvidha.js            section 4 (8 Suvidha* tables)
   users.js              section 5 (drivers)
-  active-users.js       section 6 (driverDailyStats)
+  active-users.js       section 6 (DriverDailySnapshot)
   consumption.js        section 7 (Wallet)
   forecast.js           AI.FORECAST / TimesFM — projection + grounding
   insights.js           AI.GENERATE prose (dormant unless AI_INSIGHTS=true)

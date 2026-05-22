@@ -1,9 +1,11 @@
--- Report 6 (active_users) metric definition: distinct drivers who opened the app per day.
--- driverDailyStats.date is the IST calendar day; appAccess marks an app open.
+-- Report 6 (active_users) per-day trend: count of drivers whose lastAccess fell
+-- on a given IST calendar day, captured at the post-midnight snapshot.
+-- Source: businessDataset.DriverDailySnapshot (written by syncTableDaily in
+-- bwi-cabswalle/functions/process/bigQuerySync.js after syncBusinessDrivers).
+-- The snapshot is the only sanctioned per-day activity source; production.driverDailyStats
+-- is no longer used.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_active_users_daily` AS
 SELECT
-  date                     AS istDate,
-  COUNT(DISTINCT driverId) AS active_drivers
-FROM `bwi-cabswalle.production.driverDailyStats`
-WHERE appAccess = TRUE
-GROUP BY 1;
+  snapshotDate AS istDate,
+  activeToday  AS active_drivers
+FROM `bwi-cabswalle.businessDataset.DriverDailySnapshot`;

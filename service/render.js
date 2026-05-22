@@ -34,8 +34,8 @@ const ALERT = '#d97706'; // metric outside its AI.FORECAST expected range
 // otherwise a single-series chart of `series` in the section colour — `chartType`
 // 'area' for revenue trends, 'bar' for daily counts.
 const SECTIONS = [
-  { name: 'collection',   title: 'Collection',           series: 'total_collection',     color: '#2563eb',
-    components: ['subscription_collection', 'wallet_collection', 'suvidha_collected'] },
+  { name: 'collection',   title: 'Collection',           series: 'total_collection',     color: '#2563eb', chartType: 'area-basic',
+    seriesLabel: 'Total Collection (subscription + wallet + suvidha)' },
   { name: 'subscription', title: 'Subscription Revenue', series: 'subscription_revenue', color: '#7c3aed',
     multiCharts: [
       { series: 'subscription_revenue',  title: 'Total Subscription Revenue' },
@@ -57,7 +57,7 @@ const SECTIONS = [
   { name: 'users',        title: 'Users',                series: 'onboarded_users',      color: '#16a34a',
     multiCharts: [
       { series: 'onboarded_users',         title: 'Onboarded Drivers' },
-      { series: 'premium_onboarded_daily', title: 'Premium Drivers (of those onboarded that day, currently premium)' },
+      { series: 'premium_users_daily', title: 'Premium Drivers (total premium count per day)' },
     ] },
   { name: 'active_users', title: 'Active Users',         series: 'active_users_daily',   color: '#db2777', chartType: 'area-basic',
     seriesLabel: 'Daily active drivers (the headline figures above are 7- and 30-day windows)' },
@@ -304,9 +304,12 @@ function buildDoc({ metrics, series }, reportDate) {
     kpis.push(...hl);
   }
   const content = [
-    { text: 'Cabswale', fontSize: 24, bold: true, color: BRAND },
-    { text: 'Daily Executive Report', fontSize: 14, color: INK, margin: [0, 0, 0, 2] },
-    { text: prettyDate(reportDate), fontSize: 10, color: MUTED, margin: [0, 0, 0, 16] },
+    // Standalone cover page — wordmark, subtitle, date; KPI grid starts on page 2.
+    { text: '', margin: [0, 180, 0, 0] },
+    { canvas: [{ type: 'rect', x: 0, y: 0, w: 60, h: 4, color: BRAND }], margin: [0, 0, 0, 16] },
+    { text: 'CabsWale', fontSize: 44, bold: true, color: BRAND },
+    { text: 'Daily Report', fontSize: 18, color: INK, margin: [0, 4, 0, 8] },
+    { text: prettyDate(reportDate), fontSize: 12, color: MUTED, pageBreak: 'after' },
   ];
 
   content.push(
@@ -319,6 +322,24 @@ function buildDoc({ metrics, series }, reportDate) {
     const rows = series.filter((s) => s.reportName === sec.name);
     content.push(...reportSection(sec, metrics, rows));
   }
+
+  // Closing disclaimer page — flags that the report is still under construction.
+  content.push(
+    { text: '', pageBreak: 'before' },
+    { canvas: [{ type: 'rect', x: 0, y: 0, w: 60, h: 4, color: ALERT }], margin: [0, 180, 0, 16] },
+    { text: 'Work in Progress', fontSize: 22, bold: true, color: INK },
+    { text: 'This report is under active development.', fontSize: 12, color: INK, margin: [0, 16, 0, 6] },
+    { text: 'Numbers have not been fully validated end-to-end — treat figures as indicative, not authoritative.',
+      fontSize: 11, color: MUTED, margin: [0, 0, 0, 16] },
+    { text: 'Known gaps:', fontSize: 11, bold: true, color: INK, margin: [0, 4, 0, 4] },
+    { ul: [
+      { text: 'Premium-driver daily snapshot logging is pending.', fontSize: 11, color: MUTED },
+      { text: 'Active-user counts still depend on production.driverDailyStats (slated to move into businessDataset).',
+        fontSize: 11, color: MUTED },
+      { text: 'Forecast bands and AI insights are advisory and may be revised as inputs stabilise.',
+        fontSize: 11, color: MUTED },
+    ] }
+  );
 
   return {
     pageSize: 'A4',
