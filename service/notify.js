@@ -131,6 +131,7 @@ async function notify(reportDate, outDir) {
     "+917086925798",
     "+919582104311",
     "+919997751340",
+    "+918882511472",
   ];
   const recipients = RECIPIENTS.map(splitPhone);
 
