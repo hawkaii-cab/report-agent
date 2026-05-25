@@ -64,8 +64,8 @@ REPORT_DATE=2026-05-21 npm run report:run \
 |---|---|---|
 | **Collection** | money in | gross payments received from drivers |
 | **Revenue** | money in | cabswale's net take from a category |
-| **Consumption** | money out | driver-wallet debits (booking / suvidha / others) |
-| **Wallet Top-up** | money in | the inflow side of the driver wallet |
+| **Wallet Consumption** | money out | driver-wallet debits (booking + suvidha + others) |
+| **Wallet Recharge** | money in | the inflow side of the driver wallet (walletTopUp credits) |
 
 All calendar arithmetic is **`Asia/Kolkata`** (IST). Source tables store UTC `createdAt`; every L3 view buckets via `DATE(createdAt, 'Asia/Kolkata')`.
 
@@ -89,12 +89,8 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
 | Total Subscription Revenue ⏩ | `subscription_revenue` | `businessDataset.Payments` | `v_subscription_daily` | `SUM(amount) WHERE category='subscription'` per IST day |
-| New-user Subscription | `new_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, only where `istDate = MIN(istDate) OVER driverId` — driver's first-ever subscription day |
-| Old-user Subscription | `old_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, where `istDate > MIN(istDate)` per driver (any renewal) |
-| Active Membership (period-overlap) ⏩ | `active_membership` | `businessDataset.DriversMembershipHistory` | `v_membership_daily` | `COUNT(DISTINCT driverId)` where `startDate ≤ D ≤ COALESCE(endDate, '9999-12-31')` — true per-day active count, immune to current-state `active` flag drift |
-
-> The previous active-membership definition (`production.drivers.membershipActive = TRUE`) lagged reality by ~1 day and had no historical reconstruction. The period-overlap definition is ~7% lower on cutover day and fixes both.
-
+| New User Subscription Revenue | `new_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, only where `istDate = MIN(istDate) OVER driverId` — driver's first-ever subscription day |
+| Old User Subscription Revenue | `old_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, where `istDate > MIN(istDate)` per driver (any renewal) |
 ### 3 · Booking Revenue (2 area-basic charts)
 
 | chart | seriesKey | source table | L3 view | logic |
@@ -129,16 +125,16 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 
 > **About `drivers.lastAccess`.** It's a moving-max per driver, so any past window queried live drifts as drivers access again later. The snapshot table freezes the windowed counts once a day (written by `syncTableDaily` in `bwi-cabswalle/functions/process/bigQuerySync.js` right after `syncBusinessDrivers()`), giving a real per-day fact without that bias. `production.driverDailyStats` is no longer used.
 
-### 7 · Wallet (4 area-basic charts)
+### 7 · Wallet (4 area-basic charts + breakdown)
 
-All four come from the same source. `wallet_consumption` is the **debit-only** outflow total; `wallet_topup` is the credit-only inflow side, kept separate from the total.
+Two headline metrics side by side: **Wallet Consumption** (total debits) and **Wallet Recharge** (total credits). The breakdown table lists the three debit sub-components. All from one source.
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
-| Wallet ⏩ | `wallet_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category IN ('booking','suvidha','others')` per IST day |
+| Wallet Recharge ⏩ | `wallet_topup` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='walletTopUp'` (credit-only inflow) |
+| Wallet Consumption ⏩ | `wallet_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category IN ('booking','suvidha','others')` per IST day |
 | Booking | `booking_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='booking'` |
 | Suvidha | `suvidha_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='suvidha'` |
-| Wallet Top-up ⏩ | `wallet_topup` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='walletTopUp'` (credit-only inflow) |
 
 ## Caveats worth knowing
 

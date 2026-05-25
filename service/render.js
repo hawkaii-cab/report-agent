@@ -72,15 +72,11 @@ const SECTIONS = [
       { series: "subscription_revenue", title: "Total Subscription Revenue" },
       {
         series: "new_user_subscription",
-        title: "New-user Subscription (driver's first-ever)",
+        title: "New User Subscription Revenue",
       },
       {
         series: "old_user_subscription",
-        title: "Old-user Subscription (renewals)",
-      },
-      {
-        series: "active_membership",
-        title: "Active Membership (period-overlap)",
+        title: "Old User Subscription Revenue",
       },
     ],
   },

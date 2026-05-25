@@ -37,8 +37,8 @@ async function build(reportDate) {
 
   const metrics = [
     mk('headline',  'subscription_revenue',  'Subscription Revenue',  val(reportDate, 'revenue'),          val(prior, 'revenue'),          'inr'),
-    mk('breakdown', 'new_user_subscription', 'New-user Subscription', val(reportDate, 'new_user_revenue'), val(prior, 'new_user_revenue'), 'inr'),
-    mk('breakdown', 'old_user_subscription', 'Old-user Subscription', val(reportDate, 'old_user_revenue'), val(prior, 'old_user_revenue'), 'inr'),
+    mk('breakdown', 'new_user_subscription', 'New User Subscription Revenue', val(reportDate, 'new_user_revenue'), val(prior, 'new_user_revenue'), 'inr'),
+    mk('breakdown', 'old_user_subscription', 'Old User Subscription Revenue', val(reportDate, 'old_user_revenue'), val(prior, 'old_user_revenue'), 'inr'),
     mk('breakdown', 'active_membership',     'Active Membership',     activeMembership,                   priorMembership,                'count'),
   ];
 
