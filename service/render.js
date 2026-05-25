@@ -61,7 +61,7 @@ const SECTIONS = [
     series: "total_revenue",
     color: "#b45309",
     chartType: "area-basic",
-    seriesLabel: "Total Revenue (Pre-GST: subscription + booking + suvidha net divided by 1.18)",
+    seriesLabel: "Total Revenue (subscription + booking + suvidha net)",
   },
   {
     name: "subscription",
@@ -96,9 +96,9 @@ const SECTIONS = [
     series: "suvidha_total_revenue",
     color: "#ea580c",
     multiCharts: [
-      { series: "suvidha_total_revenue", title: "Total Suvidha Revenue (pre-GST)" },
-      { series: "suvidha_taxes_revenue", title: "Taxes Revenue (pre-GST)" },
-      { series: "suvidha_challan_revenue", title: "Challan Revenue (pre-GST)" },
+      { series: "suvidha_total_revenue", title: "Total Suvidha Revenue" },
+      { series: "suvidha_taxes_revenue", title: "Taxes Revenue" },
+      { series: "suvidha_challan_revenue", title: "Challan Revenue" },
     ],
   },
   {
@@ -305,7 +305,7 @@ function reportSection(sec, metrics, seriesRows) {
       if (sec.name === 'suvidha') {
         const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
         if (gross) lines.push({
-          text: `before GST: ${fmtValue(gross.value, gross.unit)}`,
+          text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
           fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
         });
       }
@@ -595,7 +595,14 @@ function buildDoc({ metrics, series }, reportDate) {
       bold: true,
       color: MUTED,
       characterSpacing: 0.5,
-      margin: [0, 0, 0, 6],
+      margin: [0, 0, 0, 2],
+    },
+    {
+      text: "*Note: All revenue figures are GST-excluded.",
+      fontSize: 8,
+      color: MUTED,
+      italics: true,
+      margin: [0, 0, 0, 8],
     },
     kpiGrid(kpis),
   );

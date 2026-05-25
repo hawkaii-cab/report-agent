@@ -44,10 +44,10 @@ async function build(reportDate) {
   });
 
   const metrics = [
-    mk('headline',  'total_revenue',           'Total Revenue (Pre-GST)',         total,  totalPrior,  'inr'),
-    mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue (Pre-GST)', sub,    subPrior,    'inr'),
-    mk('breakdown', 'rev_booking_revenue',      'Booking Revenue (Pre-GST)',      book,   bookPrior,   'inr'),
-    mk('breakdown', 'rev_suvidha_revenue',      'Suvidha Revenue (Pre-GST)',      suv,    suvPrior,    'inr'),
+    mk('headline',  'total_revenue',           'Total Revenue',         total,  totalPrior,  'inr'),
+    mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue', sub,    subPrior,    'inr'),
+    mk('breakdown', 'rev_booking_revenue',      'Booking Revenue',      book,   bookPrior,   'inr'),
+    mk('breakdown', 'rev_suvidha_revenue',      'Suvidha Revenue',      suv,    suvPrior,    'inr'),
   ];
 
   const series = [];

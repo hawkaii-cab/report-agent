@@ -21,19 +21,21 @@ async function build(reportDate) {
     .reduce((s, r) => s + Number(r.serviceCharge || 0) / (fn === 'gross' ? 1 : 1.18), 0);
 
   const defs = [
-    { section: 'headline',  key: 'suvidha_total_revenue',   label: 'Total Suvidha Revenue', grp: null,         fn: 'revenue' },
-    { section: 'headline',  key: 'suvidha_taxes_revenue',   label: 'Taxes Revenue',         grp: 'non_challan', fn: 'revenue' },
-    { section: 'headline',  key: 'suvidha_challan_revenue', label: 'Challan Revenue',       grp: 'challan',     fn: 'revenue' },
-    { section: 'breakdown', key: 'suvidha_total_gross',     label: 'Total (before GST)',    grp: null,         fn: 'gross' },
-    { section: 'breakdown', key: 'suvidha_taxes_gross',     label: 'Taxes (before GST)',    grp: 'non_challan', fn: 'gross' },
-    { section: 'breakdown', key: 'suvidha_challan_gross',   label: 'Challan (before GST)',  grp: 'challan',     fn: 'gross' },
+    { section: 'headline', key: 'suvidha_total_revenue', label: 'Total Suvidha Revenue', grp: null, fn: 'revenue' },
+    { section: 'headline', key: 'suvidha_taxes_revenue', label: 'Taxes Revenue', grp: 'non_challan', fn: 'revenue' },
+    { section: 'headline', key: 'suvidha_challan_revenue', label: 'Challan Revenue', grp: 'challan', fn: 'revenue' },
+    { section: 'breakdown', key: 'suvidha_total_gross', label: 'Total (including GST)', grp: null, fn: 'gross' },
+    { section: 'breakdown', key: 'suvidha_taxes_gross', label: 'Taxes (including GST)', grp: 'non_challan', fn: 'gross' },
+    { section: 'breakdown', key: 'suvidha_challan_gross', label: 'Challan (including GST)', grp: 'challan', fn: 'gross' },
   ];
 
   const metrics = defs.map((d) => {
     const value = sumFor(reportDate, d.grp, d.fn);
     const priorValue = sumFor(prior, d.grp, d.fn);
-    return { reportName: REPORT_NAME, section: d.section, metricKey: d.key, metricLabel: d.label,
-      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null };
+    return {
+      reportName: REPORT_NAME, section: d.section, metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null
+    };
   });
 
   const series = [];
