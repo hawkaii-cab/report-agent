@@ -205,6 +205,9 @@ async function fetchData(reportDate) {
 
 // A KPI card: label / big value / delta — used in the cover grid.
 function kpiCard(m) {
+  if (m.metricKey === null) {
+    return { text: "", border: [false, false, false, false] };
+  }
   const d = deltaText(m.pctDelta);
   return {
     stack: [
@@ -539,7 +542,7 @@ const COVER_KPIS = [
   { key: "total_revenue", label: "Total Revenue" },
   { key: "rev_subscription_revenue", label: "Subscription Revenue" },
   { key: "rev_booking_revenue", label: "Booking Revenue" },
-  { key: "rev_suvidha_revenue", label: "Suvidha Revenue" },
+  { key: "suvidha_total_revenue", label: "Suvidha Revenue" }, // Swapped here
 
   // Row 3: Wallet
   { key: "wallet_topup", label: "Wallet Recharge" },
@@ -549,7 +552,6 @@ const COVER_KPIS = [
 
   // Row 4: Suvidha
   { key: "suvidha_tax", label: "Suvidha Govt Amount" },
-  { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
   { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
   { key: "suvidha_challan_revenue", label: "Challan Revenue" },
 
@@ -563,6 +565,10 @@ function buildDoc({ metrics, series }, reportDate) {
   // Ordered and labeled list of KPIs for the cover grid
   const kpis = [];
   for (const def of COVER_KPIS) {
+    if (def.key === null) {
+      kpis.push({ metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" });
+      continue;
+    }
     const found = metrics.find((m) => m.metricKey === def.key);
     if (found) {
       kpis.push({
