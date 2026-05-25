@@ -132,11 +132,12 @@ const SECTIONS = [
     title: "Wallet",
     series: "wallet_consumption",
     color: "#4f46e5",
+    breakdownLabel: "Wallet Consumption",
     multiCharts: [
-      { series: "wallet_topup", title: "Wallet Top-up (credits in)" },
+      { series: "wallet_topup", title: "Wallet Recharge" },
       {
         series: "wallet_consumption",
-        title: "Wallet (total wallet debits)",
+        title: "Wallet Consumption",
       },
       { series: "booking_consumption", title: "Booking" },
       { series: "suvidha_consumption", title: "Suvidha" },
@@ -326,7 +327,7 @@ function reportSection(sec, metrics, seriesRows) {
         body: [
           [
             {
-              text: "BREAKDOWN",
+              text: sec.breakdownLabel || "BREAKDOWN",
               fontSize: 9,
               bold: true,
               color: INK,

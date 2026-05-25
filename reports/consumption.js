@@ -22,11 +22,11 @@ async function build(reportDate) {
     .reduce((s, r) => s + Number(r.amount || 0), 0);
 
   const defs = [
-    { section: 'headline',  key: 'wallet_consumption',  label: 'Wallet',  cat: null },
+    { section: 'headline',  key: 'wallet_consumption',  label: 'Wallet Consumption',  cat: null },
+    { section: 'headline',  key: 'wallet_topup',        label: 'Wallet Recharge',     cat: 'walletTopUp' },
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking', cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha', cat: 'suvidha' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other',   cat: 'others' },
-    { section: 'breakdown', key: 'wallet_topup',        label: 'Wallet Top-up',       cat: 'walletTopUp' },
   ];
 
   const metrics = defs.map((d) => {
