@@ -61,7 +61,7 @@ const SECTIONS = [
     series: "total_revenue",
     color: "#b45309",
     chartType: "area-basic",
-    seriesLabel: "Total Revenue (subscription + booking + suvidha net)",
+    seriesLabel: "Total Revenue (Pre-GST: subscription + booking + suvidha net divided by 1.18)",
   },
   {
     name: "subscription",
@@ -292,7 +292,7 @@ function reportSection(sec, metrics, seriesRows) {
   block.push({
     columns: headline.map((m) => {
       const d = deltaText(m.pctDelta);
-      const r = rangeText(m);
+      // const r = rangeText(m);
       const lines = [
         { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
       ];
@@ -307,13 +307,13 @@ function reportSection(sec, metrics, seriesRows) {
         { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
         { text: d.text, fontSize: 9, color: d.color },
       );
-      if (r)
-        lines.push({
-          text: r.text,
-          fontSize: 9,
-          color: r.color,
-          margin: [0, 1, 0, 0],
-        });
+      // if (r)
+      //   lines.push({
+      //     text: r.text,
+      //     fontSize: 9,
+      //     color: r.color,
+      //     margin: [0, 1, 0, 0],
+      //   });
       return { stack: lines };
     }),
     columnGap: 24,
@@ -522,14 +522,48 @@ function reportSection(sec, metrics, seriesRows) {
   return block;
 }
 
+const COVER_KPIS = [
+  // Row 1: Collections
+  { key: "total_collection", label: "Total Collection" },
+  { key: "subscription_collection", label: "Subscription Collection" },
+  { key: "wallet_collection", label: "Wallet Collection" },
+  { key: "suvidha_collected", label: "Suvidha Collection" },
+
+  // Row 2: Revenues
+  { key: "total_revenue", label: "Total Revenue" },
+  { key: "rev_subscription_revenue", label: "Subscription Revenue" },
+  { key: "rev_booking_revenue", label: "Booking Revenue" },
+  { key: "rev_suvidha_revenue", label: "Suvidha Revenue" },
+
+  // Row 3: Wallet
+  { key: "wallet_topup", label: "Wallet Recharge" },
+  { key: "wallet_consumption", label: "Wallet Consumption" },
+  { key: "booking_consumption", label: "Wallet Booking Consumption" },
+  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+
+  // Row 4: Suvidha
+  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+  { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
+  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+
+  // Row 5: Users
+  { key: "onboarded_users", label: "Onboarded Users" },
+  { key: "active_users_7d", label: "Active Users - 7 days" },
+  { key: "active_users_30d", label: "Active Users 30 days" }
+];
+
 function buildDoc({ metrics, series }, reportDate) {
-  // headline KPIs across all sections, in layout order, for the cover grid
+  // Ordered and labeled list of KPIs for the cover grid
   const kpis = [];
-  for (const sec of SECTIONS) {
-    const hl = metrics
-      .filter((m) => m.reportName === sec.name && m.section === "headline")
-      .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
-    kpis.push(...hl);
+  for (const def of COVER_KPIS) {
+    const found = metrics.find((m) => m.metricKey === def.key);
+    if (found) {
+      kpis.push({
+        ...found,
+        metricLabel: def.label
+      });
+    }
   }
   const content = [
     // Standalone cover page — wordmark, subtitle, date; KPI grid starts on page 2.
