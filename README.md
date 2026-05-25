@@ -98,15 +98,15 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 | Booking Revenue ⏩ | `booking_revenue` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `SUM(amount)` per IST day — one row per phone-number exchange = one paid confirmation |
 | Trips with Phone Exchange | `trips_phone_exchange` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `COUNT(DISTINCT tripId)` per IST day |
 
-### 4 · Suvidha Collection (3 area-basic charts)
+### 4 · Suvidha Revenue (3 area-basic charts)
 
-`v_suvidha_daily` is a `UNION ALL` of 8 Suvidha-service source tables, tagged `challan` or `non_challan`.
+All 3 are headline metrics — values shown large above each chart. Revenue = `serviceCharge / 1.18` (18% GST removed). `Total = Taxes + Challan`.
 
 | chart | seriesKey | source tables | L3 view | logic |
 |---|---|---|---|---|
-| Total (all 8) ⏩ | `suvidha_total` | all 8 (rows below) | `v_suvidha_daily` | `SUM(amount)` across all Suvidha tables, gross (tax included), per IST day |
-| Non-Challan ⏩ | `suvidha_non_challan` | `SuvidhaAitp` + `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(amount) WHERE grp='non_challan'` |
-| Challan ⏩ | `suvidha_challan` | `SuvidhaChallanRequests` + `SuvidhaChallanCheck` | `v_suvidha_daily` | `SUM(amount) WHERE grp='challan'` |
+| Total Suvidha Revenue ⏩ | `suvidha_total_revenue` | all 8 (rows below) | `v_suvidha_daily` | `SUM(serviceCharge / 1.18)` across all Suvidha tables, per IST day |
+| Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaAitp` + `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
+| Challan Revenue ⏩ | `suvidha_challan_revenue` | `SuvidhaChallanRequests` + `SuvidhaChallanCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='challan'` |
 
 ### 5 · Users (2 area-basic charts)
 

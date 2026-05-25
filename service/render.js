@@ -92,13 +92,13 @@ const SECTIONS = [
   },
   {
     name: "suvidha",
-    title: "Suvidha Collection",
-    series: "suvidha_total",
+    title: "Suvidha Revenue",
+    series: "suvidha_total_revenue",
     color: "#ea580c",
     multiCharts: [
-      { series: "suvidha_total", title: "Total" },
-      { series: "suvidha_non_challan", title: "suvidhaNonChallan" },
-      { series: "suvidha_challan", title: "suvidhaChallan" },
+      { series: "suvidha_total_revenue", title: "Total Suvidha Revenue (pre-GST)" },
+      { series: "suvidha_taxes_revenue", title: "Taxes Revenue (pre-GST)" },
+      { series: "suvidha_challan_revenue", title: "Challan Revenue (pre-GST)" },
     ],
   },
   {
@@ -258,6 +258,8 @@ function kpiGrid(cards) {
 // `seriesRows` = every ReportTimeseries row for this report.
 function reportSection(sec, metrics, seriesRows) {
   const rows = metrics.filter((m) => m.reportName === sec.name);
+  const byKey = {};
+  rows.forEach(m => { byKey[m.metricKey] = m; });
   // deterministic order: headlines small-to-large (7d before 30d), breakdown big-first
   const headline = rows
     .filter((m) => m.section === "headline")
@@ -293,15 +295,18 @@ function reportSection(sec, metrics, seriesRows) {
       const r = rangeText(m);
       const lines = [
         { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
-        {
-          text: fmtValue(m.value, m.unit),
-          fontSize: 22,
-          bold: true,
-          color: INK,
-          margin: [0, 2, 0, 1],
-        },
-        { text: d.text, fontSize: 9, color: d.color },
       ];
+      if (sec.name === 'suvidha') {
+        const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
+        if (gross) lines.push({
+          text: `before GST: ${fmtValue(gross.value, gross.unit)}`,
+          fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
+        });
+      }
+      lines.push(
+        { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
+        { text: d.text, fontSize: 9, color: d.color },
+      );
       if (r)
         lines.push({
           text: r.text,
@@ -316,7 +321,7 @@ function reportSection(sec, metrics, seriesRows) {
   });
 
   // Breakdown table.
-  if (breakdown.length) {
+  if (breakdown.length && sec.name !== 'suvidha') {
     block.push({
       table: {
         widths: ["*", "auto", "auto"],
