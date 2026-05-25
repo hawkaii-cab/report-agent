@@ -260,13 +260,19 @@ function reportSection(sec, metrics, seriesRows) {
   const rows = metrics.filter((m) => m.reportName === sec.name);
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
-  // deterministic order: headlines small-to-large (7d before 30d), breakdown big-first
-  const headline = rows
-    .filter((m) => m.section === "headline")
-    .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
-  const breakdown = rows
-    .filter((m) => m.section === "breakdown")
-    .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+  const headline = rows.filter((m) => m.section === "headline");
+  const breakdown = rows.filter((m) => m.section === "breakdown");
+
+  if (sec.name === "suvidha") {
+    const headOrder = ["suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
+    headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+
+    const breakOrder = ["suvidha_total_gross", "suvidha_taxes_gross", "suvidha_challan_gross"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else {
+    headline.sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
+    breakdown.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+  }
 
   const block = [];
   // each section owns a page — heading carries the section accent colour
