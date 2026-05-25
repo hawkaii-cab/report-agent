@@ -1,4 +1,4 @@
-// Report 4 — Suvidha Consumption: GROSS amount drivers paid for suvidha services per
+// Report 4 — Suvidha Collection: GROSS amount drivers paid for suvidha services per
 // IST day, split into challan (SuvidhaChallanRequests + SuvidhaChallanCheck) and
 // non-challan (the remaining 6 Suvidha* tables). Source: v_suvidha_daily.
 const { query, addDays, pctDelta } = require('./lib');
@@ -23,9 +23,9 @@ async function build(reportDate) {
   // Keys are namespaced away from consumption.suvidha_consumption (wallet-side) to
   // avoid the forecast pipeline conflating the two — different metric, same name.
   const defs = [
-    { section: 'headline', key: 'suvidha_total',        label: 'Suvidha Consumption',                grp: null },
-    { section: 'series',   key: 'suvidha_non_challan',  label: 'Non-Challan Consumption',            grp: 'non_challan' },
-    { section: 'series',   key: 'suvidha_challan',      label: 'Challan & Challan-Check Consumption', grp: 'challan' },
+    { section: 'headline', key: 'suvidha_total',        label: 'Suvidha Collection',                grp: null },
+    { section: 'series',   key: 'suvidha_non_challan',  label: 'Non-Challan Collection',            grp: 'non_challan' },
+    { section: 'series',   key: 'suvidha_challan',      label: 'Challan & Challan-Check Collection', grp: 'challan' },
   ];
 
   const metrics = defs.map((d) => {

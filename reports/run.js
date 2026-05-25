@@ -4,8 +4,9 @@
 //   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
 //   AI_INSIGHTS=true         opt in to the AI insight step (off by default)
 //   FORECAST=false           skip the AI.FORECAST step (no projection / grounding)
-const fs = require('fs');
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+const fs = require('fs');
 const { query, yesterdayIST, writeReportMetrics, writeReportTimeseries } = require('./lib');
 const { generateInsight } = require('./insights');
 const { buildForecast } = require('./forecast');
@@ -56,8 +57,7 @@ function projectionNote(label, points) {
   return `${points.length}-day projection for ${label}: ${lo}–${hi}`;
 }
 
-async function main() {
-  const reportDate = process.env.REPORT_DATE || yesterdayIST();
+async function runRollup(reportDate) {
   console.log(`report-agent rollup — reportDate ${reportDate} (IST)${AI_ON ? '' : '  [AI off]'}\n`);
 
   await applyViews();
@@ -154,4 +154,15 @@ async function main() {
   if (failed) process.exit(1);
 }
 
-main().catch((e) => { console.error('FATAL:', e.message || e); process.exit(1); });
+async function cliMain() {
+  const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  try {
+    await runRollup(reportDate);
+  } catch (e) {
+    console.error('FATAL:', e.message || e);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) cliMain();
+module.exports = { runRollup };

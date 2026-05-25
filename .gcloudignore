@@ -1,0 +1,7 @@
+node_modules/
+out/
+.env
+.env.local
+*-service-account.json
+*.ndjson
+*.pdf

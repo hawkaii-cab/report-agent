@@ -28,6 +28,8 @@ Environment flags:
 - `FORECAST=false` — skip the `AI.FORECAST` step (no projection, no expected-range grounding).
 - `WHATSAPP_NOTIFY=true` — opt in to the WhatsApp send step (off by default; the script is a no-op without it).
 
+All three entry points auto-load `.env` from the project root via `dotenv` — drop the flags above into a gitignored `.env` and run `npm run report:*` directly, no `source` step needed.
+
 Auth: `partnersdb-service-account.json` (gitignored), BigQuery project `bwi-cabswalle`, location `US`.
 
 ### WhatsApp delivery (`report:notify`)
@@ -100,7 +102,7 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 | Booking Revenue ⏩ | `booking_revenue` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `SUM(amount)` per IST day — one row per phone-number exchange = one paid confirmation |
 | Trips with Phone Exchange | `trips_phone_exchange` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `COUNT(DISTINCT tripId)` per IST day |
 
-### 4 · Suvidha Consumption (3 area-basic charts)
+### 4 · Suvidha Collection (3 area-basic charts)
 
 `v_suvidha_daily` is a `UNION ALL` of 8 Suvidha-service source tables, tagged `challan` or `non_challan`.
 
@@ -127,22 +129,22 @@ A single stacked-area chart; the **stack-total label** appears above the stack a
 
 > **About `drivers.lastAccess`.** It's a moving-max per driver, so any past window queried live drifts as drivers access again later. The snapshot table freezes the windowed counts once a day (written by `syncTableDaily` in `bwi-cabswalle/functions/process/bigQuerySync.js` right after `syncBusinessDrivers()`), giving a real per-day fact without that bias. `production.driverDailyStats` is no longer used.
 
-### 7 · Consumption (4 area-basic charts)
+### 7 · Wallet (4 area-basic charts)
 
 All four come from the same source. `wallet_consumption` is the **debit-only** outflow total; `wallet_topup` is the credit-only inflow side, kept separate from the total.
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
-| Wallet Consumption ⏩ | `wallet_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category IN ('booking','suvidha','others')` per IST day |
-| Booking Consumption | `booking_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='booking'` |
-| Suvidha Consumption | `suvidha_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='suvidha'` |
+| Wallet ⏩ | `wallet_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category IN ('booking','suvidha','others')` per IST day |
+| Booking | `booking_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='booking'` |
+| Suvidha | `suvidha_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='suvidha'` |
 | Wallet Top-up ⏩ | `wallet_topup` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='walletTopUp'` (credit-only inflow) |
 
 ## Caveats worth knowing
 
-- Per-category sums in Consumption, Collection, Subscription Revenue and Booking Revenue include occasional refund rows mixed in (small effect — ~3% on booking). No explicit refund / `type` filter today; documented, not a bug.
+- Per-category sums in Wallet, Collection, Subscription Revenue and Booking Revenue include occasional refund rows mixed in (small effect — ~3% on booking). No explicit refund / `type` filter today; documented, not a bug.
 - `subscription_collection` (Collection section) and `subscription_revenue` (Subscription section) are the same `Payments.category='subscription'` rows summed the same way — by design.
-- `wallet_collection` (Collection) is the *inflow* side of `Wallet`; `wallet_consumption` (Consumption) is the *outflow* side. Two ends of the same wallet.
+- `wallet_collection` (Collection) is the *inflow* side of `Wallet`; `wallet_consumption` (Wallet) is the *outflow* side. Two ends of the same wallet.
 - A small visible gap can appear between the top of the Collection stack and the dashed total-forecast line if `Payments` carries a 4th category we don't plot — the total includes it, the bands don't.
 
 ## Adding a new chart

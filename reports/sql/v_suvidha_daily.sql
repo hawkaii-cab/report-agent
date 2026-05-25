@@ -1,4 +1,4 @@
--- Report 4 (suvidha) metric definition: GROSS suvidha consumption per IST day
+-- Report 4 (suvidha) metric definition: GROSS suvidha collection per IST day
 -- (the driver-paid amount, tax included), tagged by service group.
 --   challan      = SuvidhaChallanRequests + SuvidhaChallanCheck
 --   non_challan  = SuvidhaAitp + SuvidhaBorderTax + SuvidhaPuc + SuvidhaRcMobileUpdate

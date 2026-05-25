@@ -8,7 +8,9 @@ const PROJECT_ID = 'bwi-cabswalle';
 const LOCATION = 'US';
 const KEY_FILE = path.join(__dirname, '..', 'partnersdb-service-account.json');
 
-const bq = new BigQuery({ projectId: PROJECT_ID, keyFilename: KEY_FILE });
+const bqOpts = { projectId: PROJECT_ID };
+if (fs.existsSync(KEY_FILE)) bqOpts.keyFilename = KEY_FILE;
+const bq = new BigQuery(bqOpts);
 
 // --- IST date helpers (the report's calendar day is Asia/Kolkata) ---
 
