@@ -8,5 +8,6 @@ SELECT
   category,
   SUM(amount)                     AS amount
 FROM `bwi-cabswalle.businessDataset.Wallet`
-WHERE category IN ('booking', 'suvidha', 'others', 'walletTopUp')
+WHERE category IN ('booking', 'suvidha', 'others', 'walletTopUp') and driverId not in (select driverId from `bwi-cabswalle.businessDataset.TestingDriverId`)
+and type="debit"
 GROUP BY 1, 2;
