@@ -35,11 +35,13 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.businessDataset.DriverDailySnapshot\`
   UNION ALL SELECT 'active_users_daily', istDate, active_drivers
     FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
+  UNION ALL SELECT 'total_unique_drivers', istDate, total_unique_drivers
+    FROM \`bwi-cabswalle.reporting.v_value_provided_daily\`
   UNION ALL SELECT 'wallet_consumption', istDate, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_consumption_daily\`
     WHERE category IN ('booking', 'suvidha', 'others') GROUP BY istDate
   UNION ALL SELECT 'wallet_topup', istDate, amount
-    FROM \`bwi-cabswalle.reporting.v_consumption_daily\` WHERE category = 'walletTopUp'
+    FROM \`bwi-cabswalle.reporting.v_wallet_topup_daily\`
   UNION ALL SELECT 'active_membership', istDate, active_count
     FROM \`bwi-cabswalle.reporting.v_membership_daily\``;
 

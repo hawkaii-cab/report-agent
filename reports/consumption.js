@@ -8,18 +8,26 @@ async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
 
-  const rows = await query(
+  const consumptionRows = await query(
     'SELECT CAST(istDate AS STRING) AS istDate, category, amount ' +
     'FROM `bwi-cabswalle.reporting.v_consumption_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
+  const topupRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, category, amount ' +
+    'FROM `bwi-cabswalle.reporting.v_wallet_topup_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
+  );
+  const rows = [...consumptionRows, ...topupRows];
   // cat=null sums the three debit categories — total wallet debits (outflow).
   // walletTopUp lives in the same view but is excluded from that total.
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
   const sumFor = (ds, cat) => rows
     .filter((r) => r.istDate === ds && (cat === null ? DEBIT_CATS.includes(r.category) : r.category === cat))
     .reduce((s, r) => s + Number(r.amount || 0), 0);
+
 
   const defs = [
     { section: 'headline',  key: 'wallet_consumption',  label: 'Wallet Consumption',  cat: null },

@@ -48,6 +48,15 @@ const ALERT = "#d97706"; // metric outside its AI.FORECAST expected range
 // 'area' for revenue trends, 'bar' for daily counts.
 const SECTIONS = [
   {
+    name: "value_drivers",
+    title: "Value Drivers (Paid)",
+    series: "total_unique_drivers",
+    color: "#0d9488",
+    chartType: "area-basic",
+    breakdownLabel: "Value Provided (Paid)",
+    seriesLabel: "Total Unique Drivers Provided Value (Paid)",
+  },
+  {
     name: "collection",
     title: "Collection",
     series: "total_collection",
@@ -558,7 +567,8 @@ const COVER_KPIS = [
   // Row 5: Users
   { key: "onboarded_users", label: "Onboarded Users" },
   { key: "active_users_7d", label: "Active Users - 7 days" },
-  { key: "active_users_30d", label: "Active Users 30 days" }
+  { key: "active_users_30d", label: "Active Users 30 days" },
+  { key: "total_unique_drivers", label: "Total Paid Unique Drivers" }
 ];
 
 function buildDoc({ metrics, series }, reportDate) {

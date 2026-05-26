@@ -14,6 +14,7 @@ const { buildForecast } = require('./forecast');
 // Report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
 // Add a module here to add a report section; nothing else changes.
 const REPORTS = [
+  require('./value-drivers'),
   require('./collection'),
   require('./revenue'),
   require('./subscription'),
