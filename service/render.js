@@ -96,9 +96,9 @@ const SECTIONS = [
     series: "suvidha_total_revenue",
     color: "#ea580c",
     multiCharts: [
-      { series: "suvidha_total_revenue", title: "Total Suvidha Revenue (pre-GST)" },
-      { series: "suvidha_taxes_revenue", title: "Taxes Revenue (pre-GST)" },
-      { series: "suvidha_challan_revenue", title: "Challan Revenue (pre-GST)" },
+      { series: "suvidha_total_revenue", title: "Total Suvidha Revenue" },
+      { series: "suvidha_taxes_revenue", title: "Taxes Revenue" },
+      { series: "suvidha_challan_revenue", title: "Challan Revenue" },
     ],
   },
   {
@@ -205,6 +205,9 @@ async function fetchData(reportDate) {
 
 // A KPI card: label / big value / delta — used in the cover grid.
 function kpiCard(m) {
+  if (m.metricKey === null) {
+    return { text: "", border: [false, false, false, false] };
+  }
   const d = deltaText(m.pctDelta);
   return {
     stack: [
@@ -260,13 +263,19 @@ function reportSection(sec, metrics, seriesRows) {
   const rows = metrics.filter((m) => m.reportName === sec.name);
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
-  // deterministic order: headlines small-to-large (7d before 30d), breakdown big-first
-  const headline = rows
-    .filter((m) => m.section === "headline")
-    .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
-  const breakdown = rows
-    .filter((m) => m.section === "breakdown")
-    .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+  const headline = rows.filter((m) => m.section === "headline");
+  const breakdown = rows.filter((m) => m.section === "breakdown");
+
+  if (sec.name === "suvidha") {
+    const headOrder = ["suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
+    headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+
+    const breakOrder = ["suvidha_total_gross", "suvidha_taxes_gross", "suvidha_challan_gross"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else {
+    headline.sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
+    breakdown.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+  }
 
   const block = [];
   // each section owns a page — heading carries the section accent colour
@@ -292,14 +301,14 @@ function reportSection(sec, metrics, seriesRows) {
   block.push({
     columns: headline.map((m) => {
       const d = deltaText(m.pctDelta);
-      const r = rangeText(m);
+      // const r = rangeText(m);
       const lines = [
         { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
       ];
       if (sec.name === 'suvidha') {
         const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
         if (gross) lines.push({
-          text: `before GST: ${fmtValue(gross.value, gross.unit)}`,
+          text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
           fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
         });
       }
@@ -307,13 +316,13 @@ function reportSection(sec, metrics, seriesRows) {
         { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
         { text: d.text, fontSize: 9, color: d.color },
       );
-      if (r)
-        lines.push({
-          text: r.text,
-          fontSize: 9,
-          color: r.color,
-          margin: [0, 1, 0, 0],
-        });
+      // if (r)
+      //   lines.push({
+      //     text: r.text,
+      //     fontSize: 9,
+      //     color: r.color,
+      //     margin: [0, 1, 0, 0],
+      //   });
       return { stack: lines };
     }),
     columnGap: 24,
@@ -522,14 +531,51 @@ function reportSection(sec, metrics, seriesRows) {
   return block;
 }
 
+const COVER_KPIS = [
+  // Row 1: Collections
+  { key: "total_collection", label: "Total Collection" },
+  { key: "subscription_collection", label: "Subscription Collection" },
+  { key: "wallet_collection", label: "Wallet Collection" },
+  { key: "suvidha_collected", label: "Suvidha Collection" },
+
+  // Row 2: Revenues
+  { key: "total_revenue", label: "Total Revenue" },
+  { key: "rev_subscription_revenue", label: "Subscription Revenue" },
+  { key: "rev_booking_revenue", label: "Booking Revenue" },
+  { key: "suvidha_total_revenue", label: "Suvidha Revenue" }, // Swapped here
+
+  // Row 3: Wallet
+  { key: "wallet_topup", label: "Wallet Recharge" },
+  { key: "wallet_consumption", label: "Wallet Consumption" },
+  { key: "booking_consumption", label: "Wallet Booking Consumption" },
+  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+
+  // Row 4: Suvidha
+  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+
+  // Row 5: Users
+  { key: "onboarded_users", label: "Onboarded Users" },
+  { key: "active_users_7d", label: "Active Users - 7 days" },
+  { key: "active_users_30d", label: "Active Users 30 days" }
+];
+
 function buildDoc({ metrics, series }, reportDate) {
-  // headline KPIs across all sections, in layout order, for the cover grid
+  // Ordered and labeled list of KPIs for the cover grid
   const kpis = [];
-  for (const sec of SECTIONS) {
-    const hl = metrics
-      .filter((m) => m.reportName === sec.name && m.section === "headline")
-      .sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
-    kpis.push(...hl);
+  for (const def of COVER_KPIS) {
+    if (def.key === null) {
+      kpis.push({ metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" });
+      continue;
+    }
+    const found = metrics.find((m) => m.metricKey === def.key);
+    if (found) {
+      kpis.push({
+        ...found,
+        metricLabel: def.label
+      });
+    }
   }
   const content = [
     // Standalone cover page — wordmark, subtitle, date; KPI grid starts on page 2.
@@ -555,7 +601,14 @@ function buildDoc({ metrics, series }, reportDate) {
       bold: true,
       color: MUTED,
       characterSpacing: 0.5,
-      margin: [0, 0, 0, 6],
+      margin: [0, 0, 0, 2],
+    },
+    {
+      text: "*Note: All revenue figures are GST-excluded.",
+      fontSize: 8,
+      color: MUTED,
+      italics: true,
+      margin: [0, 0, 0, 8],
     },
     kpiGrid(kpis),
   );

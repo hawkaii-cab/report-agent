@@ -28,14 +28,14 @@ async function build(reportDate) {
 
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
 
-  const sub = Number(day(reportDate).subscription_revenue || 0);
-  const book = Number(day(reportDate).booking_revenue || 0);
-  const suv = Number(day(reportDate).suvidha_revenue || 0);
+  const sub = Number(day(reportDate).subscription_revenue || 0) / 1.18;
+  const book = Number(day(reportDate).booking_revenue || 0) / 1.18;
+  const suv = Number(day(reportDate).suvidha_revenue || 0) / 1.18;
   const total = sub + book + suv;
 
-  const subPrior = Number(day(prior).subscription_revenue || 0);
-  const bookPrior = Number(day(prior).booking_revenue || 0);
-  const suvPrior = Number(day(prior).suvidha_revenue || 0);
+  const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
+  const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
+  const suvPrior = Number(day(prior).suvidha_revenue || 0) / 1.18;
   const totalPrior = subPrior + bookPrior + suvPrior;
 
   const mk = (section, key, label, value, priorValue, unit) => ({
@@ -54,9 +54,9 @@ async function build(reportDate) {
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     const d = day(ds);
-    const s = Number(d.subscription_revenue || 0);
-    const b = Number(d.booking_revenue || 0);
-    const sv = Number(d.suvidha_revenue || 0);
+    const s = Number(d.subscription_revenue || 0) / 1.18;
+    const b = Number(d.booking_revenue || 0) / 1.18;
+    const sv = Number(d.suvidha_revenue || 0) / 1.18;
     series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv });
   }
 

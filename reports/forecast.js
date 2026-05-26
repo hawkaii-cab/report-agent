@@ -11,7 +11,7 @@ const SERIES_UNION = `
   SELECT 'total_collection' sid, istDate dt, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_collection_daily\` GROUP BY istDate
   UNION ALL SELECT 'total_revenue', s.istDate,
-    s.revenue + IFNULL(b.booking_revenue, 0) + IFNULL(su.net_revenue, 0)
+    (s.revenue + IFNULL(b.booking_revenue, 0) + IFNULL(su.net_revenue, 0)) / 1.18
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\` s
     LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\` b ON s.istDate = b.istDate
     LEFT JOIN (
