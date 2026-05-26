@@ -41,7 +41,9 @@ const SERIES_UNION = `
   UNION ALL SELECT 'wallet_topup', istDate, amount
     FROM \`bwi-cabswalle.reporting.v_consumption_daily\` WHERE category = 'walletTopUp'
   UNION ALL SELECT 'active_membership', istDate, active_count
-    FROM \`bwi-cabswalle.reporting.v_membership_daily\``;
+    FROM \`bwi-cabswalle.reporting.v_membership_daily\`
+  UNION ALL SELECT 'driver_ltv', istDate, ltv
+    FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\``;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM
 const HORIZON = 2;         // reportDate (grounding) + 1 forward day
