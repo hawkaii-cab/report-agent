@@ -64,6 +64,14 @@ const SECTIONS = [
     seriesLabel: "Total Revenue (subscription + booking + suvidha net)",
   },
   {
+    name: "driver_ltv",
+    title: "Driver LTV",
+    series: "driver_ltv",
+    color: "#0d9488",
+    chartType: "area-basic",
+    seriesLabel: "Pre-GST Revenue per Paying Driver (cumulative-to-date, all-time)",
+  },
+  {
     name: "subscription",
     title: "Subscription Revenue",
     series: "subscription_revenue",
