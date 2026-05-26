@@ -23,6 +23,7 @@ const REPORTS = [
   require('./users'),
   require('./active-users'),
   require('./consumption'),
+  require('./driver-ltv'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';
