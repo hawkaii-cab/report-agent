@@ -37,6 +37,8 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
   UNION ALL SELECT 'total_unique_drivers', istDate, total_unique_drivers
     FROM \`bwi-cabswalle.reporting.v_value_provided_daily\`
+  UNION ALL SELECT 'unique_customers', istDate, unique_customers
+    FROM \`bwi-cabswalle.reporting.v_value_provided_daily\`
   UNION ALL SELECT 'wallet_consumption', istDate, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_consumption_daily\`
     WHERE category IN ('booking', 'suvidha', 'others') GROUP BY istDate
@@ -45,6 +47,8 @@ const SERIES_UNION = `
   UNION ALL SELECT 'active_membership', istDate, active_count
     FROM \`bwi-cabswalle.reporting.v_membership_daily\`
   UNION ALL SELECT 'driver_ltv', istDate, ltv
+    FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\`
+  UNION ALL SELECT 'daily_arpu', istDate, daily_arpu
     FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\``;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM

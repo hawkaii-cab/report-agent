@@ -1,17 +1,25 @@
--- Driver LTV: cumulative pre-GST revenue per paying driver, as of each IST day.
--- Mirrors reports/revenue.js's Total Revenue definition (3 streams, no Wallet) so that
--- LTV(d) × cum_paying_drivers(d) == cum_total_revenue(d) — internal consistency with
--- the Revenue section.
+-- Per-driver value view: cumulative Driver LTV + Daily ARPU, from the same 3 streams.
+-- Mirrors reports/revenue.js's Total Revenue definition (Payments + TripsConfirmed, no
+-- Wallet) so the per-driver metrics are arithmetically consistent with the Revenue
+-- section: LTV(d) × cum_paying_drivers(d) ≈ cum_total_revenue(d) (small ~1% tail from
+-- historical NULL-driverId rows).
 --
 -- Numerator streams (all amounts / 1.18 for pre-GST):
 --   Payments.amount                       WHERE category='subscription'   (premium subs)
 --   Payments.amount - Payments.suvidhaTax WHERE category='suvidha'        (suvidha take)
 --   TripsConfirmed.amount                                                 (booking fees)
--- Denominator: distinct driver IDs with revenue > 0 in any stream, cumulative to date.
+--
+-- Output columns:
+--   daily_revenue        — pre-GST revenue summed on that IST day
+--   daily_paying_drivers — distinct driverIds with revenue > 0 on that day (denominator for ARPU)
+--   daily_arpu           — daily_revenue / daily_paying_drivers (single-day ₹ / paying driver)
+--   cum_revenue          — running total of daily_revenue from t=0 to d
+--   cum_paying_drivers   — running total of distinct first-revenue drivers (the LTV cohort)
+--   ltv                  — cum_revenue / cum_paying_drivers (lifetime ₹ / paying driver)
 --
 -- TripsConfirmed has no driverId; it has partnerId. 99.6% of partnerId values overlap
--- with Payments.driverId (probed 2026-05-26) — same identifier space, partnerId is the
--- paying-driver attribution field for booking fees.
+-- with Payments.driverId (probed 2026-05-26) — partnerId is the paying-driver attribution
+-- field for booking fees.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_driver_ltv_daily` AS
 WITH revenue_events AS (
             SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, driverId,
@@ -31,8 +39,10 @@ positive_events AS (
   FROM revenue_events
   WHERE driverId IS NOT NULL AND revenue > 0
 ),
-daily_revenue AS (
-  SELECT istDate, SUM(revenue) AS revenue_day
+daily_totals AS (
+  SELECT istDate,
+         SUM(revenue)             AS daily_revenue,
+         COUNT(DISTINCT driverId) AS daily_paying_drivers
   FROM positive_events
   GROUP BY istDate
 ),
@@ -47,17 +57,20 @@ daily_new_drivers AS (
   GROUP BY firstDate
 ),
 all_days AS (
-            SELECT istDate FROM daily_revenue
+            SELECT istDate FROM daily_totals
   UNION DISTINCT SELECT istDate FROM daily_new_drivers
 )
 SELECT
   d.istDate,
-  SUM(IFNULL(r.revenue_day, 0))     OVER (ORDER BY d.istDate) AS cum_revenue,
+  IFNULL(t.daily_revenue, 0)        AS daily_revenue,
+  IFNULL(t.daily_paying_drivers, 0) AS daily_paying_drivers,
+  SAFE_DIVIDE(t.daily_revenue, t.daily_paying_drivers) AS daily_arpu,
+  SUM(IFNULL(t.daily_revenue, 0))   OVER (ORDER BY d.istDate) AS cum_revenue,
   SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate) AS cum_paying_drivers,
   SAFE_DIVIDE(
-    SUM(IFNULL(r.revenue_day, 0))     OVER (ORDER BY d.istDate),
+    SUM(IFNULL(t.daily_revenue, 0))   OVER (ORDER BY d.istDate),
     SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate)
   ) AS ltv
 FROM all_days d
-LEFT JOIN daily_revenue     r USING (istDate)
+LEFT JOIN daily_totals      t USING (istDate)
 LEFT JOIN daily_new_drivers n USING (istDate);

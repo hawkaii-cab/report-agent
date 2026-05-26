@@ -63,9 +63,12 @@ REPORT_DATE=2026-05-21 npm run report:run \
 | term | direction | what it means |
 |---|---|---|
 | **Collection** | money in | gross payments received from drivers |
-| **Revenue** | money in | cabswale's net take from a category |
+| **Revenue** | money in | cabswale's net take from a category (pre-GST, `/1.18`) |
 | **Wallet Consumption** | money out | driver-wallet debits (booking + suvidha + others) |
 | **Wallet Recharge** | money in | the inflow side of the driver wallet (walletTopUp credits) |
+| **Value Provided** | engagement | distinct drivers who consumed a Cabswale service that day (B2B calls + Suvidha + B2C trips, deduplicated) |
+| **Driver LTV** | cumulative ratio | cum pre-GST revenue ÷ cum distinct paying drivers, as of day d |
+| **Daily ARPU** | per-day ratio | day's pre-GST revenue ÷ day's distinct paying drivers |
 
 All calendar arithmetic is **`Asia/Kolkata`** (IST). Source tables store UTC `createdAt`; every L3 view buckets via `DATE(createdAt, 'Asia/Kolkata')`.
 
@@ -73,32 +76,76 @@ All calendar arithmetic is **`Asia/Kolkata`** (IST). Source tables store UTC `cr
 
 Every chart on the PDF, in the order it appears. **Source** is the raw BigQuery table; **L3 view** is the IST-bucketed view that `reports/<name>.js` reads from. ⏩ marks the series that have a 1-day forward forecast point (registered in `reports/forecast.js` `SERIES_UNION`).
 
-### 1 · Collection (stacked area)
+### 1 · Value Drivers (Paid) (2 area-basic charts + breakdown)
 
-A single stacked-area chart; the **stack-total label** appears above the stack at every actual day, with a dashed 1-day forecast continuation on the total.
+Two charts: total distinct value-providing drivers + customer-side phone-exchange count. The three per-product driver counts (B2C, B2B, Suvidha) live in the breakdown table below the charts.
 
-| chart layer | seriesKey | source table | L3 view | logic |
+| chart | seriesKey | source tables | L3 view | logic |
 |---|---|---|---|---|
-| Stack top (forecast line) ⏩ | `total_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount)` per IST day, **no category filter** (all categories) |
-| Band (bottom) | `subscription_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='subscription'` |
-| Band (middle) | `wallet_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='wallet'` |
-| Band (top) | `suvidha_collected` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='suvidha'` (gross — tax included) |
+| Total Unique Drivers Provided Value (Paid) ⏩ | `total_unique_drivers` | `B2bCalls` (senderId) + 8 `Suvidha*` (driverId) + `TripsConfirmed` (partnerId) | `v_value_provided_daily` | `COUNT(DISTINCT driverId)` per IST day over the global UNION of all three product lines |
+| Value Customers (Phone Exchanged) ⏩ | `unique_customers` | `businessDataset.TripsConfirmed` | `v_value_provided_daily` | `COUNT(DISTINCT phoneNo)` per IST day — distinct customers who had their phone no. exchanged (customer side of the phone exchange, complement to `b2c_drivers_count`) |
+| B2C Unique Count (breakdown only) | `b2c_drivers_count` | `businessDataset.TripsConfirmed` | `v_value_provided_daily` | `COUNT(DISTINCT partnerId)` per IST day — distinct drivers who paid a booking fee |
+| B2B Unique Count (breakdown only) | `b2b_drivers_count` | `businessDataset.B2bCalls` | `v_value_provided_daily` | `COUNT(DISTINCT senderId)` per IST day, **HAVING `COUNT(senderId) > 3`** (high-volume callers only) |
+| Suvidha Unique Count (breakdown only) | `unique_suvidha_drivers` | 8 `Suvidha*` tables | `v_value_provided_daily` | `COUNT(DISTINCT driverId)` per IST day over the UNION of all 8 Suvidha tables |
 
-### 2 · Subscription Revenue (4 area-basic charts)
+### 2 · Collection (1 area-basic chart + breakdown)
+
+Single-series chart of `total_collection` (gross money in, all categories). Breakdown table lists the three biggest categories.
+
+| chart | seriesKey | source table | L3 view | logic |
+|---|---|---|---|---|
+| Total Collection ⏩ | `total_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount)` per IST day, **no category filter** (all categories) |
+| Subscription Collection (breakdown only) | `subscription_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='subscription'` |
+| Wallet Collection (breakdown only) | `wallet_collection` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='wallet'` |
+| Suvidha Collected (breakdown only) | `suvidha_collected` | `businessDataset.Payments` | `v_collection_daily` | `SUM(amount) WHERE category='suvidha'` (gross — tax included) |
+
+### 3 · Revenue (1 area-basic chart + breakdown)
+
+Cabswale's net revenue, pre-GST. Composited from three existing source views — **no new L3 view**.
+
+| chart | seriesKey | source views | logic |
+|---|---|---|---|
+| Total Revenue ⏩ | `total_revenue` | `v_subscription_daily` + `v_booking_daily` + `v_collection_daily` (`WHERE category='suvidha'`) | `(s.revenue + b.booking_revenue + SUM(amount - suvidhaTax)) / 1.18` per IST day |
+| Subscription Revenue (breakdown only) | `rev_subscription_revenue` | `v_subscription_daily` | `revenue / 1.18` |
+| Booking Revenue (breakdown only) | `rev_booking_revenue` | `v_booking_daily` | `booking_revenue / 1.18` |
+| Suvidha Revenue (breakdown only) | `rev_suvidha_revenue` | `v_collection_daily` | `SUM(amount - suvidhaTax) / 1.18 WHERE category='suvidha'` |
+
+### 4 · Driver LTV (1 area-basic chart + breakdown)
+
+Cumulative pre-GST revenue per paying driver, as of each IST day. Same 3 streams as Revenue (Payments + TripsConfirmed, no Wallet) — `LTV(d) × cum_paying_drivers(d) ≈ cum_total_revenue(d)`, internally consistent with the Revenue section to within ~1% (historical NULL-driverId tail).
+
+| chart | seriesKey | source tables | L3 view | logic |
+|---|---|---|---|---|
+| Driver LTV ⏩ | `driver_ltv` | `Payments` + `TripsConfirmed` | `v_driver_ltv_daily` | `cum_revenue / cum_paying_drivers` per IST day. Numerator (all /1.18): `Payments.amount WHERE category='subscription'` + `(Payments.amount - suvidhaTax) WHERE category='suvidha'` + `TripsConfirmed.amount`. Denominator: distinct driverIds with revenue > 0 in any stream, cumulative to day d. TripsConfirmed attributed via `partnerId` (99.6% overlap with `Payments.driverId`) |
+| Cumulative Pre-GST Revenue (breakdown only) | `driver_ltv_cum_revenue` | same | `v_driver_ltv_daily` | `cum_revenue` — running sum of the 3-stream numerator |
+| Cumulative Paying Drivers (breakdown only) | `driver_ltv_cum_drivers` | same | `v_driver_ltv_daily` | `cum_paying_drivers` — running count of drivers who first contributed revenue by day d |
+
+### 5 · Daily ARPU (1 area-basic chart + breakdown)
+
+Single-day flow sibling to Driver LTV: that day's pre-GST revenue ÷ that day's distinct paying drivers. Same source view as LTV (`v_driver_ltv_daily`) so the two metrics share source-of-truth.
+
+| chart | seriesKey | source tables | L3 view | logic |
+|---|---|---|---|---|
+| Daily ARPU ⏩ | `daily_arpu` | `Payments` + `TripsConfirmed` | `v_driver_ltv_daily` | `daily_revenue / daily_paying_drivers` per IST day. Same 3 streams as LTV, restricted to that day only |
+| Daily Pre-GST Revenue (breakdown only) | `daily_arpu_revenue` | same | `v_driver_ltv_daily` | `daily_revenue` — sum of the 3-stream numerator on that day |
+| Daily Paying Drivers (breakdown only) | `daily_arpu_drivers` | same | `v_driver_ltv_daily` | `daily_paying_drivers` = `COUNT(DISTINCT driverId)` with revenue > 0 on that day |
+
+### 6 · Subscription Revenue (3 area-basic charts)
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
 | Total Subscription Revenue ⏩ | `subscription_revenue` | `businessDataset.Payments` | `v_subscription_daily` | `SUM(amount) WHERE category='subscription'` per IST day |
 | New User Subscription Revenue | `new_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, only where `istDate = MIN(istDate) OVER driverId` — driver's first-ever subscription day |
 | Old User Subscription Revenue | `old_user_subscription` | `businessDataset.Payments` | `v_subscription_daily` | Same rows, where `istDate > MIN(istDate)` per driver (any renewal) |
-### 3 · Booking Revenue (2 area-basic charts)
+
+### 7 · Booking Revenue (2 area-basic charts)
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
 | Booking Revenue ⏩ | `booking_revenue` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `SUM(amount)` per IST day — one row per phone-number exchange = one paid confirmation |
 | Trips with Phone Exchange | `trips_phone_exchange` | `businessDataset.TripsConfirmed` | `v_booking_daily` | `COUNT(DISTINCT tripId)` per IST day |
 
-### 4 · Suvidha Revenue (3 area-basic charts)
+### 8 · Suvidha Revenue (3 area-basic charts)
 
 All 3 are headline metrics — values shown large above each chart. Revenue = `serviceCharge / 1.18` (18% GST removed). `Total = Taxes + Challan`.
 
@@ -108,7 +155,7 @@ All 3 are headline metrics — values shown large above each chart. Revenue = `s
 | Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaAitp` + `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
 | Challan Revenue ⏩ | `suvidha_challan_revenue` | `SuvidhaChallanRequests` + `SuvidhaChallanCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='challan'` |
 
-### 5 · Users (2 area-basic charts)
+### 9 · Users (2 area-basic charts)
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
@@ -117,7 +164,7 @@ All 3 are headline metrics — values shown large above each chart. Revenue = `s
 
 > The breakdown-table metric `premium_users` reads the same snapshot column (current = `reportDate`'s row, prior = `reportDate-1`'s row), so no `priorMetricValue()` workaround.
 
-### 6 · Active Users (1 area-basic chart)
+### 10 · Active Users (1 area-basic chart)
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
@@ -125,45 +172,63 @@ All 3 are headline metrics — values shown large above each chart. Revenue = `s
 
 > **About `drivers.lastAccess`.** It's a moving-max per driver, so any past window queried live drifts as drivers access again later. The snapshot table freezes the windowed counts once a day (written by `syncTableDaily` in `bwi-cabswalle/functions/process/bigQuerySync.js` right after `syncBusinessDrivers()`), giving a real per-day fact without that bias. `production.driverDailyStats` is no longer used.
 
-### 7 · Wallet (4 area-basic charts + breakdown)
+### 11 · Wallet (4 area-basic charts + breakdown)
 
-Two headline metrics side by side: **Wallet Consumption** (total debits) and **Wallet Recharge** (total credits). The breakdown table lists the three debit sub-components. All from one source.
+Two headline metrics side by side: **Wallet Consumption** (total debits) and **Wallet Recharge** (total credits). The breakdown table lists the three debit sub-components. Recharge and Consumption live in different views — `v_wallet_topup_daily` filters to `type='credit'` and excludes test drivers (`businessDataset.TestingDriverId`), while `v_consumption_daily` carries the raw debit categories with no such filter.
 
 | chart | seriesKey | source table | L3 view | logic |
 |---|---|---|---|---|
-| Wallet Recharge ⏩ | `wallet_topup` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='walletTopUp'` (credit-only inflow) |
+| Wallet Recharge ⏩ | `wallet_topup` | `businessDataset.Wallet` | `v_wallet_topup_daily` | `SUM(amount) WHERE category='walletTopUp' AND type='credit' AND driverId NOT IN TestingDriverId` |
 | Wallet Consumption ⏩ | `wallet_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category IN ('booking','suvidha','others')` per IST day |
 | Booking | `booking_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='booking'` |
 | Suvidha | `suvidha_consumption` | `businessDataset.Wallet` | `v_consumption_daily` | `SUM(amount) WHERE category='suvidha'` |
 
 ## Caveats worth knowing
 
-- Per-category sums in Wallet, Collection, Subscription Revenue and Booking Revenue include occasional refund rows mixed in (small effect — ~3% on booking). No explicit refund / `type` filter today; documented, not a bug.
+- Per-category sums in Wallet (Consumption side), Collection, Subscription Revenue and Booking Revenue include occasional refund rows mixed in (small effect — ~3% on booking). No explicit refund / `type` filter today; documented, not a bug. Wallet **Recharge** is the exception — `v_wallet_topup_daily` filters to `type='credit'` and excludes test drivers.
 - `subscription_collection` (Collection section) and `subscription_revenue` (Subscription section) are the same `Payments.category='subscription'` rows summed the same way — by design.
 - `wallet_collection` (Collection) is the *inflow* side of `Wallet`; `wallet_consumption` (Wallet) is the *outflow* side. Two ends of the same wallet.
-- A small visible gap can appear between the top of the Collection stack and the dashed total-forecast line if `Payments` carries a 4th category we don't plot — the total includes it, the bands don't.
+- `driver_ltv_cum_revenue` undercounts `total_revenue` cumulative by ~1% (~₹4.6 lakh, constant since at least April 2026) — this is the historical tail of NULL-driverId / NULL-partnerId rows from the pre-attribution era. `daily_arpu_revenue` shows the same drift live (~0.7% / day).
+- Driver LTV and Daily ARPU share a single L3 view (`v_driver_ltv_daily`) so they can never drift apart relative to each other or to the underlying 3-stream revenue definition.
+- B2B Unique Count (Value Drivers breakdown) is filtered to `HAVING COUNT(senderId) > 3` — single-call drivers are excluded as noise. The deduplicated `total_unique_drivers` is **not** filtered (every distinct sender counts toward the total).
 
 ## Adding a new chart
 
-Four edits, in this order:
+Five edits, in this order:
 
-1. **`reports/sql/v_<name>_daily.sql`** — define / widen the IST-bucketed view (`CREATE OR REPLACE VIEW`, idempotent — reapplied by every rollup).
-2. **`reports/<report>.js`** — extend the `defs` / `METRICS` array so 1 metric row + 7 series rows land in `reporting.*`.
-3. **`reports/forecast.js`** — append to `SERIES_UNION` for a 1-day forward forecast tail and expected-range grounding.
-4. **`service/render.js`** — add a `multiCharts` entry under the right section (the area-basic-per-series pattern used by every section except Collection).
+1. **`reports/sql/v_<name>_daily.sql`** — define / widen the IST-bucketed view (`CREATE OR REPLACE VIEW`, idempotent — reapplied by every rollup). Skip when the data already exists in a sibling view (e.g. `revenue.js` reuses three existing views and adds none).
+2. **`reports/<report>.js`** — export `{ REPORT_NAME, build(reportDate) -> { metrics, series } }`. Emit headline + breakdown `metrics` rows and a 7-day `series` array. See `reports/driver-ltv.js` for the minimal single-chart shape; `reports/suvidha.js` for the multi-chart shape.
+3. **`reports/run.js`** — add `require('./<report>')` to the `REPORTS` array (order doesn't matter for the rollup; it affects the order metrics are logged to stdout, not the PDF layout).
+4. **`reports/forecast.js`** — append the headline series to `SERIES_UNION` for a 1-day forward forecast tail and expected-range grounding. Series not registered here render with no forecast continuation.
+5. **`service/render.js`** — add a `SECTIONS` entry. Single chart = set `chartType: 'area-basic'`. Multi-chart = set `multiCharts: [{series, title}, …]` (each subseries gets its own chart, every 3rd starting a new page). The `SECTIONS` array order is the **page order** of the PDF.
 
 ## Files
 
 ```
 reports/
-  sql/*.sql             L3 IST-bucketed views (idempotent)
-  collection.js         section 1 (Payments)
-  subscription.js       section 2 (Payments + DriversMembershipHistory)
-  booking.js            section 3 (TripsConfirmed)
-  suvidha.js            section 4 (8 Suvidha* tables)
-  users.js              section 5 (drivers)
-  active-users.js       section 6 (DriverDailySnapshot)
-  consumption.js        section 7 (Wallet)
+  sql/
+    v_active_users_daily.sql   active-drivers count per IST day (DriverDailySnapshot)
+    v_booking_daily.sql        TripsConfirmed: SUM(amount), COUNT(DISTINCT tripId) per IST day
+    v_collection_daily.sql     Payments: SUM(amount), SUM(suvidhaTax) per (IST day, category)
+    v_consumption_daily.sql    Wallet: SUM(amount) per (IST day, category) — debits + topUp
+    v_driver_ltv_daily.sql     Driver LTV + Daily ARPU — Payments + TripsConfirmed, /1.18
+    v_membership_daily.sql     active premium membership count per IST day
+    v_subscription_daily.sql   Payments(category='subscription'): revenue, new vs old per day
+    v_suvidha_daily.sql        8 Suvidha* tables: serviceCharge, by challan / non_challan
+    v_users_daily.sql          drivers: onboarded count per IST day
+    v_value_provided_daily.sql Value-Providing drivers — B2B + Suvidha + B2C dedup'd per day
+    v_wallet_topup_daily.sql   Wallet(category='walletTopUp', type='credit'), excl. TestingDriverId
+  value-drivers.js      section 1 (Value Drivers — Paid)
+  collection.js         section 2 (Collection)
+  revenue.js            section 3 (Revenue — composited from 3 views)
+  driver-ltv.js         section 4 (Driver LTV — cumulative)
+  daily-arpu.js         section 5 (Daily ARPU — single-day flow)
+  subscription.js       section 6 (Subscription Revenue + active membership)
+  booking.js            section 7 (Booking Revenue)
+  suvidha.js            section 8 (Suvidha Revenue)
+  users.js              section 9 (Users — onboarded + premium)
+  active-users.js       section 10 (Active Users)
+  consumption.js        section 11 (Wallet)
   forecast.js           AI.FORECAST / TimesFM — projection + grounding
   insights.js           AI.GENERATE prose (dormant unless AI_INSIGHTS=true)
   run.js                rollup entry point — orchestrates all of the above

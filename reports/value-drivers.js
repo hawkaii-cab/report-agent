@@ -8,7 +8,7 @@ async function build(reportDate) {
 
   const rows = await query(
     'SELECT CAST(istDate AS STRING) AS istDate, ' +
-    'b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, total_unique_drivers ' +
+    'b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, unique_customers, total_unique_drivers ' +
     'FROM `bwi-cabswalle.reporting.v_value_provided_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
@@ -18,6 +18,7 @@ async function build(reportDate) {
     b2b_drivers_count: 0,
     unique_suvidha_drivers: 0,
     b2c_drivers_count: 0,
+    unique_customers: 0,
     total_unique_drivers: 0
   };
 
@@ -25,10 +26,11 @@ async function build(reportDate) {
   const prev = findFor(prior);
 
   const defs = [
-    { section: 'headline',  key: 'total_unique_drivers',    label: 'Total Unique Drivers',    valKey: 'total_unique_drivers' },
-    { section: 'breakdown', key: 'b2c_drivers_count',       label: 'B2C Unique Count',        valKey: 'b2c_drivers_count' },
-    { section: 'breakdown', key: 'b2b_drivers_count',       label: 'B2B Unique Count',        valKey: 'b2b_drivers_count' },
-    { section: 'breakdown', key: 'unique_suvidha_drivers',  label: 'Suvidha Unique Count',    valKey: 'unique_suvidha_drivers' },
+    { section: 'headline',  key: 'total_unique_drivers',    label: 'Total Unique Drivers',     valKey: 'total_unique_drivers' },
+    { section: 'breakdown', key: 'b2c_drivers_count',       label: 'B2C Unique Count',         valKey: 'b2c_drivers_count' },
+    { section: 'breakdown', key: 'b2b_drivers_count',       label: 'B2B Unique Count',         valKey: 'b2b_drivers_count' },
+    { section: 'breakdown', key: 'unique_suvidha_drivers',  label: 'Suvidha Unique Count',     valKey: 'unique_suvidha_drivers' },
+    { section: 'breakdown', key: 'unique_customers',        label: 'Value Customers (Phone Exchanged)', valKey: 'unique_customers' },
   ];
 
   const metrics = defs.map((d) => {

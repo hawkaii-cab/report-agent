@@ -24,6 +24,7 @@ const REPORTS = [
   require('./active-users'),
   require('./consumption'),
   require('./driver-ltv'),
+  require('./daily-arpu'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

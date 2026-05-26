@@ -42,6 +42,14 @@ const DOWN = "#dc2626";
 const CARD = "#f4f6f9";
 const ALERT = "#d97706"; // metric outside its AI.FORECAST expected range
 
+// --- CabsWale brand palette (cover page only; ported from invoiceGenerator.js) ---
+const CW_NAVY    = "#0D1340";
+const CW_NAVY2   = "#1B2566";
+const CW_YELLOW  = "#F5C518";
+const CW_TAGLINE = "#B0BBD8";
+const CW_WHITE   = "#FFFFFF";
+const PAGE_W_PT  = 595.28; // A4 width in pt
+
 // Report layout order. `color` is the section accent; the chart is a stacked-area
 // composition when `components` is set (its category series, bottom->top of stack),
 // otherwise a single-series chart of `series` in the section colour — `chartType`
@@ -52,9 +60,11 @@ const SECTIONS = [
     title: "Value Drivers (Paid)",
     series: "total_unique_drivers",
     color: "#0d9488",
-    chartType: "area-basic",
     breakdownLabel: "Value Provided (Paid)",
-    seriesLabel: "Total Unique Drivers Provided Value (Paid)",
+    multiCharts: [
+      { series: "total_unique_drivers", title: "Total Unique Drivers Provided Value (Paid)" },
+      { series: "unique_customers",     title: "Value Customers (Phone Exchanged)" },
+    ],
   },
   {
     name: "collection",
@@ -79,6 +89,14 @@ const SECTIONS = [
     color: "#0d9488",
     chartType: "area-basic",
     seriesLabel: "Pre-GST Revenue per Paying Driver (cumulative-to-date, all-time)",
+  },
+  {
+    name: "daily_arpu",
+    title: "Daily ARPU",
+    series: "daily_arpu",
+    color: "#be123c",
+    chartType: "area-basic",
+    seriesLabel: "Pre-GST Revenue per Daily Paying Driver (single-day flow)",
   },
   {
     name: "subscription",
@@ -595,21 +613,50 @@ function buildDoc({ metrics, series }, reportDate) {
       });
     }
   }
+  // Standalone cover page — full-bleed navy band w/ Cabs/Wale wordmark (matches the
+  // invoice template), then Daily Report title + date below the yellow stripe. All
+  // elements use absolutePosition so the page margins on subsequent pages are unaffected.
   const content = [
-    // Standalone cover page — wordmark, subtitle, date; KPI grid starts on page 2.
-    { text: "", margin: [0, 180, 0, 0] },
+    // Full-bleed navy band + 6pt yellow stripe under it.
     {
-      canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
-      margin: [0, 0, 0, 16],
+      absolutePosition: { x: 0, y: 0 },
+      canvas: [
+        { type: "rect", x: 0, y: 0,   w: PAGE_W_PT, h: 280, color: CW_NAVY },
+        { type: "rect", x: 0, y: 280, w: PAGE_W_PT, h: 6,   color: CW_YELLOW },
+      ],
     },
-    { text: "CabsWale", fontSize: 44, bold: true, color: BRAND },
-    { text: "Daily Report", fontSize: 18, color: INK, margin: [0, 4, 0, 8] },
+    // Cabs/Wale wordmark — yellow "Cabs" + white "Wale" on the navy band.
     {
+      absolutePosition: { x: 50, y: 150 },
+      text: [
+        { text: "Cabs", color: CW_YELLOW, fontSize: 56, bold: true },
+        { text: "Wale", color: CW_WHITE,  fontSize: 56, bold: true },
+      ],
+    },
+    {
+      absolutePosition: { x: 52, y: 226 },
+      text: "Outstation Travel, Reimagined.",
+      fontSize: 11,
+      color: CW_TAGLINE,
+      italics: true,
+    },
+    // Daily Report title + date, below the yellow stripe.
+    {
+      absolutePosition: { x: 50, y: 380 },
+      text: "Daily Report",
+      fontSize: 30,
+      bold: true,
+      color: INK,
+    },
+    {
+      absolutePosition: { x: 50, y: 425 },
       text: prettyDate(reportDate),
-      fontSize: 12,
+      fontSize: 14,
       color: MUTED,
-      pageBreak: "after",
     },
+    // Empty flow element that triggers the page break — all visible cover content is
+    // absolute-positioned, so the document flow on page 1 is otherwise empty.
+    { text: "", pageBreak: "after" },
   ];
 
   content.push(

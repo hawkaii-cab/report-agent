@@ -34,11 +34,12 @@ suvidha_count AS (
   GROUP BY istDate
 ),
 
--- 3. Get B2C Trip Counts
+-- 3. Get B2C Trip Counts (+ unique customers = distinct phoneNo per day)
 b2c_count AS (
   SELECT
     DATE(createdAt, 'Asia/Kolkata') AS istDate,
-    COUNT(DISTINCT partnerId) AS b2c_drivers_count  -- Note: Swapped tripId to driverId here to count *drivers*
+    COUNT(DISTINCT partnerId) AS b2c_drivers_count,    -- distinct drivers (paid the booking fee)
+    COUNT(DISTINCT phoneNo)   AS unique_customers      -- distinct customers (got phone no. exchanged)
   FROM `bwi-cabswalle.businessDataset.TripsConfirmed`
   GROUP BY 1
 ),
@@ -73,11 +74,12 @@ overall_unique_count AS (
 )
 
 -- 5. Final Master Join
-SELECT 
+SELECT
   COALESCE(b2b.istDate, suvidha.istDate, b2c.istDate, total.istDate) AS istDate,
   IFNULL(b2b.b2b_drivers_count, 0) AS b2b_drivers_count,
   IFNULL(suvidha.unique_suvidha_drivers, 0) AS unique_suvidha_drivers,
   IFNULL(b2c.b2c_drivers_count, 0) AS b2c_drivers_count,
+  IFNULL(b2c.unique_customers, 0) AS unique_customers,
   IFNULL(total.total_unique_drivers, 0) AS total_unique_drivers
 FROM overall_unique_count total
 LEFT JOIN b2b_count b2b ON total.istDate = b2b.istDate
