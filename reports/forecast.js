@@ -35,6 +35,10 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.businessDataset.DriverDailySnapshot\`
   UNION ALL SELECT 'active_users_daily', istDate, active_drivers
     FROM \`bwi-cabswalle.reporting.v_active_users_daily\`
+  UNION ALL SELECT 'active_users_7d', snapshotDate, activeUsers7d
+    FROM \`bwi-cabswalle.businessDataset.DriverDailySnapshot\`
+  UNION ALL SELECT 'active_users_30d', snapshotDate, activeUsers30d
+    FROM \`bwi-cabswalle.businessDataset.DriverDailySnapshot\`
   UNION ALL SELECT 'total_unique_drivers', istDate, total_unique_drivers
     FROM \`bwi-cabswalle.reporting.v_value_provided_daily\`
   UNION ALL SELECT 'unique_customers', istDate, unique_customers

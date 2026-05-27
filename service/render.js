@@ -152,11 +152,11 @@ const SECTIONS = [
   {
     name: "active_users",
     title: "Active Users",
-    series: "active_users_daily",
     color: "#db2777",
-    chartType: "area-basic",
-    seriesLabel:
-      "Daily active drivers (the headline figures above are 7- and 30-day windows)",
+    multiCharts: [
+      { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
+      { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
+    ],
   },
   {
     name: "consumption",
