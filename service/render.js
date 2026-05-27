@@ -83,6 +83,31 @@ const SECTIONS = [
     seriesLabel: "Total Revenue (subscription + booking + suvidha net)",
   },
   {
+    name: "profit",
+    title: "Profit",
+    series: "total_profit",
+    color: "#16a34a",
+    chartType: "area-basic",
+    breakdownLabel: "Profit Breakdown",
+    seriesLabel: "Total Profit Trend",
+  },
+  {
+    name: "consumption",
+    title: "Wallet",
+    series: "wallet_consumption",
+    color: "#4f46e5",
+    breakdownLabel: "Wallet Consumption",
+    multiCharts: [
+      { series: "wallet_topup", title: "Wallet Recharge" },
+      {
+        series: "wallet_consumption",
+        title: "Wallet Consumption",
+      },
+      { series: "booking_consumption", title: "Booking" },
+      { series: "suvidha_consumption", title: "Suvidha" },
+    ],
+  },
+  {
     name: "driver_ltv",
     title: "Driver LTV",
     series: "driver_ltv",
@@ -137,6 +162,24 @@ const SECTIONS = [
     ],
   },
   {
+    name: "expenses",
+    title: "Marketing Expenses",
+    series: "total_expense",
+    color: "#6366f1",
+    chartType: "area-basic",
+    breakdownLabel: "Marketing Expenses Breakdown",
+    seriesLabel: "Total Marketing Expense Trend",
+  },
+  {
+    name: "tech_expenses",
+    title: "Tech Expenses",
+    series: "total_tech_expense",
+    color: "#0284c7",
+    chartType: "area-basic",
+    breakdownLabel: "Tech Expenses Breakdown",
+    seriesLabel: "Total Tech Expense Trend",
+  },
+  {
     name: "users",
     title: "Users",
     series: "onboarded_users",
@@ -156,22 +199,6 @@ const SECTIONS = [
     multiCharts: [
       { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
       { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
-    ],
-  },
-  {
-    name: "consumption",
-    title: "Wallet",
-    series: "wallet_consumption",
-    color: "#4f46e5",
-    breakdownLabel: "Wallet Consumption",
-    multiCharts: [
-      { series: "wallet_topup", title: "Wallet Recharge" },
-      {
-        series: "wallet_consumption",
-        title: "Wallet Consumption",
-      },
-      { series: "booking_consumption", title: "Booking" },
-      { series: "suvidha_consumption", title: "Suvidha" },
     ],
   },
 ];
@@ -257,7 +284,7 @@ function kpiCard(m) {
         text: fmtValue(m.value, m.unit),
         fontSize: 15,
         bold: true,
-        color: INK,
+        color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
         margin: [0, 3, 0, 1],
       },
       { text: d.text.replace(" vs prev day", ""), fontSize: 8, color: d.color },
@@ -348,7 +375,7 @@ function reportSection(sec, metrics, seriesRows) {
         });
       }
       lines.push(
-        { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
+        { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
         { text: d.text, fontSize: 9, color: d.color },
       );
       // if (r)
@@ -579,18 +606,25 @@ const COVER_KPIS = [
   { key: "rev_booking_revenue", label: "Booking Revenue" },
   { key: "suvidha_total_revenue", label: "Suvidha Revenue" }, // Swapped here
 
-  // Row 3: Wallet
+  // Row 3: Profit & Expenses
+  { key: "total_profit", label: "Total Profit" },
+  { key: "profit_total_expense", label: "Total Expense" },
+  { key: "total_expense", label: "Marketing Expense" },
+  { key: "total_tech_expense", label: "Tech Expense" },
+
+  // Row 4: Wallet
   { key: "wallet_topup", label: "Wallet Recharge" },
   { key: "wallet_consumption", label: "Wallet Consumption" },
   { key: "booking_consumption", label: "Wallet Booking Consumption" },
   { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
 
-  // Row 4: Suvidha
+  // Row 5: Suvidha
   { key: "suvidha_tax", label: "Suvidha Govt Amount" },
   { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
   { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+  { key: null, label: "" },
 
-  // Row 5: Users
+  // Row 6: Users
   { key: "onboarded_users", label: "Onboarded Users" },
   { key: "active_users_7d", label: "Active Users - 7 days" },
   { key: "active_users_30d", label: "Active Users 30 days" },

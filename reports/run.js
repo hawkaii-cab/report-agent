@@ -25,6 +25,9 @@ const REPORTS = [
   require('./consumption'),
   require('./driver-ltv'),
   require('./daily-arpu'),
+  require('./expense'),
+  require('./tech-expense'),
+  require('./profit'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

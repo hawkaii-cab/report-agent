@@ -15,7 +15,10 @@ async function build(reportDate) {
     { start: windowStart, d: reportDate }
   );
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
-  const val = (ds, f) => Number(day(ds)[f] || 0);
+  const val = (ds, f) => {
+    const raw = Number(day(ds)[f] || 0);
+    return f === 'booking_revenue' ? raw / 1.18 : raw;
+  };
 
   const mk = (section, key, label, unit, f) => {
     const value = val(reportDate, f);
