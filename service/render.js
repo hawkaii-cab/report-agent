@@ -613,46 +613,48 @@ function buildDoc({ metrics, series }, reportDate) {
       });
     }
   }
-  // Standalone cover page — full-bleed navy band w/ Cabs/Wale wordmark (matches the
-  // invoice template), then Daily Report title + date below the yellow stripe. All
-  // elements use absolutePosition so the page margins on subsequent pages are unaffected.
+  // Full-bleed navy cover — Option B: Bold Statement. Wordmark at top, hero title
+  // centered on the page, yellow accent line, date below. Yellow stripe at bottom.
+  // All absolutePosition so subsequent page margins are unaffected.
   const content = [
-    // Full-bleed navy band + 6pt yellow stripe under it.
+    // Full-page navy background + yellow stripe at bottom + accent line.
     {
       absolutePosition: { x: 0, y: 0 },
       canvas: [
-        { type: "rect", x: 0, y: 0, w: PAGE_W_PT, h: 280, color: CW_NAVY },
-        { type: "rect", x: 0, y: 280, w: PAGE_W_PT, h: 6, color: CW_YELLOW },
+        { type: "rect", x: 0, y: 0, w: PAGE_W_PT, h: 842, color: CW_NAVY },
+        { type: "rect", x: 0, y: 836, w: PAGE_W_PT, h: 6, color: CW_YELLOW },
+        { type: "rect", x: 50, y: 480, w: 120, h: 3, color: CW_YELLOW },
       ],
     },
-    // Cabs/Wale wordmark — yellow "Cabs" + white "Wale" on the navy band.
+    // Cabs/Wale wordmark — yellow "Cabs" + white "Wale".
     {
-      absolutePosition: { x: 50, y: 150 },
+      absolutePosition: { x: 50, y: 120 },
       text: [
         { text: "Cabs", color: CW_YELLOW, fontSize: 56, bold: true },
         { text: "Wale", color: CW_WHITE, fontSize: 56, bold: true },
       ],
     },
+    // Tagline under wordmark.
     {
-      absolutePosition: { x: 52, y: 226 },
+      absolutePosition: { x: 52, y: 180 },
       text: "Outstation Travel, Reimagined.",
       fontSize: 11,
       color: CW_TAGLINE,
       italics: true,
     },
-    // Daily Report title + date, below the yellow stripe.
+    // Hero title — all-caps, 48pt, bold.
     {
-      absolutePosition: { x: 50, y: 380 },
-      text: "Daily Report",
-      fontSize: 30,
+      absolutePosition: { x: 50, y: 420 },
+      text: "DAILY REPORT",
+      fontSize: 48,
       bold: true,
-      color: INK,
+      color: CW_WHITE,
     },
     {
-      absolutePosition: { x: 50, y: 425 },
+      absolutePosition: { x: 50, y: 510 },
       text: prettyDate(reportDate),
-      fontSize: 14,
-      color: MUTED,
+      fontSize: 16,
+      color: CW_TAGLINE,
     },
     // Empty flow element that triggers the page break — all visible cover content is
     // absolute-positioned, so the document flow on page 1 is otherwise empty.
