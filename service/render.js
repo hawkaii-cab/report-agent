@@ -43,12 +43,12 @@ const CARD = "#f4f6f9";
 const ALERT = "#d97706"; // metric outside its AI.FORECAST expected range
 
 // --- CabsWale brand palette (cover page only; ported from invoiceGenerator.js) ---
-const CW_NAVY    = "#0D1340";
-const CW_NAVY2   = "#1B2566";
-const CW_YELLOW  = "#F5C518";
+const CW_NAVY = "#0D1340";
+const CW_NAVY2 = "#1B2566";
+const CW_YELLOW = "#F5C518";
 const CW_TAGLINE = "#B0BBD8";
-const CW_WHITE   = "#FFFFFF";
-const PAGE_W_PT  = 595.28; // A4 width in pt
+const CW_WHITE = "#FFFFFF";
+const PAGE_W_PT = 595.28; // A4 width in pt
 
 // Report layout order. `color` is the section accent; the chart is a stacked-area
 // composition when `components` is set (its category series, bottom->top of stack),
@@ -62,8 +62,8 @@ const SECTIONS = [
     color: "#0d9488",
     breakdownLabel: "Value Provided (Paid)",
     multiCharts: [
-      { series: "total_unique_drivers", title: "Total Unique Drivers Provided Value (Paid)" },
-      { series: "unique_customers",     title: "Value Customers (Phone Exchanged)" },
+      { series: "total_unique_drivers", title: "Total Paid Unique Drivers" },
+      { series: "unique_customers", title: "Value Customers (Phone Exchanged)" },
     ],
   },
   {
@@ -96,7 +96,7 @@ const SECTIONS = [
     series: "daily_arpu",
     color: "#be123c",
     chartType: "area-basic",
-    seriesLabel: "Pre-GST Revenue per Daily Paying Driver (single-day flow)",
+    seriesLabel: "Revenue per Daily Paying Driver",
   },
   {
     name: "subscription",
@@ -222,15 +222,15 @@ function prettyDate(dateStr) {
 async function fetchData(reportDate) {
   const metrics = await query(
     "SELECT reportName, section, metricKey, metricLabel, value, priorValue, pctDelta, " +
-      "unit, insightText, expectedLow, expectedHigh, inRange " +
-      "FROM `bwi-cabswalle.reporting.ReportMetrics` WHERE reportDate = DATE(@d) " +
-      "ORDER BY reportName, section, metricKey",
+    "unit, insightText, expectedLow, expectedHigh, inRange " +
+    "FROM `bwi-cabswalle.reporting.ReportMetrics` WHERE reportDate = DATE(@d) " +
+    "ORDER BY reportName, section, metricKey",
     { d: reportDate },
   );
   const series = await query(
     "SELECT reportName, seriesKey, CAST(pointDate AS STRING) AS pointDate, value, " +
-      "kind, lowerBound, upperBound " +
-      "FROM `bwi-cabswalle.reporting.ReportTimeseries` WHERE reportDate = DATE(@d) ORDER BY pointDate",
+    "kind, lowerBound, upperBound " +
+    "FROM `bwi-cabswalle.reporting.ReportTimeseries` WHERE reportDate = DATE(@d) ORDER BY pointDate",
     { d: reportDate },
   );
   return { metrics, series };
@@ -621,8 +621,8 @@ function buildDoc({ metrics, series }, reportDate) {
     {
       absolutePosition: { x: 0, y: 0 },
       canvas: [
-        { type: "rect", x: 0, y: 0,   w: PAGE_W_PT, h: 280, color: CW_NAVY },
-        { type: "rect", x: 0, y: 280, w: PAGE_W_PT, h: 6,   color: CW_YELLOW },
+        { type: "rect", x: 0, y: 0, w: PAGE_W_PT, h: 280, color: CW_NAVY },
+        { type: "rect", x: 0, y: 280, w: PAGE_W_PT, h: 6, color: CW_YELLOW },
       ],
     },
     // Cabs/Wale wordmark — yellow "Cabs" + white "Wale" on the navy band.
@@ -630,7 +630,7 @@ function buildDoc({ metrics, series }, reportDate) {
       absolutePosition: { x: 50, y: 150 },
       text: [
         { text: "Cabs", color: CW_YELLOW, fontSize: 56, bold: true },
-        { text: "Wale", color: CW_WHITE,  fontSize: 56, bold: true },
+        { text: "Wale", color: CW_WHITE, fontSize: 56, bold: true },
       ],
     },
     {

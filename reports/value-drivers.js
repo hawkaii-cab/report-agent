@@ -27,10 +27,10 @@ async function build(reportDate) {
 
   const defs = [
     { section: 'headline',  key: 'total_unique_drivers',    label: 'Total Unique Drivers',     valKey: 'total_unique_drivers' },
-    { section: 'breakdown', key: 'b2c_drivers_count',       label: 'B2C Unique Count',         valKey: 'b2c_drivers_count' },
-    { section: 'breakdown', key: 'b2b_drivers_count',       label: 'B2B Unique Count',         valKey: 'b2b_drivers_count' },
-    { section: 'breakdown', key: 'unique_suvidha_drivers',  label: 'Suvidha Unique Count',     valKey: 'unique_suvidha_drivers' },
-    { section: 'breakdown', key: 'unique_customers',        label: 'Value Customers (Phone Exchanged)', valKey: 'unique_customers' },
+    { section: 'breakdown', key: 'b2c_drivers_count',       label: 'B2C Value',                valKey: 'b2c_drivers_count' },
+    { section: 'breakdown', key: 'b2b_drivers_count',       label: 'B2B Value',                valKey: 'b2b_drivers_count' },
+    { section: 'breakdown', key: 'unique_suvidha_drivers',  label: 'Suvidha Value',            valKey: 'unique_suvidha_drivers' },
+    { section: 'summary',   key: 'unique_customers',        label: 'Value Customers (Phone Exchanged)', valKey: 'unique_customers' },
   ];
 
   const metrics = defs.map((d) => {

@@ -20,8 +20,8 @@ async function build(reportDate) {
 
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
   const valArpu = (ds) => Number(day(ds).daily_arpu || 0);
-  const valRev  = (ds) => Number(day(ds).daily_revenue || 0);
-  const valDrv  = (ds) => Number(day(ds).daily_paying_drivers || 0);
+  const valRev = (ds) => Number(day(ds).daily_revenue || 0);
+  const valDrv = (ds) => Number(day(ds).daily_paying_drivers || 0);
 
   const mk = (section, key, label, value, priorValue, unit) => ({
     reportName: REPORT_NAME, section, metricKey: key, metricLabel: label,
@@ -29,12 +29,12 @@ async function build(reportDate) {
   });
 
   const metrics = [
-    mk('headline',  'daily_arpu',         'Daily ARPU (Pre-GST Revenue per Daily Paying Driver)',
-       valArpu(reportDate), valArpu(prior), 'inr'),
-    mk('breakdown', 'daily_arpu_revenue', 'Daily Pre-GST Revenue',
-       valRev(reportDate), valRev(prior), 'inr'),
+    mk('headline', 'daily_arpu', 'Daily ARPU',
+      valArpu(reportDate), valArpu(prior), 'inr'),
+    mk('breakdown', 'daily_arpu_revenue', 'Daily Revenue',
+      valRev(reportDate), valRev(prior), 'inr'),
     mk('breakdown', 'daily_arpu_drivers', 'Daily Paying Drivers',
-       valDrv(reportDate), valDrv(prior), 'count'),
+      valDrv(reportDate), valDrv(prior), 'count'),
   ];
 
   const series = [];
