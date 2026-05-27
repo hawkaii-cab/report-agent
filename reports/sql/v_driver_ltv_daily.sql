@@ -34,43 +34,57 @@ WITH revenue_events AS (
                    amount / 1.18 AS revenue
               FROM `bwi-cabswalle.businessDataset.TripsConfirmed`
 ),
+
 positive_events AS (
-  SELECT istDate, driverId, revenue
-  FROM revenue_events
-  WHERE driverId IS NOT NULL AND revenue > 0
+    SELECT istDate, driverId, revenue
+    FROM revenue_events
+    WHERE driverId IS NOT NULL 
+      AND revenue > 0
 ),
+
 daily_totals AS (
-  SELECT istDate,
-         SUM(revenue)             AS daily_revenue,
-         COUNT(DISTINCT driverId) AS daily_paying_drivers
-  FROM positive_events
-  GROUP BY istDate
+    SELECT 
+        istDate,
+        SUM(revenue) AS daily_revenue,
+        COUNT(DISTINCT driverId) AS daily_paying_drivers
+    FROM positive_events
+    GROUP BY istDate
 ),
+
 driver_first AS (
-  SELECT driverId, MIN(istDate) AS firstDate
-  FROM positive_events
-  GROUP BY driverId
+    SELECT driverId, MIN(istDate) AS firstDate
+    FROM positive_events
+    GROUP BY driverId
 ),
+
 daily_new_drivers AS (
-  SELECT firstDate AS istDate, COUNT(*) AS new_drivers_day
-  FROM driver_first
-  GROUP BY firstDate
+    SELECT firstDate AS istDate, COUNT(*) AS new_drivers_day
+    FROM driver_first
+    GROUP BY firstDate
 ),
+
 all_days AS (
-            SELECT istDate FROM daily_totals
-  UNION DISTINCT SELECT istDate FROM daily_new_drivers
+    SELECT istDate FROM daily_totals
+    UNION DISTINCT 
+    SELECT istDate FROM daily_new_drivers
 )
+
 SELECT
-  d.istDate,
-  IFNULL(t.daily_revenue, 0)        AS daily_revenue,
-  IFNULL(t.daily_paying_drivers, 0) AS daily_paying_drivers,
-  SAFE_DIVIDE(t.daily_revenue, t.daily_paying_drivers) AS daily_arpu,
-  SUM(IFNULL(t.daily_revenue, 0))   OVER (ORDER BY d.istDate) AS cum_revenue,
-  SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate) AS cum_paying_drivers,
-  SAFE_DIVIDE(
-    SUM(IFNULL(t.daily_revenue, 0))   OVER (ORDER BY d.istDate),
-    SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate)
-  ) AS ltv
+    d.istDate,
+    IFNULL(t.daily_revenue, 0) AS daily_revenue,
+    IFNULL(t.daily_paying_drivers, 0) AS daily_paying_drivers,
+    SAFE_DIVIDE(t.daily_revenue, t.daily_paying_drivers) AS daily_arpu,
+    
+    -- Window functions for cumulative metrics
+    SUM(IFNULL(t.daily_revenue, 0)) OVER (ORDER BY d.istDate) AS cum_revenue,
+    SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate) AS cum_paying_drivers,
+    
+    -- LTV Calculation
+    SAFE_DIVIDE(
+        SUM(IFNULL(t.daily_revenue, 0)) OVER (ORDER BY d.istDate),
+        SUM(IFNULL(n.new_drivers_day, 0)) OVER (ORDER BY d.istDate)
+    ) AS ltv
+    
 FROM all_days d
-LEFT JOIN daily_totals      t USING (istDate)
+LEFT JOIN daily_totals t USING (istDate)
 LEFT JOIN daily_new_drivers n USING (istDate);

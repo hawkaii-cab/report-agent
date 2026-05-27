@@ -21,7 +21,7 @@ const SERIES_UNION = `
     ) su ON s.istDate = su.istDate
   UNION ALL SELECT 'subscription_revenue', istDate, revenue
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
-  UNION ALL SELECT 'booking_revenue', istDate, booking_revenue
+  UNION ALL SELECT 'booking_revenue', istDate, booking_revenue / 1.18
     FROM \`bwi-cabswalle.reporting.v_booking_daily\`
   UNION ALL SELECT 'suvidha_total_revenue', istDate, SUM(serviceCharge / 1.18) v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
@@ -53,7 +53,11 @@ const SERIES_UNION = `
   UNION ALL SELECT 'driver_ltv', istDate, ltv
     FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\`
   UNION ALL SELECT 'daily_arpu', istDate, daily_arpu
-    FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\``;
+    FROM \`bwi-cabswalle.reporting.v_driver_ltv_daily\`
+  UNION ALL SELECT 'total_expense', istDate, total_expense
+    FROM \`bwi-cabswalle.reporting.v_expense_daily\`
+  UNION ALL SELECT 'total_tech_expense', istDate, total_tech_expense
+    FROM \`bwi-cabswalle.reporting.v_tech_expense_daily\``;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM
 const HORIZON = 2;         // reportDate (grounding) + 1 forward day

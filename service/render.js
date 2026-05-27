@@ -174,6 +174,24 @@ const SECTIONS = [
       { series: "suvidha_consumption", title: "Suvidha" },
     ],
   },
+  {
+    name: "expenses",
+    title: "Marketing Expenses",
+    series: "total_expense",
+    color: "#6366f1",
+    chartType: "area-basic",
+    breakdownLabel: "Marketing Expenses Breakdown",
+    seriesLabel: "Total Marketing Expense Trend",
+  },
+  {
+    name: "tech_expenses",
+    title: "Tech Expenses",
+    series: "total_tech_expense",
+    color: "#0284c7",
+    chartType: "area-basic",
+    breakdownLabel: "Tech Expenses Breakdown",
+    seriesLabel: "Total Tech Expense Trend",
+  },
 ];
 
 // Stacked-composition band colours, applied in component order.
