@@ -62,7 +62,7 @@ const SECTIONS = [
     color: "#0d9488",
     breakdownLabel: "Value Provided (Paid)",
     multiCharts: [
-      { series: "total_unique_drivers", title: "Total Paid Unique Drivers" },
+      { series: "total_unique_drivers", title: "Driver Value" },
       { series: "unique_customers", title: "Value Customers (Phone Exchanged)" },
     ],
   },
@@ -180,6 +180,14 @@ const SECTIONS = [
     seriesLabel: "Total Tech Expense Trend",
   },
   {
+    name: "other_expenses",
+    title: "Other Expenses",
+    series: "total_other_expense",
+    color: "#9333ea",
+    breakdownLabel: "Other Expenses Breakdown",
+    components: ["compliance_accounts", "office_rent", "office_expenses"],
+  },
+  {
     name: "users",
     title: "Users",
     series: "onboarded_users",
@@ -212,7 +220,10 @@ const sectionColor = (reportName) =>
 // --- formatting ---
 
 const num = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
-const fmtValue = (v, unit) => (unit === "inr" ? "₹" : "") + num(v);
+const fmtValue = (v, unit) => {
+  if (unit === "months") return (Number(v) || 0).toFixed(1) + " mo";
+  return (unit === "inr" ? "₹" : "") + num(v);
+};
 
 // { text, color } for a percent delta; em-dash when there is no baseline.
 function deltaText(pct) {
@@ -265,19 +276,26 @@ async function fetchData(reportDate) {
 
 // --- pdf building blocks ---
 
-// A KPI card: label / big value / delta — used in the cover grid.
+// A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
+// the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
+// month-to-date page, where a prev-day delta is not meaningful).
 function kpiCard(m) {
   if (m.metricKey === null) {
     return { text: "", border: [false, false, false, false] };
   }
-  const d = deltaText(m.pctDelta);
+  const third = m.subtitle != null
+    ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
+    : (() => {
+        const d = deltaText(m.pctDelta);
+        return { text: d.text.replace(" vs prev day", ""), fontSize: 8, color: d.color };
+      })();
   return {
     stack: [
       {
         text: m.metricLabel.toUpperCase(),
         fontSize: 7,
         bold: true,
-        color: sectionColor(m.reportName),
+        color: m.accent || sectionColor(m.reportName),
         characterSpacing: 0.4,
       },
       {
@@ -287,7 +305,7 @@ function kpiCard(m) {
         color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
         margin: [0, 3, 0, 1],
       },
-      { text: d.text.replace(" vs prev day", ""), fontSize: 8, color: d.color },
+      third,
     ],
     fillColor: CARD,
     margin: [8, 8, 8, 8],
@@ -334,6 +352,9 @@ function reportSection(sec, metrics, seriesRows) {
 
     const breakOrder = ["suvidha_total_gross", "suvidha_taxes_gross", "suvidha_challan_gross"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else if (sec.name === "profit") {
+    const headOrder = ["total_profit", "profit_revenue", "profit_total_expense"];
+    headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
   } else {
     headline.sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
     breakdown.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
@@ -355,7 +376,7 @@ function reportSection(sec, metrics, seriesRows) {
         margin: [8, 0, 0, 0],
       },
     ],
-    pageBreak: "before",
+    id: `pb-sec-${sec.name}`,
     margin: [0, 0, 0, 10],
   });
 
@@ -489,7 +510,7 @@ function reportSection(sec, metrics, seriesRows) {
         color: INK,
         margin: [12, 8, 0, 3],
       };
-      if (i > 0 && i % 2 === 0) title.pageBreak = "before";
+      if (i > 0 && i % 2 === 0) title.id = `pb-chart-${sec.name}-${i}`;
       block.push(title);
       const actual = seriesRows
         .filter((s) => s.seriesKey === mc.series && s.kind !== "forecast")
@@ -567,20 +588,17 @@ function reportSection(sec, metrics, seriesRows) {
         : sec.chartType === "area-basic"
           ? areaBasicChart
           : areaChart;
-    block.push({
-      svg: chart(actual, forecastPts, {
-        width: 515,
-        height: 280,
-        color: sec.color,
-      }),
-      width: 515,
-    });
+    // Keep the chart and its forecast caption together so the tiny caption can never
+    // overflow onto the next section's page (a stray-line "bleed").
+    const chartStack = [
+      { svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color }), width: 515 },
+    ];
     if (forecastPts.length) {
       const cap =
         sec.chartType === "bar"
           ? "Solid bars = actual · faded = 1-day forecast · shaded = 95% range"
           : "Solid = actual · dashed = 1-day forecast · shaded = 95% range";
-      block.push({
+      chartStack.push({
         text: cap,
         fontSize: 7,
         color: MUTED,
@@ -588,65 +606,63 @@ function reportSection(sec, metrics, seriesRows) {
         margin: [12, 4, 0, 0],
       });
     }
+    block.push({ stack: chartStack, unbreakable: true });
   }
 
   return block;
 }
 
+// Cover KPI grid, grouped into labelled rows (4 cards each). Each group renders a
+// small accent heading above its row of cards.
 const COVER_KPIS = [
-  // Row 1: Collections
-  { key: "total_collection", label: "Total Collection" },
-  { key: "subscription_collection", label: "Subscription Collection" },
-  { key: "wallet_collection", label: "Wallet Collection" },
-  { key: "suvidha_collected", label: "Suvidha Collection" },
-
-  // Row 2: Revenues
-  { key: "total_revenue", label: "Total Revenue" },
-  { key: "rev_subscription_revenue", label: "Subscription Revenue" },
-  { key: "rev_booking_revenue", label: "Booking Revenue" },
-  { key: "suvidha_total_revenue", label: "Suvidha Revenue" }, // Swapped here
-
-  // Row 3: Profit & Expenses
-  { key: "total_profit", label: "Total Profit" },
-  { key: "profit_total_expense", label: "Total Expense" },
-  { key: "total_expense", label: "Marketing Expense" },
-  { key: "total_tech_expense", label: "Tech Expense" },
-
-  // Row 4: Wallet
-  { key: "wallet_topup", label: "Wallet Recharge" },
-  { key: "wallet_consumption", label: "Wallet Consumption" },
-  { key: "booking_consumption", label: "Wallet Booking Consumption" },
-  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-
-  // Row 5: Suvidha
-  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
-  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
-  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
-  { key: null, label: "" },
-
-  // Row 6: Users
-  { key: "onboarded_users", label: "Onboarded Users" },
-  { key: "active_users_7d", label: "Active Users - 7 days" },
-  { key: "active_users_30d", label: "Active Users 30 days" },
-  { key: "total_unique_drivers", label: "Total Paid Unique Drivers" }
+  { title: "Collections", color: "#2563eb", items: [
+    { key: "total_collection", label: "Total Collection" },
+    { key: "subscription_collection", label: "Subscription Collection" },
+    { key: "wallet_collection", label: "Wallet Collection" },
+    { key: "suvidha_collected", label: "Suvidha Collection" },
+  ] },
+  { title: "Revenue", color: "#b45309", items: [
+    { key: "total_revenue", label: "Total Revenue" },
+    { key: "rev_subscription_revenue", label: "Subscription Revenue" },
+    { key: "rev_booking_revenue", label: "Booking Revenue" },
+    { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
+  ] },
+  { title: "Profit & Expenses", color: "#16a34a", items: [
+    { key: "total_profit", label: "Total Profit" },
+    { key: "profit_total_expense", label: "Total Expense" },
+    { key: "total_expense", label: "Marketing Expense" },
+    { key: "total_tech_expense", label: "Tech Expense" },
+  ] },
+  { title: "Wallet", color: "#4f46e5", items: [
+    { key: "wallet_topup", label: "Wallet Recharge" },
+    { key: "wallet_consumption", label: "Wallet Consumption" },
+    { key: "booking_consumption", label: "Wallet Booking Consumption" },
+    { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+  ] },
+  { title: "Suvidha", color: "#ea580c", items: [
+    { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+    { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+    { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+    { key: null, label: "" },
+  ] },
+  { title: "Users", color: "#db2777", items: [
+    { key: "onboarded_users", label: "Onboarded Users" },
+    { key: "active_users_7d", label: "Active Users - 7 days" },
+    { key: "active_users_30d", label: "Active Users 30 days" },
+    { key: "total_unique_drivers", label: "Driver Value" },
+  ] },
 ];
 
 function buildDoc({ metrics, series }, reportDate) {
-  // Ordered and labeled list of KPIs for the cover grid
-  const kpis = [];
-  for (const def of COVER_KPIS) {
-    if (def.key === null) {
-      kpis.push({ metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" });
-      continue;
-    }
-    const found = metrics.find((m) => m.metricKey === def.key);
-    if (found) {
-      kpis.push({
-        ...found,
-        metricLabel: def.label
-      });
-    }
-  }
+  // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
+  const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
+  const resolveKpi = (def) => {
+    if (def.key === null) return emptyCard;
+    // Exclude month_progress — it shares metricKeys with the daily reports, and must not
+    // shadow the daily value on the KEY METRICS page (the month page resolves it separately).
+    const found = metrics.find((m) => m.metricKey === def.key && m.reportName !== "month_progress");
+    return found ? { ...found, metricLabel: def.label } : emptyCard;
+  };
   // Full-bleed navy cover — Option B: Bold Statement. Wordmark at top, hero title
   // centered on the page, yellow accent line, date below. Yellow stripe at bottom.
   // All absolutePosition so subsequent page margins are unaffected.
@@ -711,8 +727,25 @@ function buildDoc({ metrics, series }, reportDate) {
       italics: true,
       margin: [0, 0, 0, 8],
     },
-    kpiGrid(kpis),
   );
+  // One labelled group per row of KPIs — heading above each card row. Wrap each
+  // (heading + grid) so the heading never orphans at the foot of a page.
+  for (const group of COVER_KPIS) {
+    content.push({
+      unbreakable: true,
+      stack: [
+        {
+          text: group.title.toUpperCase(),
+          fontSize: 9,
+          bold: true,
+          color: group.color || BRAND,
+          characterSpacing: 0.5,
+          margin: [0, 6, 0, 4],
+        },
+        kpiGrid(group.items.map(resolveKpi)),
+      ],
+    });
+  }
 
   // one block per report section
   for (const sec of SECTIONS) {
@@ -720,10 +753,57 @@ function buildDoc({ metrics, series }, reportDate) {
     content.push(...reportSection(sec, metrics, rows));
   }
 
+  // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
+  // is summed over the current month (from reportName 'month_progress'). Only the fully
+  // summable money groups are shown (the Users group is day-only and dropped here).
+  const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+    month: "long", year: "numeric", timeZone: "UTC",
+  });
+  const monthCard = (def, accent) => {
+    if (def.key === null) return emptyCard;
+    const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
+    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date" } : emptyCard;
+  };
+  content.push(
+    {
+      id: "pb-month",
+      text: `MONTH-TO-DATE PROGRESS — ${monthName.toUpperCase()}`,
+      fontSize: 11,
+      bold: true,
+      color: INK,
+      characterSpacing: 0.4,
+      margin: [0, 0, 0, 2],
+    },
+    {
+      text: `Cumulative totals from 1 ${monthName} through the report date.`,
+      fontSize: 8,
+      color: MUTED,
+      italics: true,
+      margin: [0, 0, 0, 8],
+    },
+  );
+  for (const group of COVER_KPIS) {
+    if (group.title === "Users") continue;
+    content.push({
+      unbreakable: true,
+      stack: [
+        {
+          text: group.title.toUpperCase(),
+          fontSize: 9,
+          bold: true,
+          color: group.color || BRAND,
+          characterSpacing: 0.5,
+          margin: [0, 6, 0, 4],
+        },
+        kpiGrid(group.items.map((d) => monthCard(d, group.color))),
+      ],
+    });
+  }
+
   // Closing disclaimer page — flags that the report is still under construction.
   content.push(
-    { text: "", pageBreak: "before" },
     {
+      id: "pb-closing",
       canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: ALERT }],
       margin: [0, 180, 0, 16],
     },
@@ -750,6 +830,23 @@ function buildDoc({ metrics, series }, reportDate) {
   return {
     pageSize: "A4",
     pageMargins: [40, 44, 40, 48],
+    // Force a page break before each section heading / 2-chart boundary (nodes tagged
+    // `pb-*`), but ONLY when content already sits on the page. A static
+    // `pageBreak:"before"` fires even when the node is already at the top of a fresh
+    // page (when the previous section filled to the bottom edge), inserting a blank
+    // orphan page. Gating on previousNodesOnPage avoids that double-break.
+    pageBreakBefore: (currentNode) => {
+      if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
+      // Force a fresh page before each section / 2-chart boundary — but NOT when the
+      // node already sits near the top of its page. A blind break there would shove the
+      // node to the next page and strand the little above it (a prior section's overflow
+      // tail, e.g. a chart's forecast caption) alone on an otherwise-empty page — the
+      // classic pdfmake blank-orphan. verticalRatio is 0 at the top, ~1 at the bottom.
+      const ratio = currentNode.startPosition
+        ? currentNode.startPosition.verticalRatio
+        : 1;
+      return ratio > 0.1;
+    },
     // liga:false — Roboto's fi/fl ligature glyphs embed a broken ToUnicode map in
     // pdfmake, so copied/extracted text drops a char ("significant" -> "signifcant").
     defaultStyle: {

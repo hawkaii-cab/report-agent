@@ -1,11 +1,11 @@
 -- Report 9 (tech expenses) metric definition: daily tech expenses.
 -- Source: expenses.techExp (native table).
--- All columns except Google Cloud are monthly-averaged and displayed daily: sum(month) / days_in_month.
+-- All columns are monthly-averaged and displayed daily: sum(month) / days_in_month.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_tech_expense_daily` AS
 WITH monthly_calc AS (
   SELECT
     Date_ AS istDate,
-    IFNULL(Google_cloud, 0) AS google_cloud,
+    SUM(IFNULL(Google_cloud, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_google_cloud,
     SUM(IFNULL(customer_Interakt_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_customer_interakt,
     SUM(IFNULL(Partner_Interakt_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_partner_interakt,
     SUM(IFNULL(OTP_Less, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_otp_less,
@@ -28,7 +28,7 @@ WITH monthly_calc AS (
 )
 SELECT
   istDate,
-  google_cloud,
+  SAFE_DIVIDE(month_google_cloud, month_days) AS google_cloud,
   SAFE_DIVIDE(month_customer_interakt, month_days) AS customer_interakt,
   SAFE_DIVIDE(month_partner_interakt, month_days) AS partner_interakt,
   SAFE_DIVIDE(month_otp_less, month_days) AS otp_less,
@@ -47,7 +47,7 @@ SELECT
   SAFE_DIVIDE(month_canva, month_days) AS canva,
   SAFE_DIVIDE(month_kalakar_io, month_days) AS kalakar_io,
   (
-    google_cloud +
+    SAFE_DIVIDE(month_google_cloud, month_days) +
     SAFE_DIVIDE(month_customer_interakt, month_days) +
     SAFE_DIVIDE(month_partner_interakt, month_days) +
     SAFE_DIVIDE(month_otp_less, month_days) +

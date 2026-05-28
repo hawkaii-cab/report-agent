@@ -17,7 +17,10 @@ async function build(reportDate) {
     { start: windowStart, d: reportDate }
   );
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
-  const val = (ds, f) => Number(day(ds)[f] || 0);
+  const val = (ds, f) => {
+    const raw = Number(day(ds)[f] || 0);
+    return f === 'payment_count' ? raw : raw / 1.18;
+  };
 
   // active_membership — per-day count from DriversMembershipHistory by period overlap.
   const memRows = await query(

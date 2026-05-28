@@ -27,7 +27,9 @@ const REPORTS = [
   require('./daily-arpu'),
   require('./expense'),
   require('./tech-expense'),
+  require('./other-expense'),
   require('./profit'),
+  require('./month-progress'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

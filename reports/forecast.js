@@ -58,6 +58,8 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_expense_daily\`
   UNION ALL SELECT 'total_tech_expense', istDate, total_tech_expense
     FROM \`bwi-cabswalle.reporting.v_tech_expense_daily\`
+  UNION ALL SELECT 'total_other_expense', istDate, total_other_expense
+    FROM \`bwi-cabswalle.reporting.v_other_expense_daily\`
   UNION ALL SELECT 'total_profit', istDate, profit
     FROM \`bwi-cabswalle.reporting.v_profit_daily\``;
 
