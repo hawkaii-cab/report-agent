@@ -9,8 +9,8 @@ async function build(reportDate) {
   const windowStart = addDays(reportDate, -6);
 
   const rows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, compliance_accounts, office_rent, ' +
-    'office_expenses, total_other_expense ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, accounting, legal, office_rent, ' +
+    'office_expenses, tax_vendor, total_other_expense ' +
     'FROM `bwi-cabswalle.reporting.v_other_expense_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d) ' +
     'ORDER BY istDate',
@@ -25,20 +25,27 @@ async function build(reportDate) {
     value, priorValue, pctDelta: pctDelta(value, priorValue), unit, insightText: null,
   });
 
+  // Breakdown line items (also the stacked-chart components, in this order).
+  const COMPONENTS = [
+    { key: 'accounting',      label: 'Accounting' },
+    { key: 'legal',           label: 'Legal' },
+    { key: 'office_rent',     label: 'Office Rents (Gurgaon + Saharanpur)' },
+    { key: 'office_expenses', label: 'Office Expenses (Gurgaon + Saharanpur)' },
+    { key: 'tax_vendor',      label: 'Tax Vendor' },
+  ];
+
   const metrics = [
-    mk('headline',  'total_other_expense', 'Total Other Expense', val(reportDate, 'total_other_expense'), val(prior, 'total_other_expense'), 'inr'),
-    mk('breakdown', 'compliance_accounts', 'Compliance & Accounts', val(reportDate, 'compliance_accounts'), val(prior, 'compliance_accounts'), 'inr'),
-    mk('breakdown', 'office_rent',         'Office Rent',           val(reportDate, 'office_rent'),         val(prior, 'office_rent'),         'inr'),
-    mk('breakdown', 'office_expenses',     'Office Expenses',       val(reportDate, 'office_expenses'),     val(prior, 'office_expenses'),     'inr'),
+    mk('headline', 'total_other_expense', 'Total Other Expense', val(reportDate, 'total_other_expense'), val(prior, 'total_other_expense'), 'inr'),
+    ...COMPONENTS.map((c) => mk('breakdown', c.key, c.label, val(reportDate, c.key), val(prior, c.key), 'inr')),
   ];
 
   const series = [];
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     series.push({ reportName: REPORT_NAME, seriesKey: 'total_other_expense', pointDate: ds, value: val(ds, 'total_other_expense') });
-    series.push({ reportName: REPORT_NAME, seriesKey: 'compliance_accounts', pointDate: ds, value: val(ds, 'compliance_accounts') });
-    series.push({ reportName: REPORT_NAME, seriesKey: 'office_rent',         pointDate: ds, value: val(ds, 'office_rent') });
-    series.push({ reportName: REPORT_NAME, seriesKey: 'office_expenses',     pointDate: ds, value: val(ds, 'office_expenses') });
+    for (const c of COMPONENTS) {
+      series.push({ reportName: REPORT_NAME, seriesKey: c.key, pointDate: ds, value: val(ds, c.key) });
+    }
   }
 
   return { metrics, series };

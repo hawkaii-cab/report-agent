@@ -185,7 +185,7 @@ const SECTIONS = [
     series: "total_other_expense",
     color: "#9333ea",
     breakdownLabel: "Other Expenses Breakdown",
-    components: ["compliance_accounts", "office_rent", "office_expenses"],
+    components: ["accounting", "legal", "office_rent", "office_expenses", "tax_vendor"],
   },
   {
     name: "users",
@@ -212,7 +212,7 @@ const SECTIONS = [
 ];
 
 // Stacked-composition band colours, applied in component order.
-const COMPONENT_PALETTE = ["#2563eb", "#f59e0b", "#10b981"];
+const COMPONENT_PALETTE = ["#2563eb", "#f59e0b", "#10b981", "#db2777", "#7c3aed"];
 
 const sectionColor = (reportName) =>
   (SECTIONS.find((s) => s.name === reportName) || {}).color || BRAND;
