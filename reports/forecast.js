@@ -29,6 +29,8 @@ const SERIES_UNION = `
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'non_challan'
   UNION ALL SELECT 'suvidha_challan_revenue', istDate, serviceCharge / 1.18 v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'challan'
+  UNION ALL SELECT 'suvidha_total_collection', istDate, SUM(amount) v
+    FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
   UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
     FROM \`bwi-cabswalle.reporting.v_users_daily\`
   UNION ALL SELECT 'premium_users_daily', snapshotDate, premiumDrivers

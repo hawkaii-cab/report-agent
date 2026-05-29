@@ -347,7 +347,7 @@ function reportSection(sec, metrics, seriesRows) {
   const breakdown = rows.filter((m) => m.section === "breakdown");
 
   if (sec.name === "suvidha") {
-    const headOrder = ["suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
+    const headOrder = ["suvidha_total_collection", "suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
 
     const breakOrder = ["suvidha_total_gross", "suvidha_taxes_gross", "suvidha_challan_gross"];
@@ -390,7 +390,7 @@ function reportSection(sec, metrics, seriesRows) {
       ];
       if (sec.name === 'suvidha') {
         const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
-        if (gross) lines.push({
+        if (gross && gross.metricKey !== m.metricKey) lines.push({
           text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
           fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
         });
@@ -619,7 +619,7 @@ const COVER_KPIS = [
     { key: "total_collection", label: "Total Collection" },
     { key: "subscription_collection", label: "Subscription Collection" },
     { key: "wallet_collection", label: "Wallet Collection" },
-    { key: "suvidha_collected", label: "Suvidha Collection" },
+    { key: "suvidha_collected", label: "Suvidha Collection (Direct)" },
   ] },
   { title: "Revenue", color: "#b45309", items: [
     { key: "total_revenue", label: "Total Revenue" },
@@ -640,10 +640,10 @@ const COVER_KPIS = [
     { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
   ] },
   { title: "Suvidha", color: "#ea580c", items: [
+    { key: "suvidha_total_collection", label: "Suvidha Total Collection" },
     { key: "suvidha_tax", label: "Suvidha Govt Amount" },
     { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
     { key: "suvidha_challan_revenue", label: "Challan Revenue" },
-    { key: null, label: "" },
   ] },
   { title: "Users", color: "#db2777", items: [
     { key: "onboarded_users", label: "Onboarded Users" },

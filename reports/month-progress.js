@@ -14,7 +14,7 @@ const LABELS = {
   total_collection: 'Total Collection',
   subscription_collection: 'Subscription Collection',
   wallet_collection: 'Wallet Collection',
-  suvidha_collected: 'Suvidha Collection',
+  suvidha_collected: 'Suvidha Collection (Direct)',
   total_revenue: 'Total Revenue',
   rev_subscription_revenue: 'Subscription Revenue',
   rev_booking_revenue: 'Booking Revenue',
@@ -30,6 +30,7 @@ const LABELS = {
   suvidha_tax: 'Suvidha Govt Amount',
   suvidha_taxes_revenue: 'Taxes Revenue',
   suvidha_challan_revenue: 'Challan Revenue',
+  suvidha_total_collection: 'Suvidha Total Collection',
 };
 
 async function build(reportDate) {
@@ -85,7 +86,14 @@ async function build(reportDate) {
     "(SELECT SUM(amount) FROM `bwi-cabswalle.reporting.v_consumption_daily` WHERE category='suvidha' AND istDate BETWEEN DATE(@start) AND DATE(@d)) AS suvidha_consumption",
     p);
 
-  const v = { ...col, ...rev, ...suv, ...pe, ...wal };
+  // Suvidha Total Collection = full transaction amount (govt fees + service charge), both groups.
+  const [stc] = await query(
+    "SELECT IFNULL(SUM(amount), 0) AS suvidha_total_collection " +
+    "FROM `bwi-cabswalle.reporting.v_suvidha_daily` " +
+    "WHERE istDate BETWEEN DATE(@start) AND DATE(@d)",
+    p);
+
+  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc };
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'mtd', metricKey: k, metricLabel: LABELS[k],

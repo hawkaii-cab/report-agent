@@ -67,7 +67,7 @@ async function build(reportDate) {
        valLTV(reportDate), valLTV(prior), 'inr'),
     mk('breakdown', 'driver_ltv_cum_drivers', 'Cumulative Paying Drivers (all-time)',
        valDrv(reportDate), valDrv(prior), 'count'),
-    mk('breakdown', 'subscription_commitment_months', 'Avg Subscription Commitment (12mo)',
+    mk('breakdown', 'subscription_commitment_months', 'Average Subscription / year',
        commitMonths, null, 'months'),
   ];
 
