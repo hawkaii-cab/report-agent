@@ -50,6 +50,24 @@ const CW_TAGLINE = "#B0BBD8";
 const CW_WHITE = "#FFFFFF";
 const PAGE_W_PT = 595.28; // A4 width in pt
 
+// --- render config (grain-neutral) ---
+// Daily is the default; renderPdf(reportDate, outDir, cfg) overrides per call (e.g. weekly).
+// CFG is reset to defaults at the top of every renderPdf() so grains can't leak state if
+// daily + weekly ever render in one process. Nothing here assumes a grain or a point count.
+const DEFAULT_CFG = {
+  heroTitle: "DAILY REPORT",
+  deltaSuffix: "vs prev day",
+  xLabelFormatter: (d) => d.slice(8), // 'YYYY-MM-DD' -> 'DD'
+  includeMonthPage: true,
+  includeForecastCaption: true,
+  metricsTable: "ReportMetrics",
+  seriesTable: "ReportTimeseries",
+  subtitle: null, // null -> prettyDate(reportDate)
+  sectionTitle: {}, // { [reportName]: { title, caption } } — overrides heading / chart caption
+  filePrefix: "report",
+};
+let CFG = { ...DEFAULT_CFG };
+
 // Report layout order. `color` is the section accent; the chart is a stacked-area
 // composition when `components` is set (its category series, bottom->top of stack),
 // otherwise a single-series chart of `series` in the section colour — `chartType`
@@ -230,7 +248,7 @@ function deltaText(pct) {
   if (pct == null) return { text: "— ", color: MUTED };
   const p = Number(pct);
   return {
-    text: `${p >= 0 ? "+" : ""}${p.toFixed(1)}% vs prev day`,
+    text: `${p >= 0 ? "+" : ""}${p.toFixed(1)}% ${CFG.deltaSuffix}`,
     color: p >= 0 ? UP : DOWN,
   };
 }
@@ -261,14 +279,14 @@ async function fetchData(reportDate) {
   const metrics = await query(
     "SELECT reportName, section, metricKey, metricLabel, value, priorValue, pctDelta, " +
     "unit, insightText, expectedLow, expectedHigh, inRange " +
-    "FROM `bwi-cabswalle.reporting.ReportMetrics` WHERE reportDate = DATE(@d) " +
+    "FROM `bwi-cabswalle.reporting." + CFG.metricsTable + "` WHERE reportDate = DATE(@d) " +
     "ORDER BY reportName, section, metricKey",
     { d: reportDate },
   );
   const series = await query(
     "SELECT reportName, seriesKey, CAST(pointDate AS STRING) AS pointDate, value, " +
     "kind, lowerBound, upperBound " +
-    "FROM `bwi-cabswalle.reporting.ReportTimeseries` WHERE reportDate = DATE(@d) ORDER BY pointDate",
+    "FROM `bwi-cabswalle.reporting." + CFG.seriesTable + "` WHERE reportDate = DATE(@d) ORDER BY pointDate",
     { d: reportDate },
   );
   return { metrics, series };
@@ -287,7 +305,7 @@ function kpiCard(m) {
     ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
     : (() => {
         const d = deltaText(m.pctDelta);
-        return { text: d.text.replace(" vs prev day", ""), fontSize: 8, color: d.color };
+        return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
       })();
   return {
     stack: [
@@ -369,7 +387,7 @@ function reportSection(sec, metrics, seriesRows) {
         width: 4,
       },
       {
-        text: sec.title,
+        text: (CFG.sectionTitle[sec.name] || {}).title || sec.title,
         fontSize: 14,
         bold: true,
         color: INK,
@@ -458,7 +476,7 @@ function reportSection(sec, metrics, seriesRows) {
                 alignment: "right",
               },
               {
-                text: d.text.replace(" vs prev day", ""),
+                text: d.text.replace(" " + CFG.deltaSuffix, ""),
                 fontSize: 11,
                 bold: true,
                 color: d.color,
@@ -530,6 +548,7 @@ function reportSection(sec, metrics, seriesRows) {
           width: 515,
           height: 240,
           color: sec.color,
+          xLabelFormatter: CFG.xLabelFormatter,
         }),
         width: 515,
       });
@@ -558,20 +577,24 @@ function reportSection(sec, metrics, seriesRows) {
       svg: stackedAreaChart(actualDates, components, forecastPts, {
         width: 515,
         height: 280,
+        xLabelFormatter: CFG.xLabelFormatter,
       }),
       width: 515,
     });
-    block.push({
-      text: "Stacked = category breakdown · dashed = 1-day total forecast · shaded = 95% range",
-      fontSize: 7,
-      color: MUTED,
-      italics: true,
-      margin: [12, 4, 0, 0],
-    });
-  } else if (actualDates.length) {
-    if (sec.seriesLabel) {
+    if (forecastPts.length && CFG.includeForecastCaption) {
       block.push({
-        text: sec.seriesLabel,
+        text: "Stacked = category breakdown · dashed = 1-day total forecast · shaded = 95% range",
+        fontSize: 7,
+        color: MUTED,
+        italics: true,
+        margin: [12, 4, 0, 0],
+      });
+    }
+  } else if (actualDates.length) {
+    const seriesLabel = (CFG.sectionTitle[sec.name] || {}).caption || sec.seriesLabel;
+    if (seriesLabel) {
+      block.push({
+        text: seriesLabel,
         fontSize: 11,
         bold: true,
         color: INK,
@@ -591,9 +614,9 @@ function reportSection(sec, metrics, seriesRows) {
     // Keep the chart and its forecast caption together so the tiny caption can never
     // overflow onto the next section's page (a stray-line "bleed").
     const chartStack = [
-      { svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color }), width: 515 },
+      { svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
     ];
-    if (forecastPts.length) {
+    if (forecastPts.length && CFG.includeForecastCaption) {
       const cap =
         sec.chartType === "bar"
           ? "Solid bars = actual · faded = 1-day forecast · shaded = 95% range"
@@ -695,14 +718,14 @@ function buildDoc({ metrics, series }, reportDate) {
     // Hero title — all-caps, 48pt, bold.
     {
       absolutePosition: { x: 50, y: 420 },
-      text: "DAILY REPORT",
+      text: CFG.heroTitle,
       fontSize: 48,
       bold: true,
       color: CW_WHITE,
     },
     {
       absolutePosition: { x: 50, y: 510 },
-      text: prettyDate(reportDate),
+      text: CFG.subtitle || prettyDate(reportDate),
       fontSize: 16,
       color: CW_TAGLINE,
     },
@@ -749,6 +772,8 @@ function buildDoc({ metrics, series }, reportDate) {
   // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
   // is summed over the current month (from reportName 'month_progress'). Only the fully
   // summable money groups are shown (the Users group is day-only and dropped here).
+  // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
+  if (CFG.includeMonthPage) {
   const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
     month: "long", year: "numeric", timeZone: "UTC",
   });
@@ -792,6 +817,7 @@ function buildDoc({ metrics, series }, reportDate) {
       ],
     });
   }
+  } // end CFG.includeMonthPage
 
   // one block per report section
   for (const sec of SECTIONS) {
@@ -871,19 +897,21 @@ function buildDoc({ metrics, series }, reportDate) {
   };
 }
 
-async function renderPdf(reportDate, outDir) {
+async function renderPdf(reportDate, outDir, cfg) {
   outDir = outDir || path.join(__dirname, "..", "out");
+  // Reset to daily defaults, then apply per-call overrides — so grains never leak state.
+  CFG = { ...DEFAULT_CFG, ...(cfg || {}) };
   console.log(`render — reportDate ${reportDate} (IST)`);
 
   const data = await fetchData(reportDate);
   if (!data.metrics.length) {
     throw new Error(
-      `no rows in reporting.ReportMetrics for ${reportDate} — run the rollup first`,
+      `no rows in reporting.${CFG.metricsTable} for ${reportDate} — run the rollup first`,
     );
   }
 
   fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, `report-${reportDate}.pdf`);
+  const outFile = path.join(outDir, `${CFG.filePrefix}-${reportDate}.pdf`);
   await pdfmake.createPdf(buildDoc(data, reportDate)).write(outFile);
   console.log(`wrote ${outFile}`);
 }
