@@ -13,7 +13,7 @@ function weeklyCfg(reportWeekEnd) {
     heroTitle: "WEEKLY REPORT",
     deltaSuffix: "vs prev week",
     xLabelFormatter: formatWeekLabel, // Monday key -> '18 May'
-    includeMonthPage: false,
+    includeMonthPage: true,
     includeForecastCaption: false,
     metricsTable: "ReportMetricsWeekly",
     seriesTable: "ReportTimeseriesWeekly",

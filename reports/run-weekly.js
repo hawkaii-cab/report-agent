@@ -29,6 +29,7 @@ const REPORTS = [
   require('./weekly/tech-expense'),
   require('./weekly/other-expense'),
   require('./weekly/profit'),
+  require('./weekly/month-progress'),
 ];
 
 // Apply weekly L3 views from reports/sql/weekly/ (CREATE OR REPLACE VIEW — idempotent).
