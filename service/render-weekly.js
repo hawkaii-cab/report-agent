@@ -21,6 +21,7 @@ function weeklyCfg(reportWeekEnd) {
     sectionTitle: {
       daily_arpu: { title: "Weekly ARPU", caption: "Revenue per Weekly Paying Driver" },
     },
+    chartCaption: "Each point = the week ending that Sunday (Mon–Sun ISO week).",
     filePrefix: "report-weekly",
   };
 }

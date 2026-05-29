@@ -62,9 +62,12 @@ function weekBuckets(reportWeekEnd, n = 7) {
   return out;
 }
 
-// Short axis label for a week, keyed by its Monday: e.g. '18 May'.
+// Axis label for a week (the bar is keyed by its Monday): show the week-ENDING Sunday,
+// e.g. Monday 2026-05-18 -> '24 May'. A completed-week report reads as "week ending <Sun>",
+// which is unambiguous, unlike a lone Monday date that looks like a single day.
 function formatWeekLabel(mondayStr) {
-  return new Date(mondayStr + 'T00:00:00Z').toLocaleDateString('en-GB', {
+  const sunday = addDays(mondayStr, 6);
+  return new Date(sunday + 'T00:00:00Z').toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', timeZone: 'UTC',
   });
 }

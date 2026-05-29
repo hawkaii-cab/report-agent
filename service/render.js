@@ -64,6 +64,7 @@ const DEFAULT_CFG = {
   seriesTable: "ReportTimeseries",
   subtitle: null, // null -> prettyDate(reportDate)
   sectionTitle: {}, // { [reportName]: { title, caption } } — overrides heading / chart caption
+  chartCaption: null, // small clarifier under each section heading (e.g. what an x-axis point means)
   filePrefix: "report",
 };
 let CFG = { ...DEFAULT_CFG };
@@ -397,6 +398,17 @@ function reportSection(sec, metrics, seriesRows) {
     id: `pb-sec-${sec.name}`,
     margin: [0, 0, 0, 10],
   });
+
+  // Optional axis clarifier (e.g. weekly: "each point = week ending Sunday").
+  if (CFG.chartCaption) {
+    block.push({
+      text: CFG.chartCaption,
+      fontSize: 7,
+      color: MUTED,
+      italics: true,
+      margin: [12, -6, 0, 8],
+    });
+  }
 
   // Headline metric(s) — shown large, with delta + forecast expected-range verdict.
   block.push({
