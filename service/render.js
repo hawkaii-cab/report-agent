@@ -746,13 +746,6 @@ function buildDoc({ metrics, series }, reportDate) {
       ],
     });
   }
-
-  // one block per report section
-  for (const sec of SECTIONS) {
-    const rows = series.filter((s) => s.reportName === sec.name);
-    content.push(...reportSection(sec, metrics, rows));
-  }
-
   // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
   // is summed over the current month (from reportName 'month_progress'). Only the fully
   // summable money groups are shown (the Users group is day-only and dropped here).
@@ -799,6 +792,13 @@ function buildDoc({ metrics, series }, reportDate) {
       ],
     });
   }
+
+  // one block per report section
+  for (const sec of SECTIONS) {
+    const rows = series.filter((s) => s.reportName === sec.name);
+    content.push(...reportSection(sec, metrics, rows));
+  }
+
 
   // Closing disclaimer page — flags that the report is still under construction.
   content.push(
