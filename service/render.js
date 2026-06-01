@@ -84,6 +84,16 @@ const SERIES_DESC = {
   active_users_30d: "Drivers active in the last 30 days",
 };
 
+// Stock (point-in-time level) metrics: their week/month value is the *current count*,
+// not a to-date sum — so the "running total" reading of THIS WEEK / THIS MONTH doesn't
+// apply. The breakdown-table caption appends its exception note only when one of these
+// keys is present in that section's table (premium_users → Users, active_membership →
+// Subscription). Flow counts (e.g. b2b_drivers_count) are NOT here — they DO sum.
+const STOCK_KEYS = new Set([
+  "premium_users", "premium_users_daily", "active_membership",
+  "active_users_daily", "active_users_7d", "active_users_30d",
+]);
+
 // --- cover palette ---
 const CW_NAVY = INDIGO;
 const CW_NAVY2 = PLUM;
@@ -571,10 +581,28 @@ function reportSection(sec, metrics, seriesRows) {
         },
         margin: [12, 0, 0, 3],
       });
-      block.push({
-        text: "Today = latest day · This week / month = totals to date · small % = change vs previous day / week / month (count-type metrics — premium / active users, membership — show the current level in all columns).",
-        fontSize: 6.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
-      });
+      const note = [
+        { text: "How to read.  ", bold: true, color: INK },
+        { text: "TODAY", bold: true, color: INK }, " is the latest single day.  ",
+        { text: "THIS WEEK", bold: true, color: INK }, " and ",
+        { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
+        { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
+      ];
+      // Exception note only where it applies: this section's table actually lists a
+      // stock metric (a live count, not a flow). Name the metric(s) so it's concrete.
+      const stockRows = tableRows.filter((m) => STOCK_KEYS.has(m.metricKey));
+      if (stockRows.length) {
+        const names = stockRows.map((m) => m.metricLabel).join(" and ");
+        note.push(
+          "\n",
+          { text: "Note: ", bold: true, color: INK },
+          `${names} ${stockRows.length > 1 ? "are live counts" : "is a live count"}, not a running total — `,
+          { text: "TODAY", bold: true, color: INK }, ", ",
+          { text: "THIS WEEK", bold: true, color: INK }, " and ",
+          { text: "THIS MONTH", bold: true, color: INK }, " all show the current level.",
+        );
+      }
+      block.push({ text: note, fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8] });
       }
     } else {
     block.push({
@@ -662,16 +690,29 @@ function reportSection(sec, metrics, seriesRows) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
-    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
+    // Neobrutalist box border: hard black edges, asymmetric (thin top/left, thick bottom/right)
+    // to fake a hard offset shadow / extruded look. `pad` = [l, t, r, b] cell padding.
+    const nbLayout = (pad) => ({
+      hLineWidth: (i, node) => (i === node.table.body.length ? 2.6 : 1.4),
+      vLineWidth: (i, node) => (i === node.table.widths.length ? 2.6 : 1.4),
+      hLineColor: () => "#0a0a0a",
+      vLineColor: () => "#0a0a0a",
+      paddingLeft: () => pad[0], paddingTop: () => pad[1],
+      paddingRight: () => pad[2], paddingBottom: () => pad[3],
+    });
+    // Neobrutalist sub-section header: a solid colour slab with a hard black border and a
+    // chunky white uppercase title, the SECTION · what-it-is caption beneath. High contrast,
+    // unmistakable per-metric fencing.
     const blockHeader = (label, desc) => ({
-      columns: [
-        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-        { width: "*", margin: [9, 0, 0, 0], stack: [
-          { text: label, fontSize: 12.5, bold: true, color: INK },
-          { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-        ] },
-      ],
-      margin: [0, 9, 0, 6],
+      table: { widths: ["*"], body: [[{
+        stack: [
+          { text: label.toUpperCase(), fontSize: 13, bold: true, color: "#FFFFFF", characterSpacing: 0.5 },
+          { text: [{ text: secTitle.toUpperCase(), bold: true, color: "#FFFFFF" }, { text: desc ? "   ·   " + desc : "", color: "#FFFFFF" }], fontSize: 7.5, margin: [0, 2, 0, 0] },
+        ],
+        fillColor: sec.color,
+      }]] },
+      layout: nbLayout([11, 8, 11, 8]),
+      margin: [0, 10, 0, 7],
     });
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
