@@ -84,6 +84,54 @@ function formatWeekRange(weekStart, weekEnd) {
   return `Week of ${startTxt}–${e.toLocaleDateString('en-GB', opt)}`;
 }
 
+// --- Calendar-month helpers (1st→month-end is to monthly what Mon→Sun is to weekly) ---
+// Aligned with BigQuery DATE_TRUNC(d, MONTH). Pure UTC-string math, same as day/week helpers.
+
+// Shift a 'YYYY-MM-DD' by n calendar months.
+function addMonths(dateStr, n) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// First day ('YYYY-MM-01') of the month containing dateStr.
+function monthStart(dateStr) {
+  return dateStr.slice(0, 8) + '01';
+}
+
+// Last day of the latest COMPLETE calendar month <= reportDate. The current month counts
+// as incomplete until we cross into the next, so this is the last day of the month *before*
+// reportDate's month (2026-06-01 or 2026-06-15 -> 2026-05-31).
+function lastCompleteMonthEnd(reportDate) {
+  return addDays(monthStart(reportDate), -1);
+}
+
+// n {monthStart(1st), monthEnd(last day)} buckets ending at reportMonthEnd, oldest -> newest.
+function monthBuckets(reportMonthEnd, n = 7) {
+  const lastStart = monthStart(reportMonthEnd);
+  const out = [];
+  for (let k = n - 1; k >= 0; k--) {
+    const mStart = addMonths(lastStart, -k);
+    const mEnd = addDays(addMonths(mStart, 1), -1);
+    out.push({ monthStart: mStart, monthEnd: mEnd });
+  }
+  return out;
+}
+
+// Axis label for a month (point keyed by its 1st): short month, e.g. '2026-05-01' -> 'May'.
+// Year suffix on January so a 7-month window crossing a year boundary stays readable.
+function formatMonthLabel(monthStartStr) {
+  const d = new Date(monthStartStr + 'T00:00:00Z');
+  const mon = d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+  return d.getUTCMonth() === 0 ? `${mon} ${String(d.getUTCFullYear()).slice(2)}` : mon;
+}
+
+// Cover/subtitle label for a month: 'May 2026'.
+function formatMonthRange(monthStartStr) {
+  return new Date(monthStartStr + 'T00:00:00Z')
+    .toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
 // --- BigQuery ---
 
 async function query(sql, params) {
@@ -148,12 +196,18 @@ const writeReportMetricsWeekly = (reportDate, reportName, rows) =>
   replaceScope('ReportMetricsWeekly', reportDate, reportName, rows);
 const writeReportTimeseriesWeekly = (reportDate, reportName, rows) =>
   replaceScope('ReportTimeseriesWeekly', reportDate, reportName, rows);
+const writeReportMetricsMonthly = (reportDate, reportName, rows) =>
+  replaceScope('ReportMetricsMonthly', reportDate, reportName, rows);
+const writeReportTimeseriesMonthly = (reportDate, reportName, rows) =>
+  replaceScope('ReportTimeseriesMonthly', reportDate, reportName, rows);
 
 module.exports = {
   bq, PROJECT_ID, LOCATION,
   istDateString, yesterdayIST, addDays,
   addWeeks, weekStartMonday, lastCompleteWeekEnd, weekBuckets, formatWeekLabel, formatWeekRange,
+  addMonths, monthStart, lastCompleteMonthEnd, monthBuckets, formatMonthLabel, formatMonthRange,
   query, pctDelta, priorMetricValue,
   writeReportMetrics, writeReportTimeseries,
   writeReportMetricsWeekly, writeReportTimeseriesWeekly,
+  writeReportMetricsMonthly, writeReportTimeseriesMonthly,
 };

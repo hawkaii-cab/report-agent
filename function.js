@@ -3,21 +3,23 @@ require("dotenv").config({
   quiet: true,
 });
 const functions = require("@google-cloud/functions-framework");
-const { yesterdayIST, lastCompleteWeekEnd } = require("./reports/lib");
+const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd } = require("./reports/lib");
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
-const { renderPdf } = require("./service/render");
-const { renderWeeklyPdf } = require("./service/render-weekly");
+const { runMonthlyRollup } = require("./reports/run-monthly");
+const { renderMergedPdf } = require("./service/render-merged");
 const { notify } = require("./service/notify");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
 
-// One HTTP entry point, dispatched by ?type=daily|weekly (default daily). Each grain
-// runs the same shape — rollup → render → notify — over its own tables/templates.
-//   POST /                      daily report for yesterday IST
-//   POST /?type=weekly          weekly report for the latest complete ISO week
-//   POST /?date=2026-05-19      backfill a specific day (daily)
-//   POST /?type=weekly&date=…   weekly report for the week ending on/just before date
+// One HTTP entry point, dispatched by ?type. The DAILY run produces and sends the merged
+// report (every metric at 3 horizons); the weekly/monthly runs only refresh their rollup
+// tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
+// Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
+//   POST /                  → daily rollup + merged PDF + WhatsApp (the delivered report)
+//   POST /?date=2026-05-19  → backfill the merged report for a specific day
+//   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
+//   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
 functions.http("runDailyReport", async (req, res) => {
   const type = req.query.type || req.body?.type || "daily";
   const dateArg = req.query.date || req.body?.date || process.env.REPORT_DATE;
@@ -26,32 +28,22 @@ functions.http("runDailyReport", async (req, res) => {
   try {
     if (type === "weekly") {
       const weekEnd = lastCompleteWeekEnd(dateArg || yesterdayIST());
-      let t = Date.now();
       await runWeeklyRollup(weekEnd);
-      durations.rollup = Date.now() - t;
-      t = Date.now();
-      await renderWeeklyPdf(weekEnd, OUT_DIR);
-      durations.render = Date.now() - t;
-      t = Date.now();
-      const r = await notify(weekEnd, OUT_DIR, "weekly");
-      durations.notify = Date.now() - t;
-      return res.status(200).json({
-        ok: true,
-        type,
-        reportDate: weekEnd,
-        totalMs: Date.now() - t0,
-        durations,
-        notify: r,
-      });
+      return res.status(200).json({ ok: true, type, reportDate: weekEnd, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "monthly") {
+      const monthEnd = lastCompleteMonthEnd(dateArg || yesterdayIST());
+      await runMonthlyRollup(monthEnd);
+      return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
     }
 
-    // daily (default)
+    // daily (default) — the merged report, delivered
     const reportDate = dateArg || yesterdayIST();
     let t = Date.now();
     await runRollup(reportDate);
     durations.rollup = Date.now() - t;
     t = Date.now();
-    await renderPdf(reportDate, OUT_DIR);
+    await renderMergedPdf(reportDate, OUT_DIR);
     durations.render = Date.now() - t;
     t = Date.now();
     const r = await notify(reportDate, OUT_DIR);

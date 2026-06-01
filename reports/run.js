@@ -10,6 +10,7 @@ const fs = require('fs');
 const { query, yesterdayIST, writeReportMetrics, writeReportTimeseries } = require('./lib');
 const { generateInsight } = require('./insights');
 const { buildForecast } = require('./forecast');
+const { buildPartials } = require('./partials');
 
 // Report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
 // Add a module here to add a report section; nothing else changes.
@@ -129,8 +130,13 @@ async function runRollup(reportDate) {
         }
       }
 
+      // In-progress week-to-date / month-to-date points for the merged report's flow
+      // metrics (kind 'wtd'/'mtd'); empty for stock/ratio reports. Written in the SAME
+      // ReportTimeseries scope as this report's series so replaceScope doesn't drop them.
+      const partialRows = await buildPartials(mod.REPORT_NAME);
+
       await writeReportMetrics(reportDate, mod.REPORT_NAME, metrics);
-      await writeReportTimeseries(reportDate, mod.REPORT_NAME, [...series, ...fcRows]);
+      await writeReportTimeseries(reportDate, mod.REPORT_NAME, [...series, ...fcRows, ...partialRows]);
       for (const m of metrics) if (m.section === 'headline') headlines.push(m);
       console.log(`\n  ${mod.REPORT_NAME} — ${metrics.length} metrics, ` +
         `${series.length} trend + ${fcRows.length} forecast points:`);
