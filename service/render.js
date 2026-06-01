@@ -47,6 +47,12 @@ const ALERT = CORAL; // metric outside its AI.FORECAST expected range
 // Section / KPI-group accents cycle these (gold reserved for the cover — low contrast as text).
 const PALETTE = [INDIGO, PLUM, CORAL];
 
+// Permanent per-grain chart colours (merged report) — recognizable by colour alone.
+const GRAIN_DAILY = CORAL;
+const GRAIN_WEEKLY = INDIGO;
+const GRAIN_MONTHLY = PLUM;
+const GRAIN_PARTIAL = GOLD; // the dashed "to-date" point
+
 // --- cover palette ---
 const CW_NAVY = INDIGO;
 const CW_NAVY2 = PLUM;
@@ -493,6 +499,21 @@ function reportSection(sec, metrics, seriesRows) {
       // fetched for the charts). Count-type metrics show their current level (see note).
       const cell = (v, unit) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const hz = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
+      // % change vs the previous period (last vs second-last point of a grain series).
+      const pctPrev = (idx, key) => {
+        const a = idx && idx[key];
+        if (!a || a.length < 2) return null;
+        const cur = a[a.length - 1].value, prev = a[a.length - 2].value;
+        return prev ? ((cur - prev) / prev) * 100 : null;
+      };
+      // A value + its "from previous" delta, stacked right-aligned.
+      const valCell = (v, unit, pct) => {
+        const d = deltaText(pct);
+        return { stack: [
+          { text: cell(v, unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
+          { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 6.5, color: d.color, alignment: "right" },
+        ] };
+      };
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
       block.push({
         table: {
@@ -500,10 +521,10 @@ function reportSection(sec, metrics, seriesRows) {
           body: [
             [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
             ...breakdown.map((m) => [
-              { text: m.metricLabel, fontSize: 10, color: INK },
-              { text: cell(m.value, m.unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
-              { text: cell(hz(CFG._wk, m.metricKey), m.unit), fontSize: 10, color: INK, alignment: "right" },
-              { text: cell(hz(CFG._mo, m.metricKey), m.unit), fontSize: 10, color: INK, alignment: "right" },
+              { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+              valCell(m.value, m.unit, m.pctDelta),
+              valCell(hz(CFG._wk, m.metricKey), m.unit, pctPrev(CFG._wk, m.metricKey)),
+              valCell(hz(CFG._mo, m.metricKey), m.unit, pctPrev(CFG._mo, m.metricKey)),
             ]),
           ],
         },
@@ -514,7 +535,7 @@ function reportSection(sec, metrics, seriesRows) {
         margin: [12, 0, 0, 3],
       });
       block.push({
-        text: "Today = latest day · This week / month = totals to date (count-type metrics — premium / active users, membership — show the current level in all columns).",
+        text: "Today = latest day · This week / month = totals to date · small % = change vs previous day / week / month (count-type metrics — premium / active users, membership — show the current level in all columns).",
         fontSize: 6.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
       });
     } else {
@@ -607,17 +628,19 @@ function reportSection(sec, metrics, seriesRows) {
     const mo = (CFG._mo && CFG._mo[pk]) || [];
     const wtd = CFG._wtd ? CFG._wtd[pk] : undefined;
     const mtd = CFG._mtd ? CFG._mtd[pk] : undefined;
-    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: sec.color, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    // Permanent per-grain colours so a chart is recognizable by colour alone:
+    // daily = coral, weekly = indigo (hero), monthly = plum, to-date point = gold.
+    const lab = (t, c) => ({ text: t, fontSize: 8, bold: true, color: c, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
     block.push({
       stack: [
-        lab("WEEKLY · last 7 weeks"),
-        { svg: miniTrendChart(wk, { width: 515, height: 165, color: sec.color, xLabelFormatter: formatWeekLabel,
+        lab("WEEKLY · last 7 weeks", GRAIN_WEEKLY),
+        { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, xLabelFormatter: formatWeekLabel,
             partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
         { columns: [
-          { width: "*", stack: [ lab("DAILY · last 7 days"),
-            { svg: miniTrendChart(daily, { width: 252, height: 118, color: sec.color }), width: 252 } ] },
-          { width: "*", stack: [ lab("MONTHLY · last 7 months"),
-            { svg: miniTrendChart(mo, { width: 252, height: 118, color: sec.color, xLabelFormatter: formatMonthLabel,
+          { width: "*", stack: [ lab("DAILY · last 7 days", GRAIN_DAILY),
+            { svg: miniTrendChart(daily, { width: 252, height: 118, color: GRAIN_DAILY }), width: 252 } ] },
+          { width: "*", stack: [ lab("MONTHLY · last 7 months", GRAIN_MONTHLY),
+            { svg: miniTrendChart(mo, { width: 252, height: 118, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, xLabelFormatter: formatMonthLabel,
                 partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true }), width: 252 } ] },
         ], columnGap: 10, margin: [0, 6, 0, 0] },
       ],

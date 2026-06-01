@@ -277,12 +277,12 @@ function miniTrendChart(points, opts = {}) {
   }];
   if (partial && N) {
     const dashed = [...Array(N - 1).fill(null), Number(points[N - 1].value) || 0, Number(partial.value) || 0];
-    // Subtle in-progress slope: thin, semi-transparent dashed line + small hollow marker.
+    // In-progress slope: thin dashed line + small hollow marker, in the partial colour.
     series.push({
       type: 'line', data: dashed, smooth: false, symbol: 'emptyCircle', symbolSize: 5,
-      lineStyle: { color: rgba(partialColor, 0.55), width: 1.25, type: 'dashed' },
-      itemStyle: { color: rgba(partialColor, 0.7) },
-      label: { show: true, position: 'top', fontSize: 7, color: rgba(partialColor, 0.8),
+      lineStyle: { color: partialColor, width: 1.5, type: 'dashed' },
+      itemStyle: { color: partialColor },
+      label: { show: true, position: 'top', fontSize: 7, color: partialColor,
         formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtShort(o.value) : '') },
     });
   }
