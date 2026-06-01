@@ -9,44 +9,100 @@ require("dotenv").config({
 });
 const fs = require("fs");
 const pdfmake = require("pdfmake");
-const { query, yesterdayIST } = require("../reports/lib");
+const { query, yesterdayIST, formatWeekLabel, formatMonthLabel } = require("../reports/lib");
 const {
   areaChart,
   barChart,
   stackedAreaChart,
   areaBasicChart,
+  miniTrendChart,
+  fmtShort,
 } = require("./charts");
 
-// --- fonts: Roboto TTFs ship inside the pdfmake package; carry the ₹ glyph ---
-const FONT_DIR = path.join(
-  path.dirname(require.resolve("pdfmake/package.json")),
-  "fonts",
-  "Roboto",
-);
+// --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
+const FONT_DIR = "/usr/share/fonts/truetype/ubuntu";
 pdfmake.setFonts({
-  Roboto: {
-    normal: path.join(FONT_DIR, "Roboto-Regular.ttf"),
-    bold: path.join(FONT_DIR, "Roboto-Medium.ttf"),
-    italics: path.join(FONT_DIR, "Roboto-Italic.ttf"),
-    bolditalics: path.join(FONT_DIR, "Roboto-MediumItalic.ttf"),
+  Ubuntu: {
+    normal: path.join(FONT_DIR, "Ubuntu-R.ttf"),
+    bold: path.join(FONT_DIR, "Ubuntu-B.ttf"),
+    italics: path.join(FONT_DIR, "Ubuntu-RI.ttf"),
+    bolditalics: path.join(FONT_DIR, "Ubuntu-BI.ttf"),
   },
 });
 pdfmake.setLocalAccessPolicy((p) => p.startsWith(FONT_DIR)); // fonts only
 pdfmake.setUrlAccessPolicy(() => false); // no external fetches
 
-const BRAND = "#2563eb";
-const INK = "#1f2937";
+// --- brand palette: #1E104E indigo · #452E5A plum · #FF653F coral · #FFC85C gold ---
+const INDIGO = "#1E104E";
+const PLUM = "#452E5A";
+const CORAL = "#FF653F";
+const GOLD = "#FFC85C";
+const BRAND = INDIGO;
+const INK = INDIGO; // body text in deep indigo
 const MUTED = "#6b7280";
-const UP = "#16a34a";
+const UP = "#16a34a"; // delta semantics kept green/red for data clarity
 const DOWN = "#dc2626";
 const CARD = "#f4f6f9";
-const ALERT = "#d97706"; // metric outside its AI.FORECAST expected range
+const ALERT = CORAL; // metric outside its AI.FORECAST expected range
+// Section / KPI-group accents cycle these (gold reserved for the cover — low contrast as text).
+const PALETTE = [INDIGO, PLUM, CORAL];
+// KPI-group accents on the KEY METRICS page — the full brand palette, with gold darkened
+// to #E0A21A so it stays legible as title text on white (raw #FFC85C is too pale).
+const GOLD_INK = "#E0A21A";
+const GROUP_PALETTE = [INDIGO, PLUM, CORAL, GOLD_INK];
 
-// --- CabsWale brand palette (cover page only; ported from invoiceGenerator.js) ---
-const CW_NAVY = "#0D1340";
-const CW_NAVY2 = "#1B2566";
-const CW_YELLOW = "#F5C518";
-const CW_TAGLINE = "#B0BBD8";
+// Permanent per-grain chart colours (merged report) — three unmistakably different hues
+// (orange / dark-purple / gold) so daily, weekly and monthly never blur together.
+const GRAIN_DAILY = CORAL;    // orange
+const GRAIN_WEEKLY = INDIGO;  // dark purple
+const GRAIN_MONTHLY = "#E0A21A"; // deep gold/amber (palette gold darkened for line legibility)
+const GRAIN_PARTIAL = PLUM;   // the dashed "to-date" point
+
+// Short "what is this" captions for each charted series (merged report sub-section headers).
+// Composite metrics name their make-up so the caption doubles as the breakdown.
+const SERIES_DESC = {
+  total_unique_drivers: "Unique paid drivers — B2B + B2C + Suvidha",
+  unique_customers: "Customers who exchanged a phone number",
+  total_collection: "Gross money in — subscription + wallet + suvidha",
+  total_revenue: "Net take (GST-excluded) — subscription + booking + suvidha",
+  total_profit: "Revenue minus all expenses",
+  wallet_topup: "Money in to driver wallets (recharge)",
+  wallet_consumption: "Money out of driver wallets — booking + suvidha + others",
+  booking_consumption: "Wallet spend on bookings",
+  suvidha_consumption: "Wallet spend on Suvidha",
+  driver_ltv: "Cumulative pre-GST revenue per paying driver",
+  daily_arpu: "Revenue per paying driver",
+  subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
+  new_user_subscription: "First-ever subscription payments",
+  old_user_subscription: "Renewal subscription payments",
+  booking_revenue: "CabsWale's take from bookings",
+  trips_phone_exchange: "Trips where a phone number was exchanged",
+  suvidha_total_revenue: "Suvidha service-charge revenue — taxes + challan",
+  suvidha_taxes_revenue: "Suvidha taxes / RTO service revenue",
+  suvidha_challan_revenue: "Suvidha challan service revenue",
+  total_expense: "Marketing spend",
+  total_tech_expense: "Technology / infrastructure spend",
+  onboarded_users: "New drivers onboarded",
+  premium_users_daily: "Total premium drivers (current count)",
+  active_users_7d: "Drivers active in the last 7 days",
+  active_users_30d: "Drivers active in the last 30 days",
+};
+
+// Stock (point-in-time level) metrics: their week/month value is the *current count*,
+// not a to-date sum — so the "running total" reading of THIS WEEK / THIS MONTH doesn't
+// apply. The breakdown-table caption appends its exception note only when one of these
+// keys is present in that section's table (premium_users → Users, active_membership →
+// Subscription). Flow counts (e.g. b2b_drivers_count) are NOT here — they DO sum.
+const STOCK_KEYS = new Set([
+  "premium_users", "premium_users_daily", "active_membership",
+  "active_users_daily", "active_users_7d", "active_users_30d",
+]);
+
+// --- cover palette ---
+const CW_NAVY = INDIGO;
+const CW_NAVY2 = PLUM;
+const CW_YELLOW = GOLD;
+const CW_TAGLINE = "#B9A9D6";
 const CW_WHITE = "#FFFFFF";
 const PAGE_W_PT = 595.28; // A4 width in pt
 
@@ -66,6 +122,13 @@ const DEFAULT_CFG = {
   sectionTitle: {}, // { [reportName]: { title, caption } } — overrides heading / chart caption
   chartCaption: null, // small clarifier under each section heading (e.g. what an x-axis point means)
   filePrefix: "report",
+  // Merged report: keep the full daily layout and ALSO append a small 7-week + 7-month
+  // chart per section (primary metric), with a dashed week-/month-to-date point on flows.
+  mergedHorizons: false,
+  includeYearPage: false, // year-to-date KPI page (reportName 'year_progress')
+  // Daily-chart heights (pt). The merged report shrinks these to make room for the
+  // weekly/monthly mini-charts beneath each section.
+  chartHeights: { single: 280, multi: 240, stacked: 280 },
 };
 let CFG = { ...DEFAULT_CFG };
 
@@ -230,8 +293,12 @@ const SECTIONS = [
   },
 ];
 
-// Stacked-composition band colours, applied in component order.
-const COMPONENT_PALETTE = ["#2563eb", "#f59e0b", "#10b981", "#db2777", "#7c3aed"];
+// Stacked-composition band colours, applied in component order (brand palette + tints).
+const COMPONENT_PALETTE = [INDIGO, CORAL, PLUM, GOLD, "#9B8BB8"];
+
+// Recolour every section accent from the brand palette (overrides the per-section colours
+// defined above) so the whole report is on-brand.
+SECTIONS.forEach((s, i) => { s.color = PALETTE[i % PALETTE.length]; });
 
 const sectionColor = (reportName) =>
   (SECTIONS.find((s) => s.name === reportName) || {}).color || BRAND;
@@ -290,18 +357,47 @@ async function fetchData(reportDate) {
     "FROM `bwi-cabswalle.reporting." + CFG.seriesTable + "` WHERE reportDate = DATE(@d) ORDER BY pointDate",
     { d: reportDate },
   );
+
+  // Merged report: the weekly/monthly trend (latest complete-period rollup) and the
+  // in-progress week-/month-to-date partials, indexed by seriesKey for reportSection.
+  if (CFG.mergedHorizons) {
+    const horizon = (table) => query(
+      "SELECT seriesKey, CAST(pointDate AS STRING) AS pointDate, value FROM `bwi-cabswalle.reporting." + table +
+      "` WHERE reportDate = (SELECT MAX(reportDate) FROM `bwi-cabswalle.reporting." + table + "`) ORDER BY pointDate");
+    const [wk, mo, partials] = await Promise.all([
+      horizon("ReportTimeseriesWeekly"),
+      horizon("ReportTimeseriesMonthly"),
+      query("SELECT seriesKey, kind, value FROM `bwi-cabswalle.reporting.ReportTimeseries` " +
+        "WHERE reportDate = DATE(@d) AND kind IN ('wtd','mtd')", { d: reportDate }),
+    ]);
+    const group = (rows) => rows.reduce((m, r) => { (m[r.seriesKey] = m[r.seriesKey] || []).push({ pointDate: r.pointDate, value: Number(r.value) || 0 }); return m; }, {});
+    CFG._wk = group(wk);
+    CFG._mo = group(mo);
+    CFG._wtd = {}; CFG._mtd = {};
+    for (const r of partials) (r.kind === "wtd" ? CFG._wtd : CFG._mtd)[r.seriesKey] = Number(r.value) || 0;
+  }
   return { metrics, series };
 }
 
 // --- pdf building blocks ---
 
+// Neobrutalist hard border for the KEY METRICS cards — solid black edges, asymmetric
+// (thin top/left, thick bottom/right) to fake a hard offset shadow / extruded look.
+const NB_CARD_LAYOUT = {
+  hLineWidth: (i, node) => (i === node.table.body.length ? 2.6 : 1.3),
+  vLineWidth: (i, node) => (i === node.table.widths.length ? 2.6 : 1.3),
+  hLineColor: () => "#0a0a0a",
+  vLineColor: () => "#0a0a0a",
+  paddingLeft: () => 8, paddingTop: () => 7,
+  paddingRight: () => 8, paddingBottom: () => 7,
+};
+
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
 // the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
-// month-to-date page, where a prev-day delta is not meaningful).
+// month-to-date page, where a prev-day delta is not meaningful). Returns the cell content
+// (light fill, coloured label chip); kpiGrid frames it in a hard neobrutalist border.
 function kpiCard(m) {
-  if (m.metricKey === null) {
-    return { text: "", border: [false, false, false, false] };
-  }
+  if (m.metricKey === null) return null; // empty slot
   const third = m.subtitle != null
     ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
     : (() => {
@@ -318,7 +414,9 @@ function kpiCard(m) {
         characterSpacing: 0.4,
       },
       {
-        text: fmtValue(m.value, m.unit),
+        // Month-/year-to-date cards round off to compact notation (₹4.3Cr, ₹98.7L);
+        // daily cards keep the exact figure.
+        text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
         fontSize: 15,
         bold: true,
         color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
@@ -326,33 +424,61 @@ function kpiCard(m) {
       },
       third,
     ],
-    fillColor: CARD,
-    margin: [8, 8, 8, 8],
+    fillColor: "#FFFFFF",
   };
 }
 
-// The cover grid of headline KPIs, 4 per row (white gutters between cards).
+// The cover grid of headline KPIs, 4 per row — each card framed in its own hard black
+// neobrutalist box, with gaps between (no shared spreadsheet grid).
 function kpiGrid(cards) {
   const rows = [];
   for (let i = 0; i < cards.length; i += 4) {
-    const row = cards.slice(i, i + 4).map(kpiCard);
-    while (row.length < 4)
-      row.push({ text: "", border: [false, false, false, false] });
-    rows.push(row);
+    const slice = cards.slice(i, i + 4).map(kpiCard);
+    while (slice.length < 4) slice.push(null);
+    const cols = slice.map((c) =>
+      c == null
+        ? { width: "*", text: "" }
+        : { width: "*", table: { widths: ["*"], body: [[c]] }, layout: NB_CARD_LAYOUT },
+    );
+    rows.push({ columns: cols, columnGap: 9, margin: [0, 0, 0, 9] });
   }
-  return {
-    table: { widths: ["*", "*", "*", "*"], body: rows },
-    layout: {
-      hLineWidth: () => 4,
-      vLineWidth: () => 4,
-      hLineColor: () => "white",
-      vLineColor: () => "white",
-      paddingLeft: () => 0,
-      paddingRight: () => 0,
-      paddingTop: () => 0,
-      paddingBottom: () => 0,
+  return { stack: rows };
+}
+
+// A metrics-page heading: small coral kicker, a big indigo title with a right-aligned
+// subtitle, and the 4-colour brand signature stripe (indigo · plum · coral · gold).
+// `id` (optional) tags the first node so pageBreakBefore can start a fresh page.
+function pageHeading(kicker, title, subtitle, id) {
+  return [
+    { id, text: kicker, fontSize: 9, bold: true, color: CORAL, characterSpacing: 2, margin: [0, 0, 0, 3] },
+    {
+      columns: [
+        { width: "*", text: title, fontSize: 22, bold: true, color: INDIGO },
+        { width: "auto", text: subtitle, fontSize: 11, color: PLUM, alignment: "right", margin: [0, 11, 0, 0] },
+      ],
+      margin: [0, 0, 0, 6],
     },
-    margin: [0, 0, 0, 0],
+    {
+      canvas: [
+        { type: "rect", x: 0,   y: 0, w: 110, h: 5, color: INDIGO },
+        { type: "rect", x: 114, y: 0, w: 70,  h: 5, color: PLUM },
+        { type: "rect", x: 188, y: 0, w: 46,  h: 5, color: CORAL },
+        { type: "rect", x: 238, y: 0, w: 26,  h: 5, color: GOLD },
+      ],
+      margin: [0, 0, 0, 8],
+    },
+  ];
+}
+
+// A KPI-group heading: a filled palette chip + the title in the same brand colour.
+function groupHeading(group) {
+  return {
+    columns: [
+      { width: 13, canvas: [{ type: "rect", x: 0, y: 1, w: 9, h: 9, color: group.color || BRAND }] },
+      { width: "*", text: group.title.toUpperCase(), fontSize: 10, bold: true,
+        color: group.color || BRAND, characterSpacing: 0.6 },
+    ],
+    margin: [0, 8, 0, 5],
   };
 }
 
@@ -380,24 +506,34 @@ function reportSection(sec, metrics, seriesRows) {
   }
 
   const block = [];
-  // each section owns a page — heading carries the section accent colour
-  block.push({
-    columns: [
-      {
-        canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }],
-        width: 4,
-      },
-      {
-        text: (CFG.sectionTitle[sec.name] || {}).title || sec.title,
-        fontSize: 14,
-        bold: true,
-        color: INK,
-        margin: [8, 0, 0, 0],
-      },
-    ],
-    id: `pb-sec-${sec.name}`,
-    margin: [0, 0, 0, 10],
-  });
+  // Keys that get their own chart block below (with a TODAY/THIS WEEK/THIS MONTH numbers
+  // row). The merged headline + breakdown table both skip these to avoid duplication.
+  const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
+    : sec.components ? [sec.series, ...sec.components] : [sec.series];
+  const secTitle = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
+  if (CFG.mergedHorizons) {
+    // Full-width colour band naming the metric — fences each section off and makes every
+    // page self-identifying (the metric's colour carries through its charts below).
+    block.push({
+      table: { widths: ["*"], body: [[
+        { text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5 },
+      ]] },
+      layout: "noBorders",
+      id: `pb-sec-${sec.name}`,
+      margin: [0, 0, 0, 8],
+    });
+  } else {
+    // each section owns a page — heading carries the section accent colour
+    block.push({
+      columns: [
+        { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }], width: 4 },
+        { text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0] },
+      ],
+      id: `pb-sec-${sec.name}`,
+      margin: [0, 0, 0, 10],
+    });
+  }
 
   // Optional axis clarifier (e.g. weekly: "each point = week ending Sunday").
   if (CFG.chartCaption) {
@@ -411,8 +547,17 @@ function reportSection(sec, metrics, seriesRows) {
   }
 
   // Headline metric(s) — shown large, with delta + forecast expected-range verdict.
+  // In the merged report each charted metric already shows its TODAY/THIS WEEK/THIS MONTH
+  // numbers in its own block, so the big headline only duplicates them — drop the charted
+  // ones to reclaim a page-worth of height. Keep suvidha's full headline (it's the only
+  // place the "including GST" gross + total collection appear) and keep headline-only
+  // metrics like active_users_daily that have no chart block.
+  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha")
+    ? headline.filter((m) => !chartedKeys.includes(m.metricKey))
+    : headline;
+  if (headlineToShow.length) {
   block.push({
-    columns: headline.map((m) => {
+    columns: headlineToShow.map((m) => {
       const d = deltaText(m.pctDelta);
       // const r = rangeText(m);
       const lines = [
@@ -441,9 +586,106 @@ function reportSection(sec, metrics, seriesRows) {
     columnGap: 24,
     margin: [12, 0, 0, 8],
   });
+  }
 
   // Breakdown table.
   if (breakdown.length && sec.name !== 'suvidha') {
+    if (CFG.mergedHorizons) {
+      // 3 scopes per sub-metric: Today (latest day) · This week (week-to-date) · This month
+      // (month-to-date). Week/month read the latest complete-period grain value (already
+      // fetched for the charts). Count-type metrics show their current level (see note).
+      const cell = (v, unit) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const hz = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
+      // % change vs the previous period (last vs second-last point of a grain series).
+      const pctPrev = (idx, key) => {
+        const a = idx && idx[key];
+        if (!a || a.length < 2) return null;
+        const cur = a[a.length - 1].value, prev = a[a.length - 2].value;
+        return prev ? ((cur - prev) / prev) * 100 : null;
+      };
+      // A value + its "from previous" delta, stacked right-aligned.
+      const valCell = (v, unit, pct) => {
+        const d = deltaText(pct);
+        return { stack: [
+          { text: cell(v, unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
+          { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 6.5, color: d.color, alignment: "right" },
+        ] };
+      };
+      const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+      // Each charted sub-metric now shows its own numbers in its block, so the top table
+      // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
+      const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+      if (tableRows.length) {
+      // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
+      // marketing expense lists), the 3-scope table is just a long column of dashes that
+      // also evicts the charts to a second page. Render a compact two-column TODAY-only
+      // grid instead — drops the dead columns, ~halves the height, keeps the whole section
+      // (table + charts) on one page.
+      const noWkMo = tableRows.every((m) => hz(CFG._wk, m.metricKey) == null && hz(CFG._mo, m.metricKey) == null);
+      if (noWkMo && tableRows.length > 6) {
+        const half = Math.ceil(tableRows.length / 2);
+        const compactCell = (m) => [
+          { text: m.metricLabel, fontSize: 9, color: INK },
+          { text: cell(m.value, m.unit), fontSize: 9, bold: true, color: INK, alignment: "right" },
+        ];
+        const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr(" ", "left"), hdr("TODAY", "right")]];
+        for (let i = 0; i < half; i++) {
+          const r = tableRows[i + half];
+          body.push([...compactCell(tableRows[i]), ...(r ? compactCell(r) : [{ text: "" }, { text: "" }])]);
+        }
+        block.push({
+          table: { widths: ["*", "auto", "*", "auto"], body },
+          layout: {
+            hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+            paddingLeft: (i) => [0, 8, 24, 8][i], paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
+          },
+          margin: [12, 0, 0, 8],
+        });
+      } else {
+      block.push({
+        table: {
+          widths: ["*", "auto", "auto", "auto"],
+          body: [
+            [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+            ...tableRows.map((m) => [
+              { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+              valCell(m.value, m.unit, m.pctDelta),
+              valCell(hz(CFG._wk, m.metricKey), m.unit, pctPrev(CFG._wk, m.metricKey)),
+              valCell(hz(CFG._mo, m.metricKey), m.unit, pctPrev(CFG._mo, m.metricKey)),
+            ]),
+          ],
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+          paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      });
+      const note = [
+        { text: "How to read.  ", bold: true, color: INK },
+        { text: "TODAY", bold: true, color: INK }, " is the latest single day.  ",
+        { text: "THIS WEEK", bold: true, color: INK }, " and ",
+        { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
+        { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
+      ];
+      // Exception note only where it applies: this section's table actually lists a
+      // stock metric (a live count, not a flow). Name the metric(s) so it's concrete.
+      const stockRows = tableRows.filter((m) => STOCK_KEYS.has(m.metricKey));
+      if (stockRows.length) {
+        const names = stockRows.map((m) => m.metricLabel).join(" and ");
+        note.push(
+          "\n",
+          { text: "Note: ", bold: true, color: INK },
+          `${names} ${stockRows.length > 1 ? "are live counts" : "is a live count"}, not a running total — `,
+          { text: "TODAY", bold: true, color: INK }, ", ",
+          { text: "THIS WEEK", bold: true, color: INK }, " and ",
+          { text: "THIS MONTH", bold: true, color: INK }, " all show the current level.",
+        );
+      }
+      block.push({ text: note, fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8] });
+      }
+      }
+    } else {
     block.push({
       table: {
         widths: ["*", "auto", "auto"],
@@ -510,9 +752,132 @@ function reportSection(sec, metrics, seriesRows) {
       },
       margin: [12, 0, 0, 8],
     });
+    }
   }
 
-  // Trend chart — stacked composition for breakdown reports, single-series otherwise.
+  // ─── Charts ───
+  const actualDates = [
+    ...new Set(
+      seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
+    ),
+  ].sort();
+
+  // Merged report: one 3-graph block per metric — WEEKLY big on top, then DAILY + MONTHLY
+  // small beneath (kept together, never split). No forecast; weekly & monthly carry the
+  // dashed to-date point. The multi-series detail lives in the breakdown table above.
+  if (CFG.mergedHorizons) {
+    // One labelled 3-graph block per charted series (primary + every sub-series), so the
+    // detail the daily report charted is preserved — each at daily/weekly/monthly.
+    const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
+    // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
+    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
+    const blockHeader = (label, desc) => ({
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+        { width: "*", margin: [9, 0, 0, 0], stack: [
+          { text: label, fontSize: 12.5, bold: true, color: INK },
+          { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+        ] },
+      ],
+      margin: [0, 5, 0, 3],
+    });
+
+    // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
+    if (sec.components) {
+      const dDates = [...new Set(seriesRows.filter((s) => sec.components.includes(s.seriesKey) && (s.kind == null || s.kind === "actual")).map((s) => s.pointDate))].sort();
+      const dComps = sec.components.map((k, i) => {
+        const m = {}; seriesRows.filter((s) => s.seriesKey === k && (s.kind == null || s.kind === "actual")).forEach((s) => { m[s.pointDate] = Number(s.value) || 0; });
+        return { name: metricLabelOf(k), color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: dDates.map((d) => m[d] || 0) };
+      });
+      const cArr = (idx, dates) => sec.components.map((k, i) => {
+        const m = {}; ((idx && idx[k]) || []).forEach((p) => { m[p.pointDate] = p.value; });
+        return { name: metricLabelOf(k), color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: dates.map((d) => m[d] || 0) };
+      });
+      const wDates = ((CFG._wk && CFG._wk[sec.components[0]]) || []).map((p) => p.pointDate);
+      const mDates = ((CFG._mo && CFG._mo[sec.components[0]]) || []).map((p) => p.pointDate);
+      block.push({
+        stack: [
+          blockHeader("Breakdown (stacked)", "Composition: " + sec.components.map(metricLabelOf).join(" + ")),
+          lab("WEEKLY · last 7 weeks"),
+          { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 150, xLabelFormatter: formatWeekLabel }), width: 515 },
+          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+          { columns: [
+            { width: 247, stack: [ lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 125, showLegend: false }), width: 247 } ] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 138, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [ lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 125, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 } ] },
+          ], columnGap: 9, margin: [0, 0, 0, 0] },
+        ],
+        margin: [12, 2, 0, 0],
+        unbreakable: true,
+      });
+      return block;
+    }
+
+    const chartList = sec.multiCharts
+      ? sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }))
+      : [{ key: sec.series, label: sec.title }];
+    // Lead with the section's primary metric (e.g. Wallet Consumption before Recharge).
+    const pIdx = chartList.findIndex((c) => c.key === sec.series);
+    if (pIdx > 0) chartList.unshift(chartList.splice(pIdx, 1)[0]);
+
+    // Today / This week / This month numbers, shown inside each metric's own block.
+    const lastVal = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
+    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
+    const numbersRow = (key, unit) => {
+      const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
+      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const kpi = (l, v, pct) => { const d = deltaText(pct); return { width: "*", stack: [
+        { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+        { text: cell(v), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+        { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
+      ] }; };
+      return { columns: [
+        kpi("TODAY", m.value, m.pctDelta),
+        kpi("THIS WEEK", lastVal(CFG._wk, key), pctPrev(CFG._wk, key)),
+        kpi("THIS MONTH", lastVal(CFG._mo, key), pctPrev(CFG._mo, key)),
+      ], columnGap: 16, margin: [14, 1, 0, 3] };
+    };
+
+    chartList.forEach((cs) => {
+      const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === cs.key) || {};
+      const unit = m.unit || "inr";
+      const daily = seriesRows
+        .filter((s) => s.seriesKey === cs.key && (s.kind == null || s.kind === "actual"))
+        .map((s) => ({ pointDate: s.pointDate, value: s.value }))
+        .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+      const wk = (CFG._wk && CFG._wk[cs.key]) || [];
+      const mo = (CFG._mo && CFG._mo[cs.key]) || [];
+      const wtd = CFG._wtd ? CFG._wtd[cs.key] : undefined;
+      const mtd = CFG._mtd ? CFG._mtd[cs.key] : undefined;
+      block.push({
+        stack: [
+          // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+          blockHeader(cs.label, SERIES_DESC[cs.key]),
+          numbersRow(cs.key, unit),
+          lab("WEEKLY · last 7 weeks"),
+          { svg: miniTrendChart(wk, { width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
+              partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
+          // Horizontal black rule separating the weekly hero from the daily/monthly pair.
+          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+          { columns: [
+            { width: 247, stack: [ lab("DAILY · last 7 days"),
+              { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
+            // Vertical black rule between the daily and monthly charts.
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [ lab("MONTHLY · last 7 months"),
+              { svg: miniTrendChart(mo, { width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
+                  partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
+          ], columnGap: 9, margin: [0, 0, 0, 0] },
+        ],
+        margin: [12, 2, 0, 0],
+        unbreakable: true,
+      });
+    });
+    return block;
+  }
+
+  // ─── Daily standalone report: original per-section charts (with forecast) ───
   const forecastPts = seriesRows
     .filter((s) => s.seriesKey === sec.series && s.kind === "forecast")
     .map((s) => ({
@@ -522,11 +887,6 @@ function reportSection(sec, metrics, seriesRows) {
       high: s.upperBound,
     }))
     .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-  const actualDates = [
-    ...new Set(
-      seriesRows.filter((s) => s.kind !== "forecast").map((s) => s.pointDate),
-    ),
-  ].sort();
 
   if (sec.multiCharts && actualDates.length) {
     // Multi-chart section: one filled-area chart per subseries, labelled at every
@@ -543,7 +903,7 @@ function reportSection(sec, metrics, seriesRows) {
       if (i > 0 && i % 2 === 0) title.id = `pb-chart-${sec.name}-${i}`;
       block.push(title);
       const actual = seriesRows
-        .filter((s) => s.seriesKey === mc.series && s.kind !== "forecast")
+        .filter((s) => s.seriesKey === mc.series && (s.kind == null || s.kind === "actual"))
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
       const fc = seriesRows
@@ -558,7 +918,7 @@ function reportSection(sec, metrics, seriesRows) {
       block.push({
         svg: areaBasicChart(actual, fc, {
           width: 515,
-          height: 240,
+          height: CFG.chartHeights.multi,
           color: sec.color,
           xLabelFormatter: CFG.xLabelFormatter,
         }),
@@ -569,7 +929,7 @@ function reportSection(sec, metrics, seriesRows) {
     const components = sec.components.map((key, i) => {
       const byDate = {};
       seriesRows
-        .filter((s) => s.seriesKey === key && s.kind !== "forecast")
+        .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
         .forEach((s) => {
           byDate[s.pointDate] = Number(s.value) || 0;
         });
@@ -588,7 +948,7 @@ function reportSection(sec, metrics, seriesRows) {
     block.push({
       svg: stackedAreaChart(actualDates, components, forecastPts, {
         width: 515,
-        height: 280,
+        height: CFG.chartHeights.stacked,
         xLabelFormatter: CFG.xLabelFormatter,
       }),
       width: 515,
@@ -614,7 +974,7 @@ function reportSection(sec, metrics, seriesRows) {
       });
     }
     const actual = seriesRows
-      .filter((s) => s.seriesKey === sec.series && s.kind !== "forecast")
+      .filter((s) => s.seriesKey === sec.series && (s.kind == null || s.kind === "actual"))
       .map((s) => ({ pointDate: s.pointDate, value: s.value }))
       .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
     const chart =
@@ -626,7 +986,7 @@ function reportSection(sec, metrics, seriesRows) {
     // Keep the chart and its forecast caption together so the tiny caption can never
     // overflow onto the next section's page (a stray-line "bleed").
     const chartStack = [
-      { svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
+      { svg: chart(actual, forecastPts, { width: 515, height: CFG.chartHeights.single, color: sec.color, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
     ];
     if (forecastPts.length && CFG.includeForecastCaption) {
       const cap =
@@ -688,6 +1048,9 @@ const COVER_KPIS = [
   ] },
 ];
 
+// On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
+COVER_KPIS.forEach((g, i) => { g.color = GROUP_PALETTE[i % GROUP_PALETTE.length]; });
+
 function buildDoc({ metrics, series }, reportDate) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
   const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
@@ -747,37 +1110,24 @@ function buildDoc({ metrics, series }, reportDate) {
   ];
 
   content.push(
-    {
-      text: "KEY METRICS",
-      fontSize: 8,
-      bold: true,
-      color: MUTED,
-      characterSpacing: 0.5,
-      margin: [0, 0, 0, 2],
-    },
+    ...pageHeading("KEY METRICS", "Daily Metrics", prettyDate(reportDate)),
     {
       text: "*Note: All revenue figures are GST-excluded.",
       fontSize: 8,
       color: MUTED,
       italics: true,
-      margin: [0, 0, 0, 8],
+      margin: [0, 0, 0, 10],
     },
   );
   // One labelled group per row of KPIs — heading above each card row. Wrap each
-  // (heading + grid) so the heading never orphans at the foot of a page.
+  // (heading + grid) so the heading never orphans at the foot of a page. Box titles
+  // take their group's palette colour (overriding the per-report section colour).
   for (const group of COVER_KPIS) {
     content.push({
       unbreakable: true,
       stack: [
-        {
-          text: group.title.toUpperCase(),
-          fontSize: 9,
-          bold: true,
-          color: group.color || BRAND,
-          characterSpacing: 0.5,
-          margin: [0, 6, 0, 4],
-        },
-        kpiGrid(group.items.map(resolveKpi)),
+        groupHeading(group),
+        kpiGrid(group.items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
       ],
     });
   }
@@ -792,44 +1142,49 @@ function buildDoc({ metrics, series }, reportDate) {
   const monthCard = (def, accent) => {
     if (def.key === null) return emptyCard;
     const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date" } : emptyCard;
+    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
   };
   content.push(
-    {
-      id: "pb-month",
-      text: `MONTH-TO-DATE PROGRESS — ${monthName.toUpperCase()}`,
-      fontSize: 11,
-      bold: true,
-      color: INK,
-      characterSpacing: 0.4,
-      margin: [0, 0, 0, 2],
-    },
-    {
-      text: `Cumulative totals from 1 ${monthName} through the report date.`,
-      fontSize: 8,
-      color: MUTED,
-      italics: true,
-      margin: [0, 0, 0, 8],
-    },
+    ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
   );
   for (const group of COVER_KPIS) {
     if (group.title === "Users") continue;
     content.push({
       unbreakable: true,
       stack: [
-        {
-          text: group.title.toUpperCase(),
-          fontSize: 9,
-          bold: true,
-          color: group.color || BRAND,
-          characterSpacing: 0.5,
-          margin: [0, 6, 0, 4],
-        },
+        groupHeading(group),
         kpiGrid(group.items.map((d) => monthCard(d, group.color))),
       ],
     });
   }
   } // end CFG.includeMonthPage
+
+  // Year-to-date page — cumulative from 1 Jan through the report date (reportName
+  // 'year_progress'), same grouped money KPIs as month-to-date.
+  if (CFG.includeYearPage) {
+    // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
+    const yd = new Date(reportDate + "T00:00:00Z");
+    const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
+    const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
+    const yearCard = (def, accent) => {
+      if (def.key === null) return emptyCard;
+      const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
+      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
+    };
+    content.push(
+      ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
+    );
+    for (const group of COVER_KPIS) {
+      if (group.title === "Users") continue;
+      content.push({
+        unbreakable: true,
+        stack: [
+          groupHeading(group),
+          kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+        ],
+      });
+    }
+  }
 
   // one block per report section
   for (const sec of SECTIONS) {
@@ -888,10 +1243,9 @@ function buildDoc({ metrics, series }, reportDate) {
     // liga:false — Roboto's fi/fl ligature glyphs embed a broken ToUnicode map in
     // pdfmake, so copied/extracted text drops a char ("significant" -> "signifcant").
     defaultStyle: {
-      font: "Roboto",
+      font: "Ubuntu",
       fontSize: 10,
       color: INK,
-      fontFeatures: { liga: false },
     },
     footer: (page, count) => ({
       columns: [
@@ -928,10 +1282,21 @@ async function renderPdf(reportDate, outDir, cfg) {
   console.log(`wrote ${outFile}`);
 }
 
+// The merged "Business Report": full daily layout + weekly/monthly mini-charts + YTD page,
+// titled "BUSINESS REPORT", with shorter daily charts to fit the longer horizons.
+const MERGED_CFG = {
+  mergedHorizons: true,
+  includeYearPage: true,
+  heroTitle: "BUSINESS REPORT",
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  // MERGED=true → the merged Business Report; otherwise the plain daily layout.
+  const cfg = process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
-    await renderPdf(reportDate);
+    await renderPdf(reportDate, undefined, cfg);
   } catch (e) {
     console.error("FATAL:", e.message || e);
     process.exit(1);
@@ -939,4 +1304,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf };
+module.exports = { renderPdf, MERGED_CFG };

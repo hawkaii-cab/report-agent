@@ -159,7 +159,8 @@ function barChart(actual, forecast, opts = {}) {
 //   components  = [{ name, color, values:[7 numbers] }]  (bottom -> top of stack)
 //   forecast    = [{ pointDate, value, low, high }]      (the total; may be empty)
 function stackedAreaChart(actualDates, components, forecast, opts = {}) {
-  const { width = 515, height = 210, xLabelFormatter = (d) => d.slice(8) } = opts;
+  const { width = 515, height = 210, xLabelFormatter = (d) => d.slice(8),
+    showLegend = true, denseX = false } = opts;
   const FC = '#334155'; // slate — the total forecast, distinct from the category palette
   const fc = forecast || [];
   const aN = actualDates.length;
@@ -200,12 +201,14 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
   });
 
   return render(width, height, {
-    legend: { data: components.map((c) => c.name), top: 0, left: 'center',
-      itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } },
-    grid: { left: 6, right: 50, top: 28, bottom: 6, containLabel: true },
+    legend: showLegend
+      ? { data: components.map((c) => c.name), top: 0, left: 'center',
+          itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } }
+      : { show: false },
+    grid: { left: 6, right: 50, top: showLegend ? 28 : 10, bottom: 6, containLabel: true },
     xAxis: { type: 'category', data: allDates.map(xLabelFormatter), boundaryGap: false,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
-      axisLabel: { color: '#888', fontSize: 9 } },
+      axisLabel: { color: '#888', fontSize: denseX ? 7 : 9, interval: denseX ? 0 : 'auto', hideOverlap: !denseX } },
     yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
       axisLabel: { color: '#aaa', fontSize: 9, formatter: fmtShort } },
     series: [
@@ -255,4 +258,50 @@ function areaBasicChart(actual, forecast, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, fmtShort };
+// Small self-scaled trend for the merged report's weekly/monthly mini-charts: a filled
+// area over `points` (complete periods) + an optional dashed hollow "to-date" point for the
+// in-progress period (drawn in partialColor). points = [{ pointDate, value }].
+function miniTrendChart(points, opts = {}) {
+  const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
+    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false, labelColor = null,
+    gridRight = 46, gridLeft = 6, gridTop = 12, gridBottom = 18 } = opts;
+  const lblColor = labelColor || color; // point-number colour (kept readable, e.g. navy)
+  const N = points.length;
+  const labels = points.map((p) => xLabelFormatter(p.pointDate));
+  const allLabels = partial ? [...labels, partial.label] : labels;
+  const solid = partial
+    ? [...points.map((p) => Number(p.value) || 0), null]
+    : points.map((p) => Number(p.value) || 0);
+  const series = [{
+    type: 'line', data: solid, smooth: true, symbol: 'circle', symbolSize: 3,
+    lineStyle: { color, width: 2.5 }, itemStyle: { color },
+    areaStyle: { color: vGrad([{ offset: 0, color: rgba(color, 0.34) }, { offset: 1, color: rgba(color, 0.02) }]) },
+    // Label every complete point (like the daily chart), not just the last.
+    label: { show: true, position: 'top', fontSize: 7, fontWeight: 'bold', color: lblColor, distance: 3,
+      formatter: (o) => (o.dataIndex < N ? fmtShort(o.value) : '') },
+  }];
+  if (partial && N) {
+    const dashed = [...Array(N - 1).fill(null), Number(points[N - 1].value) || 0, Number(partial.value) || 0];
+    // In-progress slope: thin dashed line + small hollow marker, in the partial colour.
+    series.push({
+      type: 'line', data: dashed, smooth: false, symbol: 'emptyCircle', symbolSize: 5,
+      lineStyle: { color: partialColor, width: 1.5, type: 'dashed' },
+      itemStyle: { color: partialColor },
+      label: { show: true, position: 'top', fontSize: 7, color: lblColor,
+        formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtShort(o.value) : '') },
+    });
+  }
+  return render(width, height, {
+    grid: { left: gridLeft, right: gridRight, top: gridTop, bottom: gridBottom, containLabel: true },
+    xAxis: { type: 'category', data: allLabels, boundaryGap: false,
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      // denseX (uniform short labels, e.g. months): show every label evenly. Otherwise
+      // (wider date labels, e.g. weeks): let ECharts hide overlapping ones.
+      axisLabel: { color: '#888', fontSize: denseX ? 7 : 8, interval: 0, hideOverlap: !denseX } },
+    yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtShort } },
+    series,
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, fmtShort };

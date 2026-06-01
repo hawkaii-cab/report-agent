@@ -14,6 +14,8 @@
     "report:notify": "node service/notify.js",
     "report:weekly:run": "node reports/run-weekly.js",
     "report:weekly:pdf": "node service/render-weekly.js",
+    "report:monthly:run": "node reports/run-monthly.js",
+    "report:merged:pdf": "MERGED=true node service/render.js",
     "deploy": "bash deploy.sh"
   },
   "dependencies": {
