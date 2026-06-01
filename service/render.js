@@ -46,6 +46,10 @@ const CARD = "#f4f6f9";
 const ALERT = CORAL; // metric outside its AI.FORECAST expected range
 // Section / KPI-group accents cycle these (gold reserved for the cover — low contrast as text).
 const PALETTE = [INDIGO, PLUM, CORAL];
+// KPI-group accents on the KEY METRICS page — the full brand palette, with gold darkened
+// to #E0A21A so it stays legible as title text on white (raw #FFC85C is too pale).
+const GOLD_INK = "#E0A21A";
+const GROUP_PALETTE = [INDIGO, PLUM, CORAL, GOLD_INK];
 
 // Permanent per-grain chart colours (merged report) — three unmistakably different hues
 // (orange / dark-purple / gold) so daily, weekly and monthly never blur together.
@@ -439,6 +443,43 @@ function kpiGrid(cards) {
     rows.push({ columns: cols, columnGap: 9, margin: [0, 0, 0, 9] });
   }
   return { stack: rows };
+}
+
+// A metrics-page heading: small coral kicker, a big indigo title with a right-aligned
+// subtitle, and the 4-colour brand signature stripe (indigo · plum · coral · gold).
+// `id` (optional) tags the first node so pageBreakBefore can start a fresh page.
+function pageHeading(kicker, title, subtitle, id) {
+  return [
+    { id, text: kicker, fontSize: 9, bold: true, color: CORAL, characterSpacing: 2, margin: [0, 0, 0, 3] },
+    {
+      columns: [
+        { width: "*", text: title, fontSize: 22, bold: true, color: INDIGO },
+        { width: "auto", text: subtitle, fontSize: 11, color: PLUM, alignment: "right", margin: [0, 11, 0, 0] },
+      ],
+      margin: [0, 0, 0, 6],
+    },
+    {
+      canvas: [
+        { type: "rect", x: 0,   y: 0, w: 110, h: 5, color: INDIGO },
+        { type: "rect", x: 114, y: 0, w: 70,  h: 5, color: PLUM },
+        { type: "rect", x: 188, y: 0, w: 46,  h: 5, color: CORAL },
+        { type: "rect", x: 238, y: 0, w: 26,  h: 5, color: GOLD },
+      ],
+      margin: [0, 0, 0, 8],
+    },
+  ];
+}
+
+// A KPI-group heading: a filled palette chip + the title in the same brand colour.
+function groupHeading(group) {
+  return {
+    columns: [
+      { width: 13, canvas: [{ type: "rect", x: 0, y: 1, w: 9, h: 9, color: group.color || BRAND }] },
+      { width: "*", text: group.title.toUpperCase(), fontSize: 10, bold: true,
+        color: group.color || BRAND, characterSpacing: 0.6 },
+    ],
+    margin: [0, 8, 0, 5],
+  };
 }
 
 // One report section: heading, headline number(s), breakdown table, trend chart.
@@ -968,8 +1009,8 @@ const COVER_KPIS = [
   ] },
 ];
 
-// On-brand KPI-group accents (cycled), overriding the per-group colours above.
-COVER_KPIS.forEach((g, i) => { g.color = PALETTE[i % PALETTE.length]; });
+// On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
+COVER_KPIS.forEach((g, i) => { g.color = GROUP_PALETTE[i % GROUP_PALETTE.length]; });
 
 function buildDoc({ metrics, series }, reportDate) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
@@ -1030,44 +1071,24 @@ function buildDoc({ metrics, series }, reportDate) {
   ];
 
   content.push(
-    {
-      text: `DAILY METRICS — ${prettyDate(reportDate)}`,
-      fontSize: 14,
-      bold: true,
-      color: INK,
-      margin: [0, 0, 0, 2],
-    },
-    {
-      text: "KEY METRICS",
-      fontSize: 8,
-      bold: true,
-      color: MUTED,
-      characterSpacing: 0.5,
-      margin: [0, 4, 0, 2],
-    },
+    ...pageHeading("KEY METRICS", "Daily Metrics", prettyDate(reportDate)),
     {
       text: "*Note: All revenue figures are GST-excluded.",
       fontSize: 8,
       color: MUTED,
       italics: true,
-      margin: [0, 0, 0, 8],
+      margin: [0, 0, 0, 10],
     },
   );
   // One labelled group per row of KPIs — heading above each card row. Wrap each
-  // (heading + grid) so the heading never orphans at the foot of a page.
+  // (heading + grid) so the heading never orphans at the foot of a page. Box titles
+  // take their group's palette colour (overriding the per-report section colour).
   for (const group of COVER_KPIS) {
     content.push({
       unbreakable: true,
       stack: [
-        {
-          text: group.title.toUpperCase(),
-          fontSize: 9,
-          bold: true,
-          color: group.color || BRAND,
-          characterSpacing: 0.5,
-          margin: [0, 6, 0, 4],
-        },
-        kpiGrid(group.items.map(resolveKpi)),
+        groupHeading(group),
+        kpiGrid(group.items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
       ],
     });
   }
@@ -1085,36 +1106,14 @@ function buildDoc({ metrics, series }, reportDate) {
     return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
   };
   content.push(
-    {
-      id: "pb-month",
-      text: `MONTH-TO-DATE PROGRESS — ${monthName.toUpperCase()}`,
-      fontSize: 11,
-      bold: true,
-      color: INK,
-      characterSpacing: 0.4,
-      margin: [0, 0, 0, 2],
-    },
-    {
-      text: `Cumulative totals from 1 ${monthName} through the report date.`,
-      fontSize: 8,
-      color: MUTED,
-      italics: true,
-      margin: [0, 0, 0, 8],
-    },
+    ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
   );
   for (const group of COVER_KPIS) {
     if (group.title === "Users") continue;
     content.push({
       unbreakable: true,
       stack: [
-        {
-          text: group.title.toUpperCase(),
-          fontSize: 9,
-          bold: true,
-          color: group.color || BRAND,
-          characterSpacing: 0.5,
-          margin: [0, 6, 0, 4],
-        },
+        groupHeading(group),
         kpiGrid(group.items.map((d) => monthCard(d, group.color))),
       ],
     });
@@ -1134,15 +1133,14 @@ function buildDoc({ metrics, series }, reportDate) {
       return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
     };
     content.push(
-      { id: "pb-year", text: `YEAR-TO-DATE — ${fyLabel}`, fontSize: 11, bold: true, color: INK, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
-      { text: `Cumulative totals from 1 April ${fyStart} (financial year) through the report date.`, fontSize: 8, color: MUTED, italics: true, margin: [0, 0, 0, 8] },
+      ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
     );
     for (const group of COVER_KPIS) {
       if (group.title === "Users") continue;
       content.push({
         unbreakable: true,
         stack: [
-          { text: group.title.toUpperCase(), fontSize: 9, bold: true, color: group.color || BRAND, characterSpacing: 0.5, margin: [0, 6, 0, 4] },
+          groupHeading(group),
           kpiGrid(group.items.map((d) => yearCard(d, group.color))),
         ],
       });
