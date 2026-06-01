@@ -271,8 +271,9 @@ function miniTrendChart(points, opts = {}) {
     type: 'line', data: solid, smooth: true, symbol: 'circle', symbolSize: 3,
     lineStyle: { color, width: 2.5 }, itemStyle: { color },
     areaStyle: { color: vGrad([{ offset: 0, color: rgba(color, 0.34) }, { offset: 1, color: rgba(color, 0.02) }]) },
-    label: { show: true, position: 'top', fontSize: 8, fontWeight: 'bold', color,
-      formatter: (o) => (o.dataIndex === N - 1 ? fmtShort(o.value) : '') },
+    // Label every complete point (like the daily chart), not just the last.
+    label: { show: true, position: 'top', fontSize: 7, fontWeight: 'bold', color, distance: 3,
+      formatter: (o) => (o.dataIndex < N ? fmtShort(o.value) : '') },
   }];
   if (partial && N) {
     const dashed = [...Array(N - 1).fill(null), Number(points[N - 1].value) || 0, Number(partial.value) || 0];
