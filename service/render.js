@@ -47,12 +47,12 @@ const ALERT = CORAL; // metric outside its AI.FORECAST expected range
 // Section / KPI-group accents cycle these (gold reserved for the cover — low contrast as text).
 const PALETTE = [INDIGO, PLUM, CORAL];
 
-// Permanent per-grain chart colours (merged report) — recognizable by colour alone.
-// Weekly (indigo) and monthly (coral) are deliberately far apart so they never blur together.
-const GRAIN_DAILY = PLUM;
-const GRAIN_WEEKLY = INDIGO;
-const GRAIN_MONTHLY = CORAL;
-const GRAIN_PARTIAL = GOLD; // the dashed "to-date" point
+// Permanent per-grain chart colours (merged report) — three unmistakably different hues
+// (orange / dark-purple / gold) so daily, weekly and monthly never blur together.
+const GRAIN_DAILY = CORAL;    // orange
+const GRAIN_WEEKLY = INDIGO;  // dark purple
+const GRAIN_MONTHLY = "#E0A21A"; // deep gold/amber (palette gold darkened for line legibility)
+const GRAIN_PARTIAL = PLUM;   // the dashed "to-date" point
 
 // --- cover palette ---
 const CW_NAVY = INDIGO;
