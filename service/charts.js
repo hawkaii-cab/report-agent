@@ -260,7 +260,8 @@ function areaBasicChart(actual, forecast, opts = {}) {
 // in-progress period (drawn in partialColor). points = [{ pointDate, value }].
 function miniTrendChart(points, opts = {}) {
   const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
-    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false, labelColor = null } = opts;
+    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false, labelColor = null,
+    gridRight = 46, gridLeft = 6, gridTop = 12, gridBottom = 18 } = opts;
   const lblColor = labelColor || color; // point-number colour (kept readable, e.g. navy)
   const N = points.length;
   const labels = points.map((p) => xLabelFormatter(p.pointDate));
@@ -288,7 +289,7 @@ function miniTrendChart(points, opts = {}) {
     });
   }
   return render(width, height, {
-    grid: { left: 6, right: 46, top: 12, bottom: 18, containLabel: true },
+    grid: { left: gridLeft, right: gridRight, top: gridTop, bottom: gridBottom, containLabel: true },
     xAxis: { type: 'category', data: allLabels, boundaryGap: false,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
       // denseX (uniform short labels, e.g. months): show every label evenly. Otherwise
