@@ -48,9 +48,10 @@ const ALERT = CORAL; // metric outside its AI.FORECAST expected range
 const PALETTE = [INDIGO, PLUM, CORAL];
 
 // Permanent per-grain chart colours (merged report) — recognizable by colour alone.
-const GRAIN_DAILY = CORAL;
+// Weekly (indigo) and monthly (coral) are deliberately far apart so they never blur together.
+const GRAIN_DAILY = PLUM;
 const GRAIN_WEEKLY = INDIGO;
-const GRAIN_MONTHLY = PLUM;
+const GRAIN_MONTHLY = CORAL;
 const GRAIN_PARTIAL = GOLD; // the dashed "to-date" point
 
 // --- cover palette ---
