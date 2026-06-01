@@ -506,6 +506,10 @@ function reportSection(sec, metrics, seriesRows) {
   }
 
   const block = [];
+  // Keys that get their own chart block below (with a TODAY/THIS WEEK/THIS MONTH numbers
+  // row). The merged headline + breakdown table both skip these to avoid duplication.
+  const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
+    : sec.components ? [sec.series, ...sec.components] : [sec.series];
   const secTitle = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
   if (CFG.mergedHorizons) {
     // Full-width colour band naming the metric — fences each section off and makes every
@@ -543,8 +547,17 @@ function reportSection(sec, metrics, seriesRows) {
   }
 
   // Headline metric(s) — shown large, with delta + forecast expected-range verdict.
+  // In the merged report each charted metric already shows its TODAY/THIS WEEK/THIS MONTH
+  // numbers in its own block, so the big headline only duplicates them — drop the charted
+  // ones to reclaim a page-worth of height. Keep suvidha's full headline (it's the only
+  // place the "including GST" gross + total collection appear) and keep headline-only
+  // metrics like active_users_daily that have no chart block.
+  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha")
+    ? headline.filter((m) => !chartedKeys.includes(m.metricKey))
+    : headline;
+  if (headlineToShow.length) {
   block.push({
-    columns: headline.map((m) => {
+    columns: headlineToShow.map((m) => {
       const d = deltaText(m.pctDelta);
       // const r = rangeText(m);
       const lines = [
@@ -573,6 +586,7 @@ function reportSection(sec, metrics, seriesRows) {
     columnGap: 24,
     margin: [12, 0, 0, 8],
   });
+  }
 
   // Breakdown table.
   if (breakdown.length && sec.name !== 'suvidha') {
@@ -600,8 +614,6 @@ function reportSection(sec, metrics, seriesRows) {
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
       // Each charted sub-metric now shows its own numbers in its block, so the top table
       // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
-      const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
-        : sec.components ? [sec.series, ...sec.components] : [sec.series];
       const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
       block.push({
@@ -731,7 +743,7 @@ function reportSection(sec, metrics, seriesRows) {
     // detail the daily report charted is preserved — each at daily/weekly/monthly.
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
-    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
     // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
     const blockHeader = (label, desc) => ({
       columns: [
@@ -741,7 +753,7 @@ function reportSection(sec, metrics, seriesRows) {
           { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
         ] },
       ],
-      margin: [0, 9, 0, 6],
+      margin: [0, 5, 0, 3],
     });
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
@@ -761,15 +773,15 @@ function reportSection(sec, metrics, seriesRows) {
         stack: [
           blockHeader("Breakdown (stacked)", "Composition: " + sec.components.map(metricLabelOf).join(" + ")),
           lab("WEEKLY · last 7 weeks"),
-          { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 180, xLabelFormatter: formatWeekLabel }), width: 515 },
-          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 8, 0, 8] },
+          { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 150, xLabelFormatter: formatWeekLabel }), width: 515 },
+          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
           { columns: [
-            { width: 247, stack: [ lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 150, showLegend: false }), width: 247 } ] },
-            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 163, lineWidth: 1, lineColor: "#000" }] },
-            { width: 247, stack: [ lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 150, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 } ] },
+            { width: 247, stack: [ lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 125, showLegend: false }), width: 247 } ] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 138, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [ lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 125, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 } ] },
           ], columnGap: 9, margin: [0, 0, 0, 0] },
         ],
-        margin: [12, 4, 0, 0],
+        margin: [12, 2, 0, 0],
         unbreakable: true,
       });
       return block;
@@ -797,7 +809,7 @@ function reportSection(sec, metrics, seriesRows) {
         kpi("TODAY", m.value, m.pctDelta),
         kpi("THIS WEEK", lastVal(CFG._wk, key), pctPrev(CFG._wk, key)),
         kpi("THIS MONTH", lastVal(CFG._mo, key), pctPrev(CFG._mo, key)),
-      ], columnGap: 16, margin: [14, 2, 0, 6] };
+      ], columnGap: 16, margin: [14, 1, 0, 3] };
     };
 
     chartList.forEach((cs) => {
@@ -817,21 +829,21 @@ function reportSection(sec, metrics, seriesRows) {
           blockHeader(cs.label, SERIES_DESC[cs.key]),
           numbersRow(cs.key, unit),
           lab("WEEKLY · last 7 weeks"),
-          { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
+          { svg: miniTrendChart(wk, { width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
               partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
           // Horizontal black rule separating the weekly hero from the daily/monthly pair.
-          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 8, 0, 8] },
+          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
           { columns: [
             { width: 247, stack: [ lab("DAILY · last 7 days"),
-              { svg: miniTrendChart(daily, { width: 247, height: 150, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
+              { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
             // Vertical black rule between the daily and monthly charts.
-            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 163, lineWidth: 1, lineColor: "#000" }] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
             { width: 247, stack: [ lab("MONTHLY · last 7 months"),
-              { svg: miniTrendChart(mo, { width: 247, height: 150, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
+              { svg: miniTrendChart(mo, { width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
                   partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
           ], columnGap: 9, margin: [0, 0, 0, 0] },
         ],
-        margin: [12, 4, 0, 0],
+        margin: [12, 2, 0, 0],
         unbreakable: true,
       });
     });
