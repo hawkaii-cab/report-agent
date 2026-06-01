@@ -54,6 +54,36 @@ const GRAIN_WEEKLY = INDIGO;  // dark purple
 const GRAIN_MONTHLY = "#E0A21A"; // deep gold/amber (palette gold darkened for line legibility)
 const GRAIN_PARTIAL = PLUM;   // the dashed "to-date" point
 
+// Short "what is this" captions for each charted series (merged report sub-section headers).
+// Composite metrics name their make-up so the caption doubles as the breakdown.
+const SERIES_DESC = {
+  total_unique_drivers: "Unique paid drivers — B2B + B2C + Suvidha",
+  unique_customers: "Customers who exchanged a phone number",
+  total_collection: "Gross money in — subscription + wallet + suvidha",
+  total_revenue: "Net take (GST-excluded) — subscription + booking + suvidha",
+  total_profit: "Revenue minus all expenses",
+  wallet_topup: "Money in to driver wallets (recharge)",
+  wallet_consumption: "Money out of driver wallets — booking + suvidha + others",
+  booking_consumption: "Wallet spend on bookings",
+  suvidha_consumption: "Wallet spend on Suvidha",
+  driver_ltv: "Cumulative pre-GST revenue per paying driver",
+  daily_arpu: "Revenue per paying driver",
+  subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
+  new_user_subscription: "First-ever subscription payments",
+  old_user_subscription: "Renewal subscription payments",
+  booking_revenue: "CabsWale's take from bookings",
+  trips_phone_exchange: "Trips where a phone number was exchanged",
+  suvidha_total_revenue: "Suvidha service-charge revenue — taxes + challan",
+  suvidha_taxes_revenue: "Suvidha taxes / RTO service revenue",
+  suvidha_challan_revenue: "Suvidha challan service revenue",
+  total_expense: "Marketing spend",
+  total_tech_expense: "Technology / infrastructure spend",
+  onboarded_users: "New drivers onboarded",
+  premium_users_daily: "Total premium drivers (current count)",
+  active_users_7d: "Drivers active in the last 7 days",
+  active_users_30d: "Drivers active in the last 30 days",
+};
+
 // --- cover palette ---
 const CW_NAVY = INDIGO;
 const CW_NAVY2 = PLUM;
@@ -625,6 +655,17 @@ function reportSection(sec, metrics, seriesRows) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
+    const blockHeader = (label, desc) => ({
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+        { width: "*", margin: [9, 0, 0, 0], stack: [
+          { text: label, fontSize: 12.5, bold: true, color: INK },
+          { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+        ] },
+      ],
+      margin: [0, 9, 0, 6],
+    });
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
     if (sec.components) {
@@ -641,7 +682,7 @@ function reportSection(sec, metrics, seriesRows) {
       const mDates = ((CFG._mo && CFG._mo[sec.components[0]]) || []).map((p) => p.pointDate);
       block.push({
         stack: [
-          { text: [{ text: secTitle.toUpperCase() + "  ·  ", color: sec.color, bold: true }, { text: "Breakdown (stacked)", color: INK, bold: true }], fontSize: 10, margin: [0, 8, 0, 4] },
+          blockHeader("Breakdown (stacked)", "Composition: " + sec.components.map(metricLabelOf).join(" + ")),
           lab("WEEKLY · last 7 weeks"),
           { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 180, xLabelFormatter: formatWeekLabel }), width: 515 },
           { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 8, 0, 8] },
@@ -671,8 +712,8 @@ function reportSection(sec, metrics, seriesRows) {
       const mtd = CFG._mtd ? CFG._mtd[cs.key] : undefined;
       block.push({
         stack: [
-          // Section · metric label — repeats the section on every block so any page is identifiable.
-          { text: [{ text: secTitle.toUpperCase() + "  ·  ", color: sec.color, bold: true }, { text: cs.label, color: INK, bold: true }], fontSize: 10, margin: [0, 8, 0, 4] },
+          // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+          blockHeader(cs.label, SERIES_DESC[cs.key]),
           lab("WEEKLY · last 7 weeks"),
           { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
               partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
