@@ -561,7 +561,7 @@ function reportSection(sec, metrics, seriesRows) {
     .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
   const actualDates = [
     ...new Set(
-      seriesRows.filter((s) => s.kind !== "forecast").map((s) => s.pointDate),
+      seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
     ),
   ].sort();
 
@@ -580,7 +580,7 @@ function reportSection(sec, metrics, seriesRows) {
       if (i > 0 && i % 2 === 0) title.id = `pb-chart-${sec.name}-${i}`;
       block.push(title);
       const actual = seriesRows
-        .filter((s) => s.seriesKey === mc.series && s.kind !== "forecast")
+        .filter((s) => s.seriesKey === mc.series && (s.kind == null || s.kind === "actual"))
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
       const fc = seriesRows
@@ -606,7 +606,7 @@ function reportSection(sec, metrics, seriesRows) {
     const components = sec.components.map((key, i) => {
       const byDate = {};
       seriesRows
-        .filter((s) => s.seriesKey === key && s.kind !== "forecast")
+        .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
         .forEach((s) => {
           byDate[s.pointDate] = Number(s.value) || 0;
         });
@@ -651,7 +651,7 @@ function reportSection(sec, metrics, seriesRows) {
       });
     }
     const actual = seriesRows
-      .filter((s) => s.seriesKey === sec.series && s.kind !== "forecast")
+      .filter((s) => s.seriesKey === sec.series && (s.kind == null || s.kind === "actual"))
       .map((s) => ({ pointDate: s.pointDate, value: s.value }))
       .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
     const chart =
