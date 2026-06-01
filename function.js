@@ -7,7 +7,7 @@ const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd } = require("./r
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
-const { renderMergedPdf } = require("./service/render-merged");
+const { renderPdf } = require("./service/render");
 const { notify } = require("./service/notify");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
@@ -43,7 +43,7 @@ functions.http("runDailyReport", async (req, res) => {
     await runRollup(reportDate);
     durations.rollup = Date.now() - t;
     t = Date.now();
-    await renderMergedPdf(reportDate, OUT_DIR);
+    await renderPdf(reportDate, OUT_DIR, { mergedHorizons: true });
     durations.render = Date.now() - t;
     t = Date.now();
     const r = await notify(reportDate, OUT_DIR);

@@ -255,4 +255,43 @@ function areaBasicChart(actual, forecast, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, fmtShort };
+// Small self-scaled trend for the merged report's weekly/monthly mini-charts: a filled
+// area over `points` (complete periods) + an optional dashed hollow "to-date" point for the
+// in-progress period (drawn in partialColor). points = [{ pointDate, value }].
+function miniTrendChart(points, opts = {}) {
+  const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
+    xLabelFormatter = (d) => d.slice(8), partial = null } = opts;
+  const N = points.length;
+  const labels = points.map((p) => xLabelFormatter(p.pointDate));
+  const allLabels = partial ? [...labels, partial.label] : labels;
+  const solid = partial
+    ? [...points.map((p) => Number(p.value) || 0), null]
+    : points.map((p) => Number(p.value) || 0);
+  const series = [{
+    type: 'line', data: solid, smooth: true, symbol: 'circle', symbolSize: 3,
+    lineStyle: { color, width: 2.5 }, itemStyle: { color },
+    areaStyle: { color: vGrad([{ offset: 0, color: rgba(color, 0.34) }, { offset: 1, color: rgba(color, 0.02) }]) },
+    label: { show: true, position: 'top', fontSize: 8, fontWeight: 'bold', color,
+      formatter: (o) => (o.dataIndex === N - 1 ? fmtShort(o.value) : '') },
+  }];
+  if (partial && N) {
+    const dashed = [...Array(N - 1).fill(null), Number(points[N - 1].value) || 0, Number(partial.value) || 0];
+    series.push({
+      type: 'line', data: dashed, smooth: false, symbol: 'emptyCircle', symbolSize: 7,
+      lineStyle: { color: partialColor, width: 2, type: 'dashed' }, itemStyle: { color: partialColor },
+      label: { show: true, position: 'top', fontSize: 8, color: partialColor,
+        formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtShort(o.value) : '') },
+    });
+  }
+  return render(width, height, {
+    grid: { left: 6, right: 46, top: 12, bottom: 18, containLabel: true },
+    xAxis: { type: 'category', data: allLabels, boundaryGap: false,
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#888', fontSize: 8, interval: 0, hideOverlap: true } },
+    yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtShort } },
+    series,
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, fmtShort };

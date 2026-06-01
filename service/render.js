@@ -9,12 +9,13 @@ require("dotenv").config({
 });
 const fs = require("fs");
 const pdfmake = require("pdfmake");
-const { query, yesterdayIST } = require("../reports/lib");
+const { query, yesterdayIST, formatWeekLabel, formatMonthLabel } = require("../reports/lib");
 const {
   areaChart,
   barChart,
   stackedAreaChart,
   areaBasicChart,
+  miniTrendChart,
 } = require("./charts");
 
 // --- fonts: Roboto TTFs ship inside the pdfmake package; carry the ₹ glyph ---
@@ -66,6 +67,9 @@ const DEFAULT_CFG = {
   sectionTitle: {}, // { [reportName]: { title, caption } } — overrides heading / chart caption
   chartCaption: null, // small clarifier under each section heading (e.g. what an x-axis point means)
   filePrefix: "report",
+  // Merged report: keep the full daily layout and ALSO append a small 7-week + 7-month
+  // chart per section (primary metric), with a dashed week-/month-to-date point on flows.
+  mergedHorizons: false,
 };
 let CFG = { ...DEFAULT_CFG };
 
@@ -290,6 +294,25 @@ async function fetchData(reportDate) {
     "FROM `bwi-cabswalle.reporting." + CFG.seriesTable + "` WHERE reportDate = DATE(@d) ORDER BY pointDate",
     { d: reportDate },
   );
+
+  // Merged report: the weekly/monthly trend (latest complete-period rollup) and the
+  // in-progress week-/month-to-date partials, indexed by seriesKey for reportSection.
+  if (CFG.mergedHorizons) {
+    const horizon = (table) => query(
+      "SELECT seriesKey, CAST(pointDate AS STRING) AS pointDate, value FROM `bwi-cabswalle.reporting." + table +
+      "` WHERE reportDate = (SELECT MAX(reportDate) FROM `bwi-cabswalle.reporting." + table + "`) ORDER BY pointDate");
+    const [wk, mo, partials] = await Promise.all([
+      horizon("ReportTimeseriesWeekly"),
+      horizon("ReportTimeseriesMonthly"),
+      query("SELECT seriesKey, kind, value FROM `bwi-cabswalle.reporting.ReportTimeseries` " +
+        "WHERE reportDate = DATE(@d) AND kind IN ('wtd','mtd')", { d: reportDate }),
+    ]);
+    const group = (rows) => rows.reduce((m, r) => { (m[r.seriesKey] = m[r.seriesKey] || []).push({ pointDate: r.pointDate, value: Number(r.value) || 0 }); return m; }, {});
+    CFG._wk = group(wk);
+    CFG._mo = group(mo);
+    CFG._wtd = {}; CFG._mtd = {};
+    for (const r of partials) (r.kind === "wtd" ? CFG._wtd : CFG._mtd)[r.seriesKey] = Number(r.value) || 0;
+  }
   return { metrics, series };
 }
 
@@ -644,6 +667,40 @@ function reportSection(sec, metrics, seriesRows) {
     block.push({ stack: chartStack, unbreakable: true });
   }
 
+  // Merged report: append the section's primary metric at the two longer horizons —
+  // a 7-week and a 7-month mini-chart, each with a dashed week-/month-to-date point on
+  // flow metrics (stock/ratio metrics have no partial, so just complete periods).
+  if (CFG.mergedHorizons) {
+    const pk = sec.series || (sec.multiCharts && sec.multiCharts[0] && sec.multiCharts[0].series);
+    const wk = (CFG._wk && CFG._wk[pk]) || [];
+    const mo = (CFG._mo && CFG._mo[pk]) || [];
+    if (pk && (wk.length || mo.length)) {
+      const wtd = CFG._wtd ? CFG._wtd[pk] : undefined;
+      const mtd = CFG._mtd ? CFG._mtd[pk] : undefined;
+      const sub = (t) => ({ text: t, fontSize: 8, color: MUTED, margin: [0, 0, 0, 2] });
+      // Heading + the two mini-charts kept together so the label never orphans onto the
+      // previous page when a tall multi-chart section pushes them across a page break.
+      block.push({
+        stack: [
+          { text: "LONGER HORIZONS", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, margin: [12, 12, 0, 4] },
+          { columns: [
+            { width: "*", stack: [
+              sub(wtd != null ? "Last 7 weeks  +  this week (to date)" : "Last 7 weeks"),
+              { svg: miniTrendChart(wk, { width: 250, height: 120, color: sec.color, xLabelFormatter: formatWeekLabel,
+                partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 250 },
+            ] },
+            { width: "*", stack: [
+              sub(mtd != null ? "Last 7 months  +  this month (to date)" : "Last 7 months"),
+              { svg: miniTrendChart(mo, { width: 250, height: 120, color: sec.color, xLabelFormatter: formatMonthLabel,
+                partial: mtd != null ? { value: mtd, label: "now" } : null }), width: 250 },
+            ] },
+          ], columnGap: 14, margin: [12, 0, 0, 0] },
+        ],
+        unbreakable: true,
+      });
+    }
+  }
+
   return block;
 }
 
@@ -930,8 +987,10 @@ async function renderPdf(reportDate, outDir, cfg) {
 
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  // MERGED=true → the merged report (full daily layout + weekly/monthly mini-charts).
+  const cfg = process.env.MERGED === "true" ? { mergedHorizons: true } : undefined;
   try {
-    await renderPdf(reportDate);
+    await renderPdf(reportDate, undefined, cfg);
   } catch (e) {
     console.error("FATAL:", e.message || e);
     process.exit(1);
