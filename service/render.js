@@ -377,13 +377,23 @@ async function fetchData(reportDate) {
 
 // --- pdf building blocks ---
 
+// Neobrutalist hard border for the KEY METRICS cards — solid black edges, asymmetric
+// (thin top/left, thick bottom/right) to fake a hard offset shadow / extruded look.
+const NB_CARD_LAYOUT = {
+  hLineWidth: (i, node) => (i === node.table.body.length ? 2.6 : 1.3),
+  vLineWidth: (i, node) => (i === node.table.widths.length ? 2.6 : 1.3),
+  hLineColor: () => "#0a0a0a",
+  vLineColor: () => "#0a0a0a",
+  paddingLeft: () => 8, paddingTop: () => 7,
+  paddingRight: () => 8, paddingBottom: () => 7,
+};
+
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
 // the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
-// month-to-date page, where a prev-day delta is not meaningful).
+// month-to-date page, where a prev-day delta is not meaningful). Returns the cell content
+// (light fill, coloured label chip); kpiGrid frames it in a hard neobrutalist border.
 function kpiCard(m) {
-  if (m.metricKey === null) {
-    return { text: "", border: [false, false, false, false] };
-  }
+  if (m.metricKey === null) return null; // empty slot
   const third = m.subtitle != null
     ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
     : (() => {
@@ -410,34 +420,25 @@ function kpiCard(m) {
       },
       third,
     ],
-    fillColor: CARD,
-    margin: [8, 8, 8, 8],
+    fillColor: "#FFFFFF",
   };
 }
 
-// The cover grid of headline KPIs, 4 per row (white gutters between cards).
+// The cover grid of headline KPIs, 4 per row — each card framed in its own hard black
+// neobrutalist box, with gaps between (no shared spreadsheet grid).
 function kpiGrid(cards) {
   const rows = [];
   for (let i = 0; i < cards.length; i += 4) {
-    const row = cards.slice(i, i + 4).map(kpiCard);
-    while (row.length < 4)
-      row.push({ text: "", border: [false, false, false, false] });
-    rows.push(row);
+    const slice = cards.slice(i, i + 4).map(kpiCard);
+    while (slice.length < 4) slice.push(null);
+    const cols = slice.map((c) =>
+      c == null
+        ? { width: "*", text: "" }
+        : { width: "*", table: { widths: ["*"], body: [[c]] }, layout: NB_CARD_LAYOUT },
+    );
+    rows.push({ columns: cols, columnGap: 9, margin: [0, 0, 0, 9] });
   }
-  return {
-    table: { widths: ["*", "*", "*", "*"], body: rows },
-    layout: {
-      hLineWidth: () => 4,
-      vLineWidth: () => 4,
-      hLineColor: () => "white",
-      vLineColor: () => "white",
-      paddingLeft: () => 0,
-      paddingRight: () => 0,
-      paddingTop: () => 0,
-      paddingBottom: () => 0,
-    },
-    margin: [0, 0, 0, 0],
-  };
+  return { stack: rows };
 }
 
 // One report section: heading, headline number(s), breakdown table, trend chart.
@@ -690,29 +691,16 @@ function reportSection(sec, metrics, seriesRows) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
-    // Neobrutalist box border: hard black edges, asymmetric (thin top/left, thick bottom/right)
-    // to fake a hard offset shadow / extruded look. `pad` = [l, t, r, b] cell padding.
-    const nbLayout = (pad) => ({
-      hLineWidth: (i, node) => (i === node.table.body.length ? 2.6 : 1.4),
-      vLineWidth: (i, node) => (i === node.table.widths.length ? 2.6 : 1.4),
-      hLineColor: () => "#0a0a0a",
-      vLineColor: () => "#0a0a0a",
-      paddingLeft: () => pad[0], paddingTop: () => pad[1],
-      paddingRight: () => pad[2], paddingBottom: () => pad[3],
-    });
-    // Neobrutalist sub-section header: a solid colour slab with a hard black border and a
-    // chunky white uppercase title, the SECTION · what-it-is caption beneath. High contrast,
-    // unmistakable per-metric fencing.
+    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
     const blockHeader = (label, desc) => ({
-      table: { widths: ["*"], body: [[{
-        stack: [
-          { text: label.toUpperCase(), fontSize: 13, bold: true, color: "#FFFFFF", characterSpacing: 0.5 },
-          { text: [{ text: secTitle.toUpperCase(), bold: true, color: "#FFFFFF" }, { text: desc ? "   ·   " + desc : "", color: "#FFFFFF" }], fontSize: 7.5, margin: [0, 2, 0, 0] },
-        ],
-        fillColor: sec.color,
-      }]] },
-      layout: nbLayout([11, 8, 11, 8]),
-      margin: [0, 10, 0, 7],
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+        { width: "*", margin: [9, 0, 0, 0], stack: [
+          { text: label, fontSize: 12.5, bold: true, color: INK },
+          { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+        ] },
+      ],
+      margin: [0, 9, 0, 6],
     });
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
