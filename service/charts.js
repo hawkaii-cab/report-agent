@@ -74,10 +74,11 @@ function bandSeries(g, color) {
 }
 
 // Common axes. boundaryGap=false hugs the line to the edges; true centres bars.
-function axes(g, boundaryGap) {
+// xLabelFormatter maps a 'YYYY-MM-DD' point key to its axis tick (default: day-of-month).
+function axes(g, boundaryGap, xLabelFormatter = (d) => d.slice(8)) {
   return {
     xAxis: {
-      type: 'category', data: g.allDates.map((d) => d.slice(8)), boundaryGap,
+      type: 'category', data: g.allDates.map(xLabelFormatter), boundaryGap,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
       axisLabel: { color: '#888', fontSize: 9 },
     },
@@ -98,11 +99,11 @@ function render(width, height, option) {
 
 // Gradient-filled smooth area line + dashed forecast — for revenue trends.
 function areaChart(actual, forecast, opts = {}) {
-  const { width = 515, height = 210, color = '#2563eb' } = opts;
+  const { width = 515, height = 210, color = '#2563eb', xLabelFormatter } = opts;
   const g = prep(actual, forecast);
   return render(width, height, {
     grid: { left: 6, right: 50, top: 24, bottom: 6, containLabel: true },
-    ...axes(g, false),
+    ...axes(g, false, xLabelFormatter),
     series: [
       ...bandSeries(g, color),
       // actual — smooth line with a vivid->faint gradient fill
@@ -124,7 +125,7 @@ function areaChart(actual, forecast, opts = {}) {
 
 // Rounded gradient bars (solid actual, translucent forecast) — for daily counts.
 function barChart(actual, forecast, opts = {}) {
-  const { width = 515, height = 210, color = '#2563eb' } = opts;
+  const { width = 515, height = 210, color = '#2563eb', xLabelFormatter } = opts;
   const g = prep(actual, forecast);
   const solidFill = vGrad([
     { offset: 0, color: rgba(color, 0.95) }, { offset: 1, color: rgba(color, 0.55) }]);
@@ -140,7 +141,7 @@ function barChart(actual, forecast, opts = {}) {
   });
   return render(width, height, {
     grid: { left: 6, right: 50, top: 24, bottom: 6, containLabel: true },
-    ...axes(g, true),
+    ...axes(g, true, xLabelFormatter),
     series: [
       ...bandSeries(g, color),
       { type: 'bar', data: barData, barWidth: '58%',
@@ -158,7 +159,7 @@ function barChart(actual, forecast, opts = {}) {
 //   components  = [{ name, color, values:[7 numbers] }]  (bottom -> top of stack)
 //   forecast    = [{ pointDate, value, low, high }]      (the total; may be empty)
 function stackedAreaChart(actualDates, components, forecast, opts = {}) {
-  const { width = 515, height = 210 } = opts;
+  const { width = 515, height = 210, xLabelFormatter = (d) => d.slice(8) } = opts;
   const FC = '#334155'; // slate — the total forecast, distinct from the category palette
   const fc = forecast || [];
   const aN = actualDates.length;
@@ -202,7 +203,7 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
     legend: { data: components.map((c) => c.name), top: 0, left: 'center',
       itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } },
     grid: { left: 6, right: 50, top: 28, bottom: 6, containLabel: true },
-    xAxis: { type: 'category', data: allDates.map((d) => d.slice(8)), boundaryGap: false,
+    xAxis: { type: 'category', data: allDates.map(xLabelFormatter), boundaryGap: false,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
       axisLabel: { color: '#888', fontSize: 9 } },
     yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
@@ -230,11 +231,11 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
 //   actual   = [{ pointDate:'YYYY-MM-DD', value }]
 //   forecast = [{ pointDate, value, low, high }]  (optional; omit for actuals-only)
 function areaBasicChart(actual, forecast, opts = {}) {
-  const { width = 515, height = 140, color = '#2563eb' } = opts;
+  const { width = 515, height = 140, color = '#2563eb', xLabelFormatter } = opts;
   const g = prep(actual, forecast);
   return render(width, height, {
     grid: { left: 6, right: 50, top: 22, bottom: 6, containLabel: true },
-    ...axes(g, false),
+    ...axes(g, false, xLabelFormatter),
     series: [
       ...bandSeries(g, color),
       // actual — smooth filled area with a label at every point
