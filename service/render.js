@@ -546,12 +546,18 @@ function reportSection(sec, metrics, seriesRows) {
         ] };
       };
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+      // Each charted sub-metric now shows its own numbers in its block, so the top table
+      // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
+      const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
+        : sec.components ? [sec.series, ...sec.components] : [sec.series];
+      const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+      if (tableRows.length) {
       block.push({
         table: {
           widths: ["*", "auto", "auto", "auto"],
           body: [
             [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
-            ...breakdown.map((m) => [
+            ...tableRows.map((m) => [
               { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
               valCell(m.value, m.unit, m.pctDelta),
               valCell(hz(CFG._wk, m.metricKey), m.unit, pctPrev(CFG._wk, m.metricKey)),
@@ -569,6 +575,7 @@ function reportSection(sec, metrics, seriesRows) {
         text: "Today = latest day · This week / month = totals to date · small % = change vs previous day / week / month (count-type metrics — premium / active users, membership — show the current level in all columns).",
         fontSize: 6.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
       });
+      }
     } else {
     block.push({
       table: {
@@ -701,7 +708,31 @@ function reportSection(sec, metrics, seriesRows) {
     const chartList = sec.multiCharts
       ? sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }))
       : [{ key: sec.series, label: sec.title }];
+    // Lead with the section's primary metric (e.g. Wallet Consumption before Recharge).
+    const pIdx = chartList.findIndex((c) => c.key === sec.series);
+    if (pIdx > 0) chartList.unshift(chartList.splice(pIdx, 1)[0]);
+
+    // Today / This week / This month numbers, shown inside each metric's own block.
+    const lastVal = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
+    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
+    const numbersRow = (key, unit) => {
+      const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
+      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const kpi = (l, v, pct) => { const d = deltaText(pct); return { width: "*", stack: [
+        { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+        { text: cell(v), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+        { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
+      ] }; };
+      return { columns: [
+        kpi("TODAY", m.value, m.pctDelta),
+        kpi("THIS WEEK", lastVal(CFG._wk, key), pctPrev(CFG._wk, key)),
+        kpi("THIS MONTH", lastVal(CFG._mo, key), pctPrev(CFG._mo, key)),
+      ], columnGap: 16, margin: [14, 2, 0, 6] };
+    };
+
     chartList.forEach((cs) => {
+      const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === cs.key) || {};
+      const unit = m.unit || "inr";
       const daily = seriesRows
         .filter((s) => s.seriesKey === cs.key && (s.kind == null || s.kind === "actual"))
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
@@ -714,6 +745,7 @@ function reportSection(sec, metrics, seriesRows) {
         stack: [
           // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
           blockHeader(cs.label, SERIES_DESC[cs.key]),
+          numbersRow(cs.key, unit),
           lab("WEEKLY · last 7 weeks"),
           { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
               partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
