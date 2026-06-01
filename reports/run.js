@@ -31,6 +31,7 @@ const REPORTS = [
   require('./other-expense'),
   require('./profit'),
   require('./month-progress'),
+  require('./year-progress'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

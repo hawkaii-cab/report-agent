@@ -18,36 +18,39 @@ const {
   miniTrendChart,
 } = require("./charts");
 
-// --- fonts: Roboto TTFs ship inside the pdfmake package; carry the ₹ glyph ---
-const FONT_DIR = path.join(
-  path.dirname(require.resolve("pdfmake/package.json")),
-  "fonts",
-  "Roboto",
-);
+// --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
+const FONT_DIR = "/usr/share/fonts/truetype/ubuntu";
 pdfmake.setFonts({
-  Roboto: {
-    normal: path.join(FONT_DIR, "Roboto-Regular.ttf"),
-    bold: path.join(FONT_DIR, "Roboto-Medium.ttf"),
-    italics: path.join(FONT_DIR, "Roboto-Italic.ttf"),
-    bolditalics: path.join(FONT_DIR, "Roboto-MediumItalic.ttf"),
+  Ubuntu: {
+    normal: path.join(FONT_DIR, "Ubuntu-R.ttf"),
+    bold: path.join(FONT_DIR, "Ubuntu-B.ttf"),
+    italics: path.join(FONT_DIR, "Ubuntu-RI.ttf"),
+    bolditalics: path.join(FONT_DIR, "Ubuntu-BI.ttf"),
   },
 });
 pdfmake.setLocalAccessPolicy((p) => p.startsWith(FONT_DIR)); // fonts only
 pdfmake.setUrlAccessPolicy(() => false); // no external fetches
 
-const BRAND = "#2563eb";
-const INK = "#1f2937";
+// --- brand palette: #1E104E indigo · #452E5A plum · #FF653F coral · #FFC85C gold ---
+const INDIGO = "#1E104E";
+const PLUM = "#452E5A";
+const CORAL = "#FF653F";
+const GOLD = "#FFC85C";
+const BRAND = INDIGO;
+const INK = INDIGO; // body text in deep indigo
 const MUTED = "#6b7280";
-const UP = "#16a34a";
+const UP = "#16a34a"; // delta semantics kept green/red for data clarity
 const DOWN = "#dc2626";
 const CARD = "#f4f6f9";
-const ALERT = "#d97706"; // metric outside its AI.FORECAST expected range
+const ALERT = CORAL; // metric outside its AI.FORECAST expected range
+// Section / KPI-group accents cycle these (gold reserved for the cover — low contrast as text).
+const PALETTE = [INDIGO, PLUM, CORAL];
 
-// --- CabsWale brand palette (cover page only; ported from invoiceGenerator.js) ---
-const CW_NAVY = "#0D1340";
-const CW_NAVY2 = "#1B2566";
-const CW_YELLOW = "#F5C518";
-const CW_TAGLINE = "#B0BBD8";
+// --- cover palette ---
+const CW_NAVY = INDIGO;
+const CW_NAVY2 = PLUM;
+const CW_YELLOW = GOLD;
+const CW_TAGLINE = "#B9A9D6";
 const CW_WHITE = "#FFFFFF";
 const PAGE_W_PT = 595.28; // A4 width in pt
 
@@ -70,6 +73,10 @@ const DEFAULT_CFG = {
   // Merged report: keep the full daily layout and ALSO append a small 7-week + 7-month
   // chart per section (primary metric), with a dashed week-/month-to-date point on flows.
   mergedHorizons: false,
+  includeYearPage: false, // year-to-date KPI page (reportName 'year_progress')
+  // Daily-chart heights (pt). The merged report shrinks these to make room for the
+  // weekly/monthly mini-charts beneath each section.
+  chartHeights: { single: 280, multi: 240, stacked: 280 },
 };
 let CFG = { ...DEFAULT_CFG };
 
@@ -234,8 +241,12 @@ const SECTIONS = [
   },
 ];
 
-// Stacked-composition band colours, applied in component order.
-const COMPONENT_PALETTE = ["#2563eb", "#f59e0b", "#10b981", "#db2777", "#7c3aed"];
+// Stacked-composition band colours, applied in component order (brand palette + tints).
+const COMPONENT_PALETTE = [INDIGO, CORAL, PLUM, GOLD, "#9B8BB8"];
+
+// Recolour every section accent from the brand palette (overrides the per-section colours
+// defined above) so the whole report is on-brand.
+SECTIONS.forEach((s, i) => { s.color = PALETTE[i % PALETTE.length]; });
 
 const sectionColor = (reportName) =>
   (SECTIONS.find((s) => s.name === reportName) || {}).color || BRAND;
@@ -581,7 +592,7 @@ function reportSection(sec, metrics, seriesRows) {
       block.push({
         svg: areaBasicChart(actual, fc, {
           width: 515,
-          height: 240,
+          height: CFG.chartHeights.multi,
           color: sec.color,
           xLabelFormatter: CFG.xLabelFormatter,
         }),
@@ -611,7 +622,7 @@ function reportSection(sec, metrics, seriesRows) {
     block.push({
       svg: stackedAreaChart(actualDates, components, forecastPts, {
         width: 515,
-        height: 280,
+        height: CFG.chartHeights.stacked,
         xLabelFormatter: CFG.xLabelFormatter,
       }),
       width: 515,
@@ -649,7 +660,7 @@ function reportSection(sec, metrics, seriesRows) {
     // Keep the chart and its forecast caption together so the tiny caption can never
     // overflow onto the next section's page (a stray-line "bleed").
     const chartStack = [
-      { svg: chart(actual, forecastPts, { width: 515, height: 280, color: sec.color, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
+      { svg: chart(actual, forecastPts, { width: 515, height: CFG.chartHeights.single, color: sec.color, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
     ];
     if (forecastPts.length && CFG.includeForecastCaption) {
       const cap =
@@ -745,6 +756,9 @@ const COVER_KPIS = [
   ] },
 ];
 
+// On-brand KPI-group accents (cycled), overriding the per-group colours above.
+COVER_KPIS.forEach((g, i) => { g.color = PALETTE[i % PALETTE.length]; });
+
 function buildDoc({ metrics, series }, reportDate) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
   const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
@@ -805,12 +819,19 @@ function buildDoc({ metrics, series }, reportDate) {
 
   content.push(
     {
+      text: `DAILY METRICS — ${prettyDate(reportDate)}`,
+      fontSize: 14,
+      bold: true,
+      color: INK,
+      margin: [0, 0, 0, 2],
+    },
+    {
       text: "KEY METRICS",
       fontSize: 8,
       bold: true,
       color: MUTED,
       characterSpacing: 0.5,
-      margin: [0, 0, 0, 2],
+      margin: [0, 4, 0, 2],
     },
     {
       text: "*Note: All revenue figures are GST-excluded.",
@@ -888,6 +909,31 @@ function buildDoc({ metrics, series }, reportDate) {
   }
   } // end CFG.includeMonthPage
 
+  // Year-to-date page — cumulative from 1 Jan through the report date (reportName
+  // 'year_progress'), same grouped money KPIs as month-to-date.
+  if (CFG.includeYearPage) {
+    const year = reportDate.slice(0, 4);
+    const yearCard = (def, accent) => {
+      if (def.key === null) return emptyCard;
+      const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
+      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date" } : emptyCard;
+    };
+    content.push(
+      { id: "pb-year", text: `YEAR-TO-DATE — ${year}`, fontSize: 11, bold: true, color: INK, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
+      { text: `Cumulative totals from 1 January ${year} through the report date.`, fontSize: 8, color: MUTED, italics: true, margin: [0, 0, 0, 8] },
+    );
+    for (const group of COVER_KPIS) {
+      if (group.title === "Users") continue;
+      content.push({
+        unbreakable: true,
+        stack: [
+          { text: group.title.toUpperCase(), fontSize: 9, bold: true, color: group.color || BRAND, characterSpacing: 0.5, margin: [0, 6, 0, 4] },
+          kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+        ],
+      });
+    }
+  }
+
   // one block per report section
   for (const sec of SECTIONS) {
     const rows = series.filter((s) => s.reportName === sec.name);
@@ -945,10 +991,9 @@ function buildDoc({ metrics, series }, reportDate) {
     // liga:false — Roboto's fi/fl ligature glyphs embed a broken ToUnicode map in
     // pdfmake, so copied/extracted text drops a char ("significant" -> "signifcant").
     defaultStyle: {
-      font: "Roboto",
+      font: "Ubuntu",
       fontSize: 10,
       color: INK,
-      fontFeatures: { liga: false },
     },
     footer: (page, count) => ({
       columns: [
@@ -985,10 +1030,19 @@ async function renderPdf(reportDate, outDir, cfg) {
   console.log(`wrote ${outFile}`);
 }
 
+// The merged "Business Report": full daily layout + weekly/monthly mini-charts + YTD page,
+// titled "BUSINESS REPORT", with shorter daily charts to fit the longer horizons.
+const MERGED_CFG = {
+  mergedHorizons: true,
+  includeYearPage: true,
+  heroTitle: "BUSINESS REPORT",
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
-  // MERGED=true → the merged report (full daily layout + weekly/monthly mini-charts).
-  const cfg = process.env.MERGED === "true" ? { mergedHorizons: true } : undefined;
+  // MERGED=true → the merged Business Report; otherwise the plain daily layout.
+  const cfg = process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
   } catch (e) {
@@ -998,4 +1052,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf };
+module.exports = { renderPdf, MERGED_CFG };
