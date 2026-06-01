@@ -260,7 +260,7 @@ function areaBasicChart(actual, forecast, opts = {}) {
 // in-progress period (drawn in partialColor). points = [{ pointDate, value }].
 function miniTrendChart(points, opts = {}) {
   const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
-    xLabelFormatter = (d) => d.slice(8), partial = null } = opts;
+    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false } = opts;
   const N = points.length;
   const labels = points.map((p) => xLabelFormatter(p.pointDate));
   const allLabels = partial ? [...labels, partial.label] : labels;
@@ -290,7 +290,9 @@ function miniTrendChart(points, opts = {}) {
     grid: { left: 6, right: 46, top: 12, bottom: 18, containLabel: true },
     xAxis: { type: 'category', data: allLabels, boundaryGap: false,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
-      axisLabel: { color: '#888', fontSize: 8, interval: 0, hideOverlap: true } },
+      // denseX (uniform short labels, e.g. months): show every label evenly. Otherwise
+      // (wider date labels, e.g. weeks): let ECharts hide overlapping ones.
+      axisLabel: { color: '#888', fontSize: denseX ? 7 : 8, interval: 0, hideOverlap: !denseX } },
     yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
       axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtShort } },
     series,

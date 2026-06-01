@@ -119,11 +119,10 @@ function monthBuckets(reportMonthEnd, n = 7) {
 }
 
 // Axis label for a month (point keyed by its 1st): short month, e.g. '2026-05-01' -> 'May'.
-// Year suffix on January so a 7-month window crossing a year boundary stays readable.
+// Uniform width (no year suffix) so every month label fits and shows on the mini-chart.
 function formatMonthLabel(monthStartStr) {
-  const d = new Date(monthStartStr + 'T00:00:00Z');
-  const mon = d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return d.getUTCMonth() === 0 ? `${mon} ${String(d.getUTCFullYear()).slice(2)}` : mon;
+  return new Date(monthStartStr + 'T00:00:00Z')
+    .toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
 }
 
 // Cover/subtitle label for a month: 'May 2026'.

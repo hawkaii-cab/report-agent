@@ -706,7 +706,7 @@ function reportSection(sec, metrics, seriesRows) {
             { width: "*", stack: [
               sub(mtd != null ? "Last 7 months  +  this month (to date)" : "Last 7 months"),
               { svg: miniTrendChart(mo, { width: 250, height: 120, color: sec.color, xLabelFormatter: formatMonthLabel,
-                partial: mtd != null ? { value: mtd, label: "now" } : null }), width: 250 },
+                partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true }), width: 250 },
             ] },
           ], columnGap: 14, margin: [12, 0, 0, 0] },
         ],
