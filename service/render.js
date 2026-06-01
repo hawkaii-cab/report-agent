@@ -16,6 +16,7 @@ const {
   stackedAreaChart,
   areaBasicChart,
   miniTrendChart,
+  fmtShort,
 } = require("./charts");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
@@ -352,7 +353,9 @@ function kpiCard(m) {
         characterSpacing: 0.4,
       },
       {
-        text: fmtValue(m.value, m.unit),
+        // Month-/year-to-date cards round off to compact notation (₹4.3Cr, ₹98.7L);
+        // daily cards keep the exact figure.
+        text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
         fontSize: 15,
         bold: true,
         color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
@@ -870,7 +873,7 @@ function buildDoc({ metrics, series }, reportDate) {
   const monthCard = (def, accent) => {
     if (def.key === null) return emptyCard;
     const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date" } : emptyCard;
+    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
   };
   content.push(
     {
@@ -916,7 +919,7 @@ function buildDoc({ metrics, series }, reportDate) {
     const yearCard = (def, accent) => {
       if (def.key === null) return emptyCard;
       const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
-      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date" } : emptyCard;
+      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
     };
     content.push(
       { id: "pb-year", text: `YEAR-TO-DATE — ${year}`, fontSize: 11, bold: true, color: INK, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
