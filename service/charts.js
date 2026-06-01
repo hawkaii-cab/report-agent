@@ -260,7 +260,8 @@ function areaBasicChart(actual, forecast, opts = {}) {
 // in-progress period (drawn in partialColor). points = [{ pointDate, value }].
 function miniTrendChart(points, opts = {}) {
   const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
-    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false } = opts;
+    xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false, labelColor = null } = opts;
+  const lblColor = labelColor || color; // point-number colour (kept readable, e.g. navy)
   const N = points.length;
   const labels = points.map((p) => xLabelFormatter(p.pointDate));
   const allLabels = partial ? [...labels, partial.label] : labels;
@@ -272,7 +273,7 @@ function miniTrendChart(points, opts = {}) {
     lineStyle: { color, width: 2.5 }, itemStyle: { color },
     areaStyle: { color: vGrad([{ offset: 0, color: rgba(color, 0.34) }, { offset: 1, color: rgba(color, 0.02) }]) },
     // Label every complete point (like the daily chart), not just the last.
-    label: { show: true, position: 'top', fontSize: 7, fontWeight: 'bold', color, distance: 3,
+    label: { show: true, position: 'top', fontSize: 7, fontWeight: 'bold', color: lblColor, distance: 3,
       formatter: (o) => (o.dataIndex < N ? fmtShort(o.value) : '') },
   }];
   if (partial && N) {
@@ -282,7 +283,7 @@ function miniTrendChart(points, opts = {}) {
       type: 'line', data: dashed, smooth: false, symbol: 'emptyCircle', symbolSize: 5,
       lineStyle: { color: partialColor, width: 1.5, type: 'dashed' },
       itemStyle: { color: partialColor },
-      label: { show: true, position: 'top', fontSize: 7, color: partialColor,
+      label: { show: true, position: 'top', fontSize: 7, color: lblColor,
         formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtShort(o.value) : '') },
     });
   }

@@ -631,17 +631,19 @@ function reportSection(sec, metrics, seriesRows) {
     const mtd = CFG._mtd ? CFG._mtd[pk] : undefined;
     // Permanent per-grain colours so a chart is recognizable by colour alone:
     // daily = coral, weekly = indigo (hero), monthly = plum, to-date point = gold.
-    const lab = (t, c) => ({ text: t, fontSize: 8, bold: true, color: c, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    // Grain titles and the in-chart point numbers stay navy (INK) for legibility; only the
+    // line/area + to-date point carry the grain colour.
+    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
     block.push({
       stack: [
-        lab("WEEKLY · last 7 weeks", GRAIN_WEEKLY),
-        { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, xLabelFormatter: formatWeekLabel,
+        lab("WEEKLY · last 7 weeks"),
+        { svg: miniTrendChart(wk, { width: 515, height: 165, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
             partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
         { columns: [
-          { width: "*", stack: [ lab("DAILY · last 7 days", GRAIN_DAILY),
-            { svg: miniTrendChart(daily, { width: 252, height: 118, color: GRAIN_DAILY }), width: 252 } ] },
-          { width: "*", stack: [ lab("MONTHLY · last 7 months", GRAIN_MONTHLY),
-            { svg: miniTrendChart(mo, { width: 252, height: 118, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, xLabelFormatter: formatMonthLabel,
+          { width: "*", stack: [ lab("DAILY · last 7 days"),
+            { svg: miniTrendChart(daily, { width: 252, height: 118, color: GRAIN_DAILY, labelColor: INK }), width: 252 } ] },
+          { width: "*", stack: [ lab("MONTHLY · last 7 months"),
+            { svg: miniTrendChart(mo, { width: 252, height: 118, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
                 partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true }), width: 252 } ] },
         ], columnGap: 10, margin: [0, 6, 0, 0] },
       ],
