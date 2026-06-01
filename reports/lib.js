@@ -32,6 +32,58 @@ function addDays(dateStr, n) {
   return d.toISOString().slice(0, 10);
 }
 
+// --- ISO week helpers (Mon–Sun), for the weekly report ---
+// Aligned with BigQuery DATE_TRUNC(d, WEEK(MONDAY)): the week starts Monday and
+// Sunday is that week's last day.
+
+function addWeeks(dateStr, n) {
+  return addDays(dateStr, 7 * n);
+}
+
+// Monday of the ISO week containing dateStr.
+function weekStartMonday(dateStr) {
+  const dow = new Date(dateStr + 'T00:00:00Z').getUTCDay(); // Sun=0..Sat=6
+  return addDays(dateStr, dow === 0 ? -6 : -(dow - 1));
+}
+
+// The most recent Sunday <= reportDate — i.e. the end of the latest COMPLETE ISO week.
+function lastCompleteWeekEnd(reportDate) {
+  const dow = new Date(reportDate + 'T00:00:00Z').getUTCDay();
+  return dow === 0 ? reportDate : addDays(weekStartMonday(reportDate), -1);
+}
+
+// n {weekStart(Mon), weekEnd(Sun)} buckets ending at reportWeekEnd, oldest -> newest.
+function weekBuckets(reportWeekEnd, n = 7) {
+  const out = [];
+  for (let k = n - 1; k >= 0; k--) {
+    const weekEnd = addDays(reportWeekEnd, -7 * k);
+    out.push({ weekStart: addDays(weekEnd, -6), weekEnd });
+  }
+  return out;
+}
+
+// Axis label for a week (the bar is keyed by its Monday): show the week-ENDING Sunday,
+// e.g. Monday 2026-05-18 -> '24 May'. A completed-week report reads as "week ending <Sun>",
+// which is unambiguous, unlike a lone Monday date that looks like a single day.
+function formatWeekLabel(mondayStr) {
+  const sunday = addDays(mondayStr, 6);
+  return new Date(sunday + 'T00:00:00Z').toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', timeZone: 'UTC',
+  });
+}
+
+// Cover subtitle for a week: 'Week of 18–24 May 2026'.
+function formatWeekRange(weekStart, weekEnd) {
+  const s = new Date(weekStart + 'T00:00:00Z');
+  const e = new Date(weekEnd + 'T00:00:00Z');
+  const sameMonth = s.getUTCMonth() === e.getUTCMonth() && s.getUTCFullYear() === e.getUTCFullYear();
+  const opt = { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' };
+  const startTxt = sameMonth
+    ? String(s.getUTCDate())
+    : s.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `Week of ${startTxt}–${e.toLocaleDateString('en-GB', opt)}`;
+}
+
 // --- BigQuery ---
 
 async function query(sql, params) {
@@ -92,9 +144,16 @@ const writeReportMetrics = (reportDate, reportName, rows) =>
   replaceScope('ReportMetrics', reportDate, reportName, rows);
 const writeReportTimeseries = (reportDate, reportName, rows) =>
   replaceScope('ReportTimeseries', reportDate, reportName, rows);
+const writeReportMetricsWeekly = (reportDate, reportName, rows) =>
+  replaceScope('ReportMetricsWeekly', reportDate, reportName, rows);
+const writeReportTimeseriesWeekly = (reportDate, reportName, rows) =>
+  replaceScope('ReportTimeseriesWeekly', reportDate, reportName, rows);
 
 module.exports = {
   bq, PROJECT_ID, LOCATION,
   istDateString, yesterdayIST, addDays,
-  query, pctDelta, priorMetricValue, writeReportMetrics, writeReportTimeseries,
+  addWeeks, weekStartMonday, lastCompleteWeekEnd, weekBuckets, formatWeekLabel, formatWeekRange,
+  query, pctDelta, priorMetricValue,
+  writeReportMetrics, writeReportTimeseries,
+  writeReportMetricsWeekly, writeReportTimeseriesWeekly,
 };
