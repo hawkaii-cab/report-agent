@@ -1,6 +1,6 @@
 // Year-to-date progress — same KPI definitions as month-progress, but summed over the
-// current calendar year (1 Jan -> reportDate) straight from the L3 views, so it is a true
-// YTD total regardless of which days the rollup ran. Money groups only (Collections,
+// current INDIAN FINANCIAL YEAR (1 Apr -> reportDate) straight from the L3 views, so it is a
+// true FY-to-date total regardless of which days the rollup ran. Money groups only (Collections,
 // Revenue, Profit & Expenses, Wallet, Suvidha); stock/window metrics are excluded.
 // Stored under reportName 'year_progress'; render lays it out on its own page.
 const { query } = require('./lib');
@@ -32,7 +32,10 @@ const LABELS = {
 };
 
 async function build(reportDate) {
-  const yearStart = reportDate.slice(0, 4) + '-01-01'; // 1 Jan of reportDate's year (IST)
+  // Indian FY starts 1 April: months Jan–Mar belong to the FY that began the prior April.
+  const d = new Date(reportDate + 'T00:00:00Z');
+  const fyStartYear = d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+  const yearStart = `${fyStartYear}-04-01`;
   const p = { start: yearStart, d: reportDate };
 
   // Collections — mirrors collection.js (sum v_collection_daily by category).

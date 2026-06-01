@@ -915,15 +915,18 @@ function buildDoc({ metrics, series }, reportDate) {
   // Year-to-date page — cumulative from 1 Jan through the report date (reportName
   // 'year_progress'), same grouped money KPIs as month-to-date.
   if (CFG.includeYearPage) {
-    const year = reportDate.slice(0, 4);
+    // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
+    const yd = new Date(reportDate + "T00:00:00Z");
+    const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
+    const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
     const yearCard = (def, accent) => {
       if (def.key === null) return emptyCard;
       const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
       return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
     };
     content.push(
-      { id: "pb-year", text: `YEAR-TO-DATE — ${year}`, fontSize: 11, bold: true, color: INK, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
-      { text: `Cumulative totals from 1 January ${year} through the report date.`, fontSize: 8, color: MUTED, italics: true, margin: [0, 0, 0, 8] },
+      { id: "pb-year", text: `YEAR-TO-DATE — ${fyLabel}`, fontSize: 11, bold: true, color: INK, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
+      { text: `Cumulative totals from 1 April ${fyStart} (financial year) through the report date.`, fontSize: 8, color: MUTED, italics: true, margin: [0, 0, 0, 8] },
     );
     for (const group of COVER_KPIS) {
       if (group.title === "Users") continue;
