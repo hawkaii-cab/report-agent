@@ -623,13 +623,43 @@ function reportSection(sec, metrics, seriesRows) {
     // One labelled 3-graph block per charted series (primary + every sub-series), so the
     // detail the daily report charted is preserved — each at daily/weekly/monthly.
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
-    let chartList;
-    if (sec.multiCharts) chartList = sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }));
-    else if (sec.components) chartList = [{ key: sec.series, label: sec.title }, ...sec.components.map((k) => ({ key: k, label: metricLabelOf(k) }))];
-    else chartList = [{ key: sec.series, label: sec.title }];
-
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+
+    // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
+    if (sec.components) {
+      const dDates = [...new Set(seriesRows.filter((s) => sec.components.includes(s.seriesKey) && (s.kind == null || s.kind === "actual")).map((s) => s.pointDate))].sort();
+      const dComps = sec.components.map((k, i) => {
+        const m = {}; seriesRows.filter((s) => s.seriesKey === k && (s.kind == null || s.kind === "actual")).forEach((s) => { m[s.pointDate] = Number(s.value) || 0; });
+        return { name: metricLabelOf(k), color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: dDates.map((d) => m[d] || 0) };
+      });
+      const cArr = (idx, dates) => sec.components.map((k, i) => {
+        const m = {}; ((idx && idx[k]) || []).forEach((p) => { m[p.pointDate] = p.value; });
+        return { name: metricLabelOf(k), color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: dates.map((d) => m[d] || 0) };
+      });
+      const wDates = ((CFG._wk && CFG._wk[sec.components[0]]) || []).map((p) => p.pointDate);
+      const mDates = ((CFG._mo && CFG._mo[sec.components[0]]) || []).map((p) => p.pointDate);
+      block.push({
+        stack: [
+          { text: [{ text: secTitle.toUpperCase() + "  ·  ", color: sec.color, bold: true }, { text: "Breakdown (stacked)", color: INK, bold: true }], fontSize: 10, margin: [0, 8, 0, 4] },
+          lab("WEEKLY · last 7 weeks"),
+          { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 180, xLabelFormatter: formatWeekLabel }), width: 515 },
+          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 8, 0, 8] },
+          { columns: [
+            { width: 247, stack: [ lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 150, showLegend: false }), width: 247 } ] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 163, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [ lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 150, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 } ] },
+          ], columnGap: 9, margin: [0, 0, 0, 0] },
+        ],
+        margin: [12, 4, 0, 0],
+        unbreakable: true,
+      });
+      return block;
+    }
+
+    const chartList = sec.multiCharts
+      ? sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }))
+      : [{ key: sec.series, label: sec.title }];
     chartList.forEach((cs) => {
       const daily = seriesRows
         .filter((s) => s.seriesKey === cs.key && (s.kind == null || s.kind === "actual"))
@@ -650,12 +680,12 @@ function reportSection(sec, metrics, seriesRows) {
           { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 8, 0, 8] },
           { columns: [
             { width: 247, stack: [ lab("DAILY · last 7 days"),
-              { svg: miniTrendChart(daily, { width: 247, height: 150, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 6, gridBottom: 16 }), width: 247 } ] },
+              { svg: miniTrendChart(daily, { width: 247, height: 150, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
             // Vertical black rule between the daily and monthly charts.
             { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 163, lineWidth: 1, lineColor: "#000" }] },
             { width: 247, stack: [ lab("MONTHLY · last 7 months"),
               { svg: miniTrendChart(mo, { width: 247, height: 150, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
-                  partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 6, gridBottom: 16 }), width: 247 } ] },
+                  partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
           ], columnGap: 9, margin: [0, 0, 0, 0] },
         ],
         margin: [12, 4, 0, 0],

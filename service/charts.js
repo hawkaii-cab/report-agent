@@ -159,7 +159,8 @@ function barChart(actual, forecast, opts = {}) {
 //   components  = [{ name, color, values:[7 numbers] }]  (bottom -> top of stack)
 //   forecast    = [{ pointDate, value, low, high }]      (the total; may be empty)
 function stackedAreaChart(actualDates, components, forecast, opts = {}) {
-  const { width = 515, height = 210, xLabelFormatter = (d) => d.slice(8) } = opts;
+  const { width = 515, height = 210, xLabelFormatter = (d) => d.slice(8),
+    showLegend = true, denseX = false } = opts;
   const FC = '#334155'; // slate — the total forecast, distinct from the category palette
   const fc = forecast || [];
   const aN = actualDates.length;
@@ -200,12 +201,14 @@ function stackedAreaChart(actualDates, components, forecast, opts = {}) {
   });
 
   return render(width, height, {
-    legend: { data: components.map((c) => c.name), top: 0, left: 'center',
-      itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } },
-    grid: { left: 6, right: 50, top: 28, bottom: 6, containLabel: true },
+    legend: showLegend
+      ? { data: components.map((c) => c.name), top: 0, left: 'center',
+          itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8, color: '#555' } }
+      : { show: false },
+    grid: { left: 6, right: 50, top: showLegend ? 28 : 10, bottom: 6, containLabel: true },
     xAxis: { type: 'category', data: allDates.map(xLabelFormatter), boundaryGap: false,
       axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
-      axisLabel: { color: '#888', fontSize: 9 } },
+      axisLabel: { color: '#888', fontSize: denseX ? 7 : 9, interval: denseX ? 0 : 'auto', hideOverlap: !denseX } },
     yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
       axisLabel: { color: '#aaa', fontSize: 9, formatter: fmtShort } },
     series: [
