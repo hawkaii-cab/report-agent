@@ -1,20 +1,20 @@
-// In-progress "to-date" points for the merged report's FLOW metrics.
-// The current ISO week and current calendar month, summed through today (IST), emitted as
-// kind 'wtd' / 'mtd' series rows. Computed by the DAILY run (the only run that happens every
-// day) so the dashed in-progress point on the weekly/monthly charts grows day by day.
+// In-progress "to-date" points for the merged report's FLOW metrics — the dashed point
+// after the 7 complete periods. Computed AS OF the report date (not "today"): the current
+// ISO week / calendar month that CONTAINS reportDate. If reportDate is the last day of that
+// period (a Sunday for weeks, the month's last day for months) the period is already complete,
+// so NO partial is emitted (it would just duplicate the last solid point).
 //
-// Stock / ratio metrics get NO partial (a "to-date" snapshot doesn't accumulate): driver_ltv,
-// daily_arpu, active_users, premium_users, active_membership.
+// Value is read from the same v_*_weekly / v_*_monthly grain view the rollup uses (correct
+// aggregation incl. DISTINCT/ratio), for the bucket containing reportDate.
 //
-// Each metric's to-date value is read from the SAME v_*_weekly / v_*_monthly view its
-// rollup module uses (current bucket row), so the aggregation can't drift from the trend line.
-const { query, istDateString, weekStartMonday, monthStart } = require('./lib');
+// Stock / ratio metrics get NO partial: driver_ltv, daily_arpu, active_users, premium_users.
+const { query, yesterdayIST, weekStartMonday, monthStart, addDays } = require('./lib');
 
 const DS = '`bwi-cabswalle.reporting.';
-const WK = "DATE_TRUNC(CURRENT_DATE('Asia/Kolkata'), WEEK(MONDAY))";
-const MO = "DATE_TRUNC(CURRENT_DATE('Asia/Kolkata'), MONTH)";
+const WK = "DATE_TRUNC(DATE(@d), WEEK(MONDAY))";
+const MO = "DATE_TRUNC(DATE(@d), MONTH)";
 
-// Current-bucket value `v` for a single-view flow metric.
+// Bucket value `v` for a single-view flow metric — the period containing reportDate (@d).
 function sql(grain, viewBase, valueExpr, where = '') {
   const col = grain === 'weekly' ? 'weekStart' : 'monthStart';
   const trunc = grain === 'weekly' ? WK : MO;
@@ -33,7 +33,6 @@ function revenueSql(grain) {
     WHERE s.${col} = ${trunc}`;
 }
 
-// reportName -> { primary seriesKey, current-bucket SQL builder }.
 const FLOW = {
   value_drivers:  { key: 'total_unique_drivers',  make: (g) => sql(g, 'value_provided', 'SUM(total_unique_drivers)') },
   collection:     { key: 'total_collection',      make: (g) => sql(g, 'collection', 'SUM(amount)') },
@@ -49,21 +48,30 @@ const FLOW = {
   users:          { key: 'onboarded_users',       make: (g) => sql(g, 'users', 'SUM(onboarded_users)') },
 };
 
-async function scalar(q) {
-  const r = await query(q);
+async function scalar(q, params) {
+  const r = await query(q, params);
   return r.length && r[0].v != null ? Number(r[0].v) : 0;
 }
 
-// Partial in-progress rows for one report (empty if it has no flow primary). pointDate is
-// the current period's start (week Monday / month 1st), placed after the 7 complete points.
-async function buildPartials(reportName, asOf = istDateString()) {
+// true if reportDate is the last day of its ISO week (Sunday).
+const weekComplete = (d) => new Date(d + 'T00:00:00Z').getUTCDay() === 0;
+// true if reportDate is the last day of its calendar month.
+const monthComplete = (d) => monthStart(addDays(d, 1)) !== monthStart(d);
+
+// Partial in-progress rows for one report, AS OF reportDate. Empty if no flow primary, or
+// if the relevant period is already complete on reportDate (no dangling point then).
+async function buildPartials(reportName, reportDate = yesterdayIST()) {
   const cfg = FLOW[reportName];
   if (!cfg) return [];
-  const [wtd, mtd] = await Promise.all([scalar(cfg.make('weekly')), scalar(cfg.make('monthly'))]);
-  return [
-    { reportName, seriesKey: cfg.key, pointDate: weekStartMonday(asOf), value: wtd, kind: 'wtd' },
-    { reportName, seriesKey: cfg.key, pointDate: monthStart(asOf),      value: mtd, kind: 'mtd' },
-  ];
+  const params = { d: reportDate };
+  const out = [];
+  if (!weekComplete(reportDate)) {
+    out.push({ reportName, seriesKey: cfg.key, pointDate: weekStartMonday(reportDate), value: await scalar(cfg.make('weekly'), params), kind: 'wtd' });
+  }
+  if (!monthComplete(reportDate)) {
+    out.push({ reportName, seriesKey: cfg.key, pointDate: monthStart(reportDate), value: await scalar(cfg.make('monthly'), params), kind: 'mtd' });
+  }
+  return out;
 }
 
 module.exports = { buildPartials, FLOW };

@@ -134,7 +134,7 @@ async function runRollup(reportDate) {
       // In-progress week-to-date / month-to-date points for the merged report's flow
       // metrics (kind 'wtd'/'mtd'); empty for stock/ratio reports. Written in the SAME
       // ReportTimeseries scope as this report's series so replaceScope doesn't drop them.
-      const partialRows = await buildPartials(mod.REPORT_NAME);
+      const partialRows = await buildPartials(mod.REPORT_NAME, reportDate);
 
       await writeReportMetrics(reportDate, mod.REPORT_NAME, metrics);
       await writeReportTimeseries(reportDate, mod.REPORT_NAME, [...series, ...fcRows, ...partialRows]);
