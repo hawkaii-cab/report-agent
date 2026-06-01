@@ -3,7 +3,7 @@ require("dotenv").config({
   quiet: true,
 });
 const functions = require("@google-cloud/functions-framework");
-const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd } = require("./reports/lib");
+const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays } = require("./reports/lib");
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
@@ -42,6 +42,24 @@ functions.http("runDailyReport", async (req, res) => {
     let t = Date.now();
     await runRollup(reportDate);
     durations.rollup = Date.now() - t;
+
+    // The merged report's 7-week / 7-month charts read the *Weekly / *Monthly rollup tables,
+    // which the daily rollup doesn't touch. With no separate weekly/monthly trigger, refresh
+    // them here on period boundaries (and only then), so a single daily trigger keeps all three
+    // horizons fresh. reportDate IS the week-ending Sunday / month-end the rollups expect.
+    const isWeekEnd = new Date(reportDate + "T00:00:00Z").getUTCDay() === 0; // Sunday
+    const isMonthEnd = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
+    if (isWeekEnd) {
+      t = Date.now();
+      await runWeeklyRollup(reportDate);
+      durations.weeklyRollup = Date.now() - t;
+    }
+    if (isMonthEnd) {
+      t = Date.now();
+      await runMonthlyRollup(reportDate);
+      durations.monthlyRollup = Date.now() - t;
+    }
+
     t = Date.now();
     await renderPdf(reportDate, OUT_DIR, MERGED_CFG);
     durations.render = Date.now() - t;
