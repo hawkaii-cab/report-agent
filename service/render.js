@@ -616,6 +616,32 @@ function reportSection(sec, metrics, seriesRows) {
       // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
       const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
+      // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
+      // marketing expense lists), the 3-scope table is just a long column of dashes that
+      // also evicts the charts to a second page. Render a compact two-column TODAY-only
+      // grid instead — drops the dead columns, ~halves the height, keeps the whole section
+      // (table + charts) on one page.
+      const noWkMo = tableRows.every((m) => hz(CFG._wk, m.metricKey) == null && hz(CFG._mo, m.metricKey) == null);
+      if (noWkMo && tableRows.length > 6) {
+        const half = Math.ceil(tableRows.length / 2);
+        const compactCell = (m) => [
+          { text: m.metricLabel, fontSize: 9, color: INK },
+          { text: cell(m.value, m.unit), fontSize: 9, bold: true, color: INK, alignment: "right" },
+        ];
+        const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr(" ", "left"), hdr("TODAY", "right")]];
+        for (let i = 0; i < half; i++) {
+          const r = tableRows[i + half];
+          body.push([...compactCell(tableRows[i]), ...(r ? compactCell(r) : [{ text: "" }, { text: "" }])]);
+        }
+        block.push({
+          table: { widths: ["*", "auto", "*", "auto"], body },
+          layout: {
+            hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+            paddingLeft: (i) => [0, 8, 24, 8][i], paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
+          },
+          margin: [12, 0, 0, 8],
+        });
+      } else {
       block.push({
         table: {
           widths: ["*", "auto", "auto", "auto"],
@@ -657,6 +683,7 @@ function reportSection(sec, metrics, seriesRows) {
         );
       }
       block.push({ text: note, fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8] });
+      }
       }
     } else {
     block.push({
