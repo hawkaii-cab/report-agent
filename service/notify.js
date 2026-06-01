@@ -1,11 +1,14 @@
-// WhatsApp delivery of the rendered daily PDF, via Interakt's PublicAPI campaign.
-// Pipeline:  out/report-<date>.pdf → GCS (7-day signed URL) → Interakt template POST.
+// WhatsApp delivery of a rendered report PDF, via Interakt's PublicAPI campaign.
+// Pipeline:  out/<prefix>-<date>.pdf → GCS (7-day signed URL) → Interakt template POST.
+// `notify(date, outDir, type)` selects a grain — 'daily' (default) or 'weekly'.
 //
 // Env:
 //   WHATSAPP_NOTIFY=true                   gate; without it the script is a no-op
 //   INTERAKT_API_KEY=…                     Interakt PublicAPI key (Developer Settings)
-//   WHATSAPP_RECIPIENTS=+91…,+91…          comma-separated phone numbers
-//   WHATSAPP_TEMPLATE_NAME=daily_business_report   (default)
+//   WHATSAPP_RECIPIENTS=+91…,+91…          daily recipients (default: built-in list)
+//   WHATSAPP_RECIPIENTS_WEEKLY=+91…,+91…   weekly recipients (default: built-in list)
+//   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily template (default)
+//   WHATSAPP_TEMPLATE_NAME_WEEKLY=weekly_report    weekly template (default)
 //   WHATSAPP_TEMPLATE_LANG=en              (default)
 //   WHATSAPP_GCS_BUCKET=cabswale-reports   (default; bucket must pre-exist)
 //   REPORT_DATE=YYYY-MM-DD                 (default: yesterdayIST)
@@ -20,14 +23,12 @@ require("dotenv").config({
 });
 const fs = require("fs");
 const { Storage } = require("@google-cloud/storage");
-const { yesterdayIST } = require("../reports/lib");
+const { yesterdayIST, weekStartMonday, formatWeekRange, lastCompleteWeekEnd } = require("../reports/lib");
 
 const PROJECT_ID = "bwi-cabswalle";
 const KEY_FILE = path.join(__dirname, "..", "partnersdb-service-account.json");
 const INTERAKT_URL = "https://api.interakt.ai/v1/public/message/";
 
-const TEMPLATE_NAME =
-  process.env.WHATSAPP_TEMPLATE_NAME || "daily_business_report";
 const TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || "en";
 // Reuses the existing cabswale Firebase Storage bucket (same project as BigQuery — a
 // Firebase bucket is just a GCS bucket under the hood). PDFs land under `reports/`.
@@ -56,11 +57,54 @@ function fmtDateForTemplate(dateStr) {
   return `${day} ${month}, ${d.getUTCFullYear()}`;
 }
 
-async function uploadPdfToGcs(localPath, dateStr) {
+// Default recipient list (the executive audience), shared by both grains unless an
+// env override is set. India-only numbers (see splitPhone).
+const DEFAULT_RECIPIENTS = [
+  "+919083346516",
+  "+919971121413",
+  "+919368215106",
+  "+919811978533",
+  "+919837853929",
+  "+919911961979",
+  "+919064983473",
+  "+917086925798",
+  "+919582104311",
+  "+919997751340",
+  "+918882511472",
+];
+
+function parseRecipients(csv) {
+  if (!csv) return DEFAULT_RECIPIENTS;
+  const list = csv.split(",").map((s) => s.trim()).filter(Boolean);
+  return list.length ? list : DEFAULT_RECIPIENTS;
+}
+
+// Per-grain delivery config. `dateStr` is the report's IST date — the day for daily,
+// the week-ending Sunday for weekly. Each grain owns its filename prefix, Interakt
+// template, document filename, body-variable values, and recipient list.
+const GRAINS = {
+  daily: {
+    filePrefix: "report",
+    templateName: process.env.WHATSAPP_TEMPLATE_NAME || "daily_business_report",
+    fileLabel: (d) => `cabswale-report-${d}.pdf`,
+    bodyValues: (d) => [fmtDateForTemplate(d)],
+    recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS),
+  },
+  weekly: {
+    filePrefix: "report-weekly",
+    templateName: process.env.WHATSAPP_TEMPLATE_NAME_WEEKLY || "weekly_report",
+    fileLabel: (d) => `cabswale-weekly-report-${d}.pdf`,
+    // {{1}} = "Week of 18–24 May 2026" (weekStart is the Monday of the week ending d).
+    bodyValues: (d) => [formatWeekRange(weekStartMonday(d), d)],
+    recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS_WEEKLY),
+  },
+};
+
+async function uploadPdfToGcs(localPath, dateStr, grain) {
   const storageOpts = { projectId: PROJECT_ID };
   if (fs.existsSync(KEY_FILE)) storageOpts.keyFilename = KEY_FILE;
   const storage = new Storage(storageOpts);
-  const objectName = `${OBJECT_PREFIX}report-${dateStr}.pdf`;
+  const objectName = `${OBJECT_PREFIX}${grain.filePrefix}-${dateStr}.pdf`;
   const file = storage.bucket(BUCKET).file(objectName);
   await file.save(fs.readFileSync(localPath), {
     contentType: "application/pdf",
@@ -76,7 +120,7 @@ async function uploadPdfToGcs(localPath, dateStr) {
   return url;
 }
 
-async function sendOne(recipient, pdfUrl, dateStr) {
+async function sendOne(recipient, pdfUrl, dateStr, grain) {
   // The Interakt dashboard key is already a base64-encoded HTTP Basic value
   // (decode it and it ends with ':' — the empty-password marker). Pass it as-is;
   // re-encoding (as cabswale-customers/whatsapp.js does) yields a 401 on this key.
@@ -90,11 +134,11 @@ async function sendOne(recipient, pdfUrl, dateStr) {
     }),
     type: "Template",
     template: {
-      name: TEMPLATE_NAME,
+      name: grain.templateName,
       languageCode: TEMPLATE_LANG,
       headerValues: [pdfUrl],
-      fileName: `cabswale-report-${dateStr}.pdf`,
-      bodyValues: [fmtDateForTemplate(dateStr)],
+      fileName: grain.fileLabel(dateStr),
+      bodyValues: grain.bodyValues(dateStr),
     },
   };
   const res = await fetch(INTERAKT_URL, {
@@ -110,8 +154,9 @@ async function sendOne(recipient, pdfUrl, dateStr) {
   return text;
 }
 
-async function notify(reportDate, outDir) {
+async function notify(reportDate, outDir, type = "daily") {
   outDir = outDir || path.join(__dirname, "..", "out");
+  const grain = GRAINS[type] || GRAINS.daily;
   if (process.env.WHATSAPP_NOTIFY !== "true") {
     console.log(
       "WhatsApp notify disabled (set WHATSAPP_NOTIFY=true to enable).",
@@ -120,37 +165,24 @@ async function notify(reportDate, outDir) {
   }
   if (!process.env.INTERAKT_API_KEY)
     throw new Error("INTERAKT_API_KEY is not set");
-  const RECIPIENTS = [
-    "+919083346516",
-    "+919971121413",
-    "+919368215106",
-    "+919811978533",
-    "+919837853929",
-    "+919911961979",
-    "+919064983473",
-    "+917086925798",
-    "+919582104311",
-    "+919997751340",
-    "+918882511472",
-  ];
-  const recipients = RECIPIENTS.map(splitPhone);
+  const recipients = grain.recipients().map(splitPhone);
 
-  const pdfPath = path.join(outDir, `report-${reportDate}.pdf`);
+  const pdfPath = path.join(outDir, `${grain.filePrefix}-${reportDate}.pdf`);
   if (!fs.existsSync(pdfPath)) {
-    throw new Error(`no PDF at ${pdfPath} — run \`npm run report:pdf\` first`);
+    throw new Error(`no PDF at ${pdfPath} — render it first`);
   }
 
   console.log(
-    `notify — reportDate ${reportDate} (IST) — ${recipients.length} recipient(s)`,
+    `notify [${type}] — ${reportDate} (IST) — ${recipients.length} recipient(s)`,
   );
-  const pdfUrl = await uploadPdfToGcs(pdfPath, reportDate);
+  const pdfUrl = await uploadPdfToGcs(pdfPath, reportDate, grain);
 
   let ok = 0,
     failed = 0;
   for (const r of recipients) {
     const tag = `${r.countryCode}${r.phoneNumber}`;
     try {
-      await sendOne(r, pdfUrl, reportDate);
+      await sendOne(r, pdfUrl, reportDate, grain);
       console.log(`  ✓ ${tag} sent`);
       ok++;
     } catch (e) {
@@ -163,8 +195,11 @@ async function notify(reportDate, outDir) {
 }
 
 async function main() {
-  const reportDate = process.env.REPORT_DATE || yesterdayIST();
-  const { failed } = await notify(reportDate);
+  // REPORT_TYPE=weekly to test the weekly send (date snaps to the week-ending Sunday).
+  const type = process.env.REPORT_TYPE || "daily";
+  const base = process.env.REPORT_DATE || yesterdayIST();
+  const reportDate = type === "weekly" ? lastCompleteWeekEnd(base) : base;
+  const { failed } = await notify(reportDate, undefined, type);
   if (failed) process.exit(1);
 }
 
