@@ -417,24 +417,30 @@ function reportSection(sec, metrics, seriesRows) {
   }
 
   const block = [];
-  // each section owns a page — heading carries the section accent colour
-  block.push({
-    columns: [
-      {
-        canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }],
-        width: 4,
-      },
-      {
-        text: (CFG.sectionTitle[sec.name] || {}).title || sec.title,
-        fontSize: 14,
-        bold: true,
-        color: INK,
-        margin: [8, 0, 0, 0],
-      },
-    ],
-    id: `pb-sec-${sec.name}`,
-    margin: [0, 0, 0, 10],
-  });
+  const secTitle = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
+  if (CFG.mergedHorizons) {
+    // Full-width colour band naming the metric — fences each section off and makes every
+    // page self-identifying (the metric's colour carries through its charts below).
+    block.push({
+      table: { widths: ["*"], body: [[
+        { text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5 },
+      ]] },
+      layout: "noBorders",
+      id: `pb-sec-${sec.name}`,
+      margin: [0, 0, 0, 8],
+    });
+  } else {
+    // each section owns a page — heading carries the section accent colour
+    block.push({
+      columns: [
+        { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }], width: 4 },
+        { text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0] },
+      ],
+      id: `pb-sec-${sec.name}`,
+      margin: [0, 0, 0, 10],
+    });
+  }
 
   // Optional axis clarifier (e.g. weekly: "each point = week ending Sunday").
   if (CFG.chartCaption) {
@@ -481,6 +487,37 @@ function reportSection(sec, metrics, seriesRows) {
 
   // Breakdown table.
   if (breakdown.length && sec.name !== 'suvidha') {
+    if (CFG.mergedHorizons) {
+      // 3 scopes per sub-metric: Today (latest day) · This week (week-to-date) · This month
+      // (month-to-date). Week/month read the latest complete-period grain value (already
+      // fetched for the charts). Count-type metrics show their current level (see note).
+      const cell = (v, unit) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const hz = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
+      const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+      block.push({
+        table: {
+          widths: ["*", "auto", "auto", "auto"],
+          body: [
+            [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+            ...breakdown.map((m) => [
+              { text: m.metricLabel, fontSize: 10, color: INK },
+              { text: cell(m.value, m.unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
+              { text: cell(hz(CFG._wk, m.metricKey), m.unit), fontSize: 10, color: INK, alignment: "right" },
+              { text: cell(hz(CFG._mo, m.metricKey), m.unit), fontSize: 10, color: INK, alignment: "right" },
+            ]),
+          ],
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+          paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      });
+      block.push({
+        text: "Today = latest day · This week / month = totals to date (count-type metrics — premium / active users, membership — show the current level in all columns).",
+        fontSize: 6.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
+      });
+    } else {
     block.push({
       table: {
         widths: ["*", "auto", "auto"],
@@ -547,9 +584,50 @@ function reportSection(sec, metrics, seriesRows) {
       },
       margin: [12, 0, 0, 8],
     });
+    }
   }
 
-  // Trend chart — stacked composition for breakdown reports, single-series otherwise.
+  // ─── Charts ───
+  const actualDates = [
+    ...new Set(
+      seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
+    ),
+  ].sort();
+
+  // Merged report: one 3-graph block per metric — WEEKLY big on top, then DAILY + MONTHLY
+  // small beneath (kept together, never split). No forecast; weekly & monthly carry the
+  // dashed to-date point. The multi-series detail lives in the breakdown table above.
+  if (CFG.mergedHorizons) {
+    const pk = sec.series || (sec.multiCharts && sec.multiCharts[0] && sec.multiCharts[0].series);
+    const daily = seriesRows
+      .filter((s) => s.seriesKey === pk && (s.kind == null || s.kind === "actual"))
+      .map((s) => ({ pointDate: s.pointDate, value: s.value }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+    const wk = (CFG._wk && CFG._wk[pk]) || [];
+    const mo = (CFG._mo && CFG._mo[pk]) || [];
+    const wtd = CFG._wtd ? CFG._wtd[pk] : undefined;
+    const mtd = CFG._mtd ? CFG._mtd[pk] : undefined;
+    const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: sec.color, characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    block.push({
+      stack: [
+        lab("WEEKLY · last 7 weeks"),
+        { svg: miniTrendChart(wk, { width: 515, height: 165, color: sec.color, xLabelFormatter: formatWeekLabel,
+            partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
+        { columns: [
+          { width: "*", stack: [ lab("DAILY · last 7 days"),
+            { svg: miniTrendChart(daily, { width: 252, height: 118, color: sec.color }), width: 252 } ] },
+          { width: "*", stack: [ lab("MONTHLY · last 7 months"),
+            { svg: miniTrendChart(mo, { width: 252, height: 118, color: sec.color, xLabelFormatter: formatMonthLabel,
+                partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true }), width: 252 } ] },
+        ], columnGap: 10, margin: [0, 6, 0, 0] },
+      ],
+      margin: [12, 4, 0, 0],
+      unbreakable: true,
+    });
+    return block;
+  }
+
+  // ─── Daily standalone report: original per-section charts (with forecast) ───
   const forecastPts = seriesRows
     .filter((s) => s.seriesKey === sec.series && s.kind === "forecast")
     .map((s) => ({
@@ -559,11 +637,6 @@ function reportSection(sec, metrics, seriesRows) {
       high: s.upperBound,
     }))
     .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-  const actualDates = [
-    ...new Set(
-      seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
-    ),
-  ].sort();
 
   if (sec.multiCharts && actualDates.length) {
     // Multi-chart section: one filled-area chart per subseries, labelled at every
@@ -679,40 +752,6 @@ function reportSection(sec, metrics, seriesRows) {
       });
     }
     block.push({ stack: chartStack, unbreakable: true });
-  }
-
-  // Merged report: append the section's primary metric at the two longer horizons —
-  // a 7-week and a 7-month mini-chart, each with a dashed week-/month-to-date point on
-  // flow metrics (stock/ratio metrics have no partial, so just complete periods).
-  if (CFG.mergedHorizons) {
-    const pk = sec.series || (sec.multiCharts && sec.multiCharts[0] && sec.multiCharts[0].series);
-    const wk = (CFG._wk && CFG._wk[pk]) || [];
-    const mo = (CFG._mo && CFG._mo[pk]) || [];
-    if (pk && (wk.length || mo.length)) {
-      const wtd = CFG._wtd ? CFG._wtd[pk] : undefined;
-      const mtd = CFG._mtd ? CFG._mtd[pk] : undefined;
-      const sub = (t) => ({ text: t, fontSize: 8, color: MUTED, margin: [0, 0, 0, 2] });
-      // Heading + the two mini-charts kept together so the label never orphans onto the
-      // previous page when a tall multi-chart section pushes them across a page break.
-      block.push({
-        stack: [
-          { text: "LONGER HORIZONS", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, margin: [12, 12, 0, 4] },
-          { columns: [
-            { width: "*", stack: [
-              sub(wtd != null ? "Last 7 weeks  +  this week (to date)" : "Last 7 weeks"),
-              { svg: miniTrendChart(wk, { width: 250, height: 120, color: sec.color, xLabelFormatter: formatWeekLabel,
-                partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 250 },
-            ] },
-            { width: "*", stack: [
-              sub(mtd != null ? "Last 7 months  +  this month (to date)" : "Last 7 months"),
-              { svg: miniTrendChart(mo, { width: 250, height: 120, color: sec.color, xLabelFormatter: formatMonthLabel,
-                partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true }), width: 250 },
-            ] },
-          ], columnGap: 14, margin: [12, 0, 0, 0] },
-        ],
-        unbreakable: true,
-      });
-    }
   }
 
   return block;
