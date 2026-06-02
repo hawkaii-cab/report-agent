@@ -9,7 +9,7 @@ require("dotenv").config({
 });
 const fs = require("fs");
 const pdfmake = require("pdfmake");
-const { query, yesterdayIST, formatWeekLabel, formatMonthLabel } = require("../reports/lib");
+const { query, yesterdayIST, formatWeekLabel, formatMonthLabel, weekStartMonday, monthStart, addMonths, addDays, pctDelta } = require("../reports/lib");
 const {
   areaChart,
   barChart,
@@ -344,6 +344,37 @@ function prettyDate(dateStr) {
   });
 }
 
+function getPriorMonthMatchingDay(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth(); // 0..11
+  const day = d.getUTCDate();
+  
+  // Shift to previous month
+  const prevDate = new Date(Date.UTC(year, month - 1, 1));
+  const prevYear = prevDate.getUTCFullYear();
+  const prevMonth = prevDate.getUTCMonth();
+  
+  // Find last day of previous month
+  const lastDayOfPrevMonth = new Date(Date.UTC(prevYear, prevMonth + 1, 0)).getUTCDate();
+  
+  const targetDay = Math.min(day, lastDayOfPrevMonth);
+  const targetDateStr = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+  return targetDateStr;
+}
+
+function sumRange(valMap, startStr, endStr) {
+  let sum = 0;
+  let cur = startStr;
+  while (cur <= endStr) {
+    if (valMap[cur] !== undefined) {
+      sum += valMap[cur];
+    }
+    cur = addDays(cur, 1);
+  }
+  return sum;
+}
+
 // --- data ---
 
 async function fetchData(reportDate) {
@@ -378,6 +409,77 @@ async function fetchData(reportDate) {
     CFG._mo = group(mo);
     CFG._wtd = {}; CFG._mtd = {};
     for (const r of partials) (r.kind === "wtd" ? CFG._wtd : CFG._mtd)[r.seriesKey] = Number(r.value) || 0;
+
+    // --- Compute rolling WTD/MTD and prior WTD/MTD for all metric keys ---
+    const start = monthStart(addMonths(reportDate, -1)); // 1st of previous month
+    const history = await query(
+      "SELECT reportName, metricKey, CAST(reportDate AS STRING) AS rDate, value " +
+      "FROM `bwi-cabswalle.reporting.ReportMetrics` " +
+      "WHERE reportDate BETWEEN DATE(@start) AND DATE(@d)",
+      { start, d: reportDate }
+    );
+
+    const historyMap = {};
+    for (const row of history) {
+      const compoundKey = row.reportName + "||" + row.metricKey;
+      if (!historyMap[compoundKey]) historyMap[compoundKey] = [];
+      historyMap[compoundKey].push({ rDate: row.rDate, value: Number(row.value) || 0 });
+    }
+
+    const weekStart = weekStartMonday(reportDate);
+    const monthStartDay = monthStart(reportDate);
+
+    const prevWeekStart = addDays(weekStart, -7);
+    const prevWeekEnd = addDays(reportDate, -7);
+
+    const priorMonthMatchingDay = getPriorMonthMatchingDay(reportDate);
+    const prevMonthStartDay = monthStart(addMonths(reportDate, -1));
+
+    const SNAPSHOT_KEYS = new Set([
+      ...STOCK_KEYS,
+      "driver_ltv",
+      "daily_arpu",
+      "membership_avg_months"
+    ]);
+
+    const progressMap = {};
+    for (const compoundKey of Object.keys(historyMap)) {
+      const valMap = {};
+      for (const point of historyMap[compoundKey]) {
+        valMap[point.rDate] = point.value;
+      }
+      
+      const [reportName, metricKey] = compoundKey.split("||");
+      const isSnapshot = SNAPSHOT_KEYS.has(metricKey);
+      
+      // WTD
+      let wtdVal, priorWtdVal;
+      if (isSnapshot) {
+        wtdVal = valMap[reportDate] !== undefined ? valMap[reportDate] : null;
+        priorWtdVal = valMap[prevWeekEnd] !== undefined ? valMap[prevWeekEnd] : null;
+      } else {
+        wtdVal = sumRange(valMap, weekStart, reportDate);
+        priorWtdVal = sumRange(valMap, prevWeekStart, prevWeekEnd);
+      }
+      
+      // MTD
+      let mtdVal, priorMtdVal;
+      if (isSnapshot) {
+        mtdVal = valMap[reportDate] !== undefined ? valMap[reportDate] : null;
+        priorMtdVal = valMap[priorMonthMatchingDay] !== undefined ? valMap[priorMonthMatchingDay] : null;
+      } else {
+        mtdVal = sumRange(valMap, monthStartDay, reportDate);
+        priorMtdVal = sumRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
+      }
+      
+      progressMap[compoundKey] = {
+        wtd: wtdVal,
+        wtdDelta: pctDelta(wtdVal, priorWtdVal),
+        mtd: mtdVal,
+        mtdDelta: pctDelta(mtdVal, priorMtdVal)
+      };
+    }
+    CFG._progressMap = progressMap;
   }
   return { metrics, series };
 }
@@ -487,7 +589,7 @@ function groupHeading(group) {
 
 // One report section: heading, headline number(s), breakdown table, trend chart.
 // `seriesRows` = every ReportTimeseries row for this report.
-function reportSection(sec, metrics, seriesRows) {
+function reportSection(sec, metrics, seriesRows, reportDate) {
   const rows = metrics.filter((m) => m.reportName === sec.name);
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
@@ -595,17 +697,10 @@ function reportSection(sec, metrics, seriesRows) {
   if (breakdown.length && sec.name !== 'suvidha') {
     if (CFG.mergedHorizons) {
       // 3 scopes per sub-metric: Today (latest day) · This week (week-to-date) · This month
-      // (month-to-date). Week/month read the latest complete-period grain value (already
-      // fetched for the charts). Count-type metrics show their current level (see note).
+      // (month-to-date). Week/month read the rolling to-date values calculated in progressMap.
+      // Count-type metrics show their current level.
       const cell = (v, unit) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
-      const hz = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
-      // % change vs the previous period (last vs second-last point of a grain series).
-      const pctPrev = (idx, key) => {
-        const a = idx && idx[key];
-        if (!a || a.length < 2) return null;
-        const cur = a[a.length - 1].value, prev = a[a.length - 2].value;
-        return prev ? ((cur - prev) / prev) * 100 : null;
-      };
+      const getProgress = (reportName, key) => (CFG._progressMap && CFG._progressMap[reportName + "||" + key]) || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
       // A value + its "from previous" delta, stacked right-aligned.
       const valCell = (v, unit, pct) => {
         const d = deltaText(pct);
@@ -624,7 +719,10 @@ function reportSection(sec, metrics, seriesRows) {
       // also evicts the charts to a second page. Render a compact two-column TODAY-only
       // grid instead — drops the dead columns, ~halves the height, keeps the whole section
       // (table + charts) on one page.
-      const noWkMo = tableRows.every((m) => hz(CFG._wk, m.metricKey) == null && hz(CFG._mo, m.metricKey) == null);
+      const noWkMo = tableRows.every((m) => {
+        const prog = getProgress(sec.name, m.metricKey);
+        return prog.wtd == null && prog.mtd == null;
+      });
       if (noWkMo && tableRows.length > 6) {
         const half = Math.ceil(tableRows.length / 2);
         const compactCell = (m) => [
@@ -650,12 +748,15 @@ function reportSection(sec, metrics, seriesRows) {
           widths: ["*", "auto", "auto", "auto"],
           body: [
             [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
-            ...tableRows.map((m) => [
-              { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
-              valCell(m.value, m.unit, m.pctDelta),
-              valCell(hz(CFG._wk, m.metricKey), m.unit, pctPrev(CFG._wk, m.metricKey)),
-              valCell(hz(CFG._mo, m.metricKey), m.unit, pctPrev(CFG._mo, m.metricKey)),
-            ]),
+            ...tableRows.map((m) => {
+              const prog = getProgress(sec.name, m.metricKey);
+              return [
+                { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+                valCell(m.value, m.unit, m.pctDelta),
+                valCell(prog.wtd, m.unit, prog.wtdDelta),
+                valCell(prog.mtd, m.unit, prog.mtdDelta),
+              ];
+            }),
           ],
         },
         layout: {
@@ -829,6 +930,8 @@ function reportSection(sec, metrics, seriesRows) {
     const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
     const numbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
+      const getProgress = (reportName, k) => (CFG._progressMap && CFG._progressMap[reportName + "||" + k]) || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
+      const prog = getProgress(sec.name, key);
       const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const kpi = (l, v, pct) => { const d = deltaText(pct); return { width: "*", stack: [
         { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
@@ -837,9 +940,22 @@ function reportSection(sec, metrics, seriesRows) {
       ] }; };
       return { columns: [
         kpi("TODAY", m.value, m.pctDelta),
-        kpi("THIS WEEK", lastVal(CFG._wk, key), pctPrev(CFG._wk, key)),
-        kpi("THIS MONTH", lastVal(CFG._mo, key), pctPrev(CFG._mo, key)),
+        kpi("THIS WEEK", prog.wtd, prog.wtdDelta),
+        kpi("THIS MONTH", prog.mtd, prog.mtdDelta),
       ], columnGap: 16, margin: [14, 1, 0, 3] };
+    };
+
+    const todayOnlyNumbersRow = (key, unit) => {
+      const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
+      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const d = deltaText(m.pctDelta);
+      return { columns: [
+        { width: "*", stack: [
+          { text: "TODAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+          { text: cell(m.value), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+          { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
+        ] }
+      ], margin: [14, 1, 0, 3] };
     };
 
     chartList.forEach((cs) => {
@@ -849,33 +965,52 @@ function reportSection(sec, metrics, seriesRows) {
         .filter((s) => s.seriesKey === cs.key && (s.kind == null || s.kind === "actual"))
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-      const wk = (CFG._wk && CFG._wk[cs.key]) || [];
-      const mo = (CFG._mo && CFG._mo[cs.key]) || [];
-      const wtd = CFG._wtd ? CFG._wtd[cs.key] : undefined;
-      const mtd = CFG._mtd ? CFG._mtd[cs.key] : undefined;
-      block.push({
-        stack: [
-          // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
-          blockHeader(cs.label, SERIES_DESC[cs.key]),
-          numbersRow(cs.key, unit),
-          lab("WEEKLY · last 7 weeks"),
-          { svg: miniTrendChart(wk, { width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
-              partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
-          // Horizontal black rule separating the weekly hero from the daily/monthly pair.
-          { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
-          { columns: [
-            { width: 247, stack: [ lab("DAILY · last 7 days"),
-              { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
-            // Vertical black rule between the daily and monthly charts.
-            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
-            { width: 247, stack: [ lab("MONTHLY · last 7 months"),
-              { svg: miniTrendChart(mo, { width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
-                  partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
-          ], columnGap: 9, margin: [0, 0, 0, 0] },
-        ],
-        margin: [12, 2, 0, 0],
-        unbreakable: true,
-      });
+
+      if (sec.name === "active_users") {
+        block.push({
+          stack: [
+            // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+            blockHeader(cs.label, SERIES_DESC[cs.key]),
+            todayOnlyNumbersRow(cs.key, unit),
+            lab("DAILY · last 7 days"),
+            { svg: miniTrendChart(daily, { width: 515, height: 135, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+          ],
+          margin: [12, 2, 0, 0],
+          unbreakable: true,
+        });
+      } else {
+        const wk = (CFG._wk && CFG._wk[cs.key]) || [];
+        const mo = (CFG._mo && CFG._mo[cs.key]) || [];
+        const isWeekComplete = new Date(reportDate + "T00:00:00Z").getUTCDay() === 0; // Sunday
+        const isMonthComplete = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
+        const metricKey = cs.key === "premium_users_daily" ? "premium_users" : cs.key;
+        const prog = (CFG._progressMap && CFG._progressMap[sec.name + "||" + metricKey]) || {};
+        const wtd = !isWeekComplete && prog.wtd !== undefined ? prog.wtd : (CFG._wtd ? CFG._wtd[cs.key] : undefined);
+        const mtd = !isMonthComplete && prog.mtd !== undefined ? prog.mtd : (CFG._mtd ? CFG._mtd[cs.key] : undefined);
+        block.push({
+          stack: [
+            // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+            blockHeader(cs.label, SERIES_DESC[cs.key]),
+            numbersRow(cs.key, unit),
+            lab("WEEKLY · last 7 weeks"),
+            { svg: miniTrendChart(wk, { width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
+                partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
+            // Horizontal black rule separating the weekly hero from the daily/monthly pair.
+            { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+            { columns: [
+              { width: 247, stack: [ lab("DAILY · last 7 days"),
+                { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
+              // Vertical black rule between the daily and monthly charts.
+              { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+              { width: 247, stack: [ lab("MONTHLY · last 7 months"),
+                { svg: miniTrendChart(mo, { width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
+                    partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
+            ], columnGap: 9, margin: [0, 0, 0, 0] },
+          ],
+          margin: [12, 2, 0, 0],
+          unbreakable: true,
+        });
+      }
     });
     return block;
   }
@@ -1192,7 +1327,7 @@ function buildDoc({ metrics, series }, reportDate) {
   // one block per report section
   for (const sec of SECTIONS) {
     const rows = series.filter((s) => s.reportName === sec.name);
-    content.push(...reportSection(sec, metrics, rows));
+    content.push(...reportSection(sec, metrics, rows, reportDate));
   }
 
 

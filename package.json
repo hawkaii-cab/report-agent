@@ -15,7 +15,7 @@
     "report:weekly:run": "node reports/run-weekly.js",
     "report:weekly:pdf": "node service/render-weekly.js",
     "report:monthly:run": "node reports/run-monthly.js",
-    "report:merged:pdf": "MERGED=true node service/render.js",
+    "report:merged:pdf": "cross-env MERGED=true node service/render.js",
     "deploy": "bash deploy.sh"
   },
   "dependencies": {
@@ -25,5 +25,8 @@
     "dotenv": "^17.4.2",
     "echarts": "^6.0.0",
     "pdfmake": "^0.3.8"
+  },
+  "devDependencies": {
+    "cross-env": "^10.1.0"
   }
 }
