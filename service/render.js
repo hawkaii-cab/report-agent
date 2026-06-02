@@ -712,16 +712,27 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
       // Each charted sub-metric now shows its own numbers in its block, so the top table
       // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
-      const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+      // EXCEPTION: a `components` section (Other Expenses) charts its line-items only as one
+      // stacked composition — no per-item block — so list those items in the table here, else
+      // the section would have no numeric breakdown at all.
+      const tableRows = sec.components
+        ? breakdown.filter((m) => sec.components.includes(m.metricKey))
+        : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
       // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
       // marketing expense lists), the 3-scope table is just a long column of dashes that
       // also evicts the charts to a second page. Render a compact two-column TODAY-only
       // grid instead — drops the dead columns, ~halves the height, keeps the whole section
       // (table + charts) on one page.
+      // "Empty-grain" = these breakdown rows have NO weekly/monthly trend series of their own
+      // (e.g. the per-vendor tech list — only the section total is a weekly/monthly series).
+      // Test the grain tables (CFG._wk/_mo), NOT progressMap: progressMap sums each row's daily
+      // ReportMetrics history, so it yields 0 (not null) for these and would wrongly force the
+      // full 3-scope table — a 15-row column of dashes that evicts the charts to a 2nd page.
       const noWkMo = tableRows.every((m) => {
-        const prog = getProgress(sec.name, m.metricKey);
-        return prog.wtd == null && prog.mtd == null;
+        const w = CFG._wk && CFG._wk[m.metricKey];
+        const mo = CFG._mo && CFG._mo[m.metricKey];
+        return (!w || !w.length) && (!mo || !mo.length);
       });
       if (noWkMo && tableRows.length > 6) {
         const half = Math.ceil(tableRows.length / 2);
