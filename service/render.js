@@ -20,7 +20,10 @@ const {
 } = require("./charts");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
-const FONT_DIR = "/usr/share/fonts/truetype/ubuntu";
+// Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
+// image has no system Ubuntu fonts, and pointing at /usr/share/fonts there crashes render
+// with ENOENT. The bundled bytes are the same files used locally, so output is identical.
+const FONT_DIR = path.join(__dirname, "fonts");
 pdfmake.setFonts({
   Ubuntu: {
     normal: path.join(FONT_DIR, "Ubuntu-R.ttf"),
