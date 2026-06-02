@@ -712,7 +712,12 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
       // Each charted sub-metric now shows its own numbers in its block, so the top table
       // only lists breakdowns that have NO chart of their own (nothing is lost, no duplication).
-      const tableRows = breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+      // EXCEPTION: a `components` section (Other Expenses) charts its line-items only as one
+      // stacked composition — no per-item block — so list those items in the table here, else
+      // the section would have no numeric breakdown at all.
+      const tableRows = sec.components
+        ? breakdown.filter((m) => sec.components.includes(m.metricKey))
+        : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
       // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
       // marketing expense lists), the 3-scope table is just a long column of dashes that
