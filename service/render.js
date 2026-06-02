@@ -9,7 +9,7 @@ require("dotenv").config({
 });
 const fs = require("fs");
 const pdfmake = require("pdfmake");
-const { query, yesterdayIST, formatWeekLabel, formatMonthLabel } = require("../reports/lib");
+const { query, yesterdayIST, formatWeekLabel, formatMonthLabel, monthStart, addDays } = require("../reports/lib");
 const {
   areaChart,
   barChart,
@@ -378,6 +378,11 @@ async function fetchData(reportDate) {
     CFG._mo = group(mo);
     CFG._wtd = {}; CFG._mtd = {};
     for (const r of partials) (r.kind === "wtd" ? CFG._wtd : CFG._mtd)[r.seriesKey] = Number(r.value) || 0;
+    // Is the current week/month already complete on the report date? (Sunday / month-end.)
+    // When complete, the last solid weekly/monthly point IS the current period, so the cells
+    // fall back to it; when in-progress and a key has no to-date partial, the cell dashes.
+    CFG._weekComplete = new Date(reportDate + "T00:00:00Z").getUTCDay() === 0;
+    CFG._monthComplete = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
   }
   return { metrics, series };
 }
@@ -606,6 +611,12 @@ function reportSection(sec, metrics, seriesRows) {
         const cur = a[a.length - 1].value, prev = a[a.length - 2].value;
         return prev ? ((cur - prev) / prev) * 100 : null;
       };
+      // THIS WEEK / THIS MONTH = current period TO-DATE (Monday-start / 1st-start), as-of the
+      // report date — wtd/mtd partial when in-progress; the last complete period when done;
+      // "—" when in-progress and the key has no partial (distinct/stock). A partial to-date has
+      // no comparable prior, so its delta is dropped.
+      const toDate = (partial, idx, key, complete) => (partial && partial[key] != null) ? partial[key] : (complete ? hz(idx, key) : null);
+      const toDatePct = (partial, idx, key, complete) => (partial && partial[key] != null) ? null : (complete ? pctPrev(idx, key) : null);
       // A value + its "from previous" delta, stacked right-aligned.
       const valCell = (v, unit, pct) => {
         const d = deltaText(pct);
@@ -653,8 +664,8 @@ function reportSection(sec, metrics, seriesRows) {
             ...tableRows.map((m) => [
               { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
               valCell(m.value, m.unit, m.pctDelta),
-              valCell(hz(CFG._wk, m.metricKey), m.unit, pctPrev(CFG._wk, m.metricKey)),
-              valCell(hz(CFG._mo, m.metricKey), m.unit, pctPrev(CFG._mo, m.metricKey)),
+              valCell(toDate(CFG._wtd, CFG._wk, m.metricKey, CFG._weekComplete), m.unit, toDatePct(CFG._wtd, CFG._wk, m.metricKey, CFG._weekComplete)),
+              valCell(toDate(CFG._mtd, CFG._mo, m.metricKey, CFG._monthComplete), m.unit, toDatePct(CFG._mtd, CFG._mo, m.metricKey, CFG._monthComplete)),
             ]),
           ],
         },
@@ -825,8 +836,18 @@ function reportSection(sec, metrics, seriesRows) {
     if (pIdx > 0) chartList.unshift(chartList.splice(pIdx, 1)[0]);
 
     // Today / This week / This month numbers, shown inside each metric's own block.
+    // THIS WEEK / THIS MONTH = the CURRENT period TO-DATE (week from Monday, month from the
+    // 1st), as-of the report date — from the wtd/mtd partials. When the period is already
+    // complete the partial is suppressed, and the last complete weekly/monthly point IS the
+    // current period, so we fall back to it. A partial to-date has no comparable prior period,
+    // so its delta is dropped (showing the old WoW/MoM delta beside it would be incoherent).
     const lastVal = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
     const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
+    // Current period to-date: the wtd/mtd partial when in-progress; the last complete point
+    // when the period is already done; "—" (null) when in-progress and this key has no partial
+    // (distinct/stock series) — never the stale last-complete value mislabelled as "this".
+    const toDate = (partial, series, key, complete) => (partial && partial[key] != null) ? partial[key] : (complete ? lastVal(series, key) : null);
+    const toDatePct = (partial, series, key, complete) => (partial && partial[key] != null) ? null : (complete ? pctPrev(series, key) : null);
     const numbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
       const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
@@ -837,8 +858,8 @@ function reportSection(sec, metrics, seriesRows) {
       ] }; };
       return { columns: [
         kpi("TODAY", m.value, m.pctDelta),
-        kpi("THIS WEEK", lastVal(CFG._wk, key), pctPrev(CFG._wk, key)),
-        kpi("THIS MONTH", lastVal(CFG._mo, key), pctPrev(CFG._mo, key)),
+        kpi("THIS WEEK", toDate(CFG._wtd, CFG._wk, key, CFG._weekComplete), toDatePct(CFG._wtd, CFG._wk, key, CFG._weekComplete)),
+        kpi("THIS MONTH", toDate(CFG._mtd, CFG._mo, key, CFG._monthComplete), toDatePct(CFG._mtd, CFG._mo, key, CFG._monthComplete)),
       ], columnGap: 16, margin: [14, 1, 0, 3] };
     };
 
