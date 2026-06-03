@@ -349,15 +349,15 @@ function getPriorMonthMatchingDay(dateStr) {
   const year = d.getUTCFullYear();
   const month = d.getUTCMonth(); // 0..11
   const day = d.getUTCDate();
-  
+
   // Shift to previous month
   const prevDate = new Date(Date.UTC(year, month - 1, 1));
   const prevYear = prevDate.getUTCFullYear();
   const prevMonth = prevDate.getUTCMonth();
-  
+
   // Find last day of previous month
   const lastDayOfPrevMonth = new Date(Date.UTC(prevYear, prevMonth + 1, 0)).getUTCDate();
-  
+
   const targetDay = Math.min(day, lastDayOfPrevMonth);
   const targetDateStr = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
   return targetDateStr;
@@ -373,6 +373,20 @@ function sumRange(valMap, startStr, endStr) {
     cur = addDays(cur, 1);
   }
   return sum;
+}
+
+function avgRange(valMap, startStr, endStr) {
+  let sum = 0;
+  let count = 0;
+  let cur = startStr;
+  while (cur <= endStr) {
+    if (valMap[cur] !== undefined) {
+      sum += valMap[cur];
+      count++;
+    }
+    cur = addDays(cur, 1);
+  }
+  return count > 0 ? sum / count : null;
 }
 
 // --- data ---
@@ -448,30 +462,37 @@ async function fetchData(reportDate) {
       for (const point of historyMap[compoundKey]) {
         valMap[point.rDate] = point.value;
       }
-      
+
       const [reportName, metricKey] = compoundKey.split("||");
       const isSnapshot = SNAPSHOT_KEYS.has(metricKey);
-      
+      const isPremiumUsers = metricKey === "premium_users" || metricKey === "premium_users_daily";
+
       // WTD
       let wtdVal, priorWtdVal;
-      if (isSnapshot) {
+      if (isPremiumUsers) {
+        wtdVal = avgRange(valMap, weekStart, reportDate);
+        priorWtdVal = avgRange(valMap, prevWeekStart, prevWeekEnd);
+      } else if (isSnapshot) {
         wtdVal = valMap[reportDate] !== undefined ? valMap[reportDate] : null;
         priorWtdVal = valMap[prevWeekEnd] !== undefined ? valMap[prevWeekEnd] : null;
       } else {
         wtdVal = sumRange(valMap, weekStart, reportDate);
         priorWtdVal = sumRange(valMap, prevWeekStart, prevWeekEnd);
       }
-      
+
       // MTD
       let mtdVal, priorMtdVal;
-      if (isSnapshot) {
+      if (isPremiumUsers) {
+        mtdVal = avgRange(valMap, monthStartDay, reportDate);
+        priorMtdVal = avgRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
+      } else if (isSnapshot) {
         mtdVal = valMap[reportDate] !== undefined ? valMap[reportDate] : null;
         priorMtdVal = valMap[priorMonthMatchingDay] !== undefined ? valMap[priorMonthMatchingDay] : null;
       } else {
         mtdVal = sumRange(valMap, monthStartDay, reportDate);
         priorMtdVal = sumRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
       }
-      
+
       progressMap[compoundKey] = {
         wtd: wtdVal,
         wtdDelta: pctDelta(wtdVal, priorWtdVal),
@@ -506,9 +527,9 @@ function kpiCard(m) {
   const third = m.subtitle != null
     ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
     : (() => {
-        const d = deltaText(m.pctDelta);
-        return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
-      })();
+      const d = deltaText(m.pctDelta);
+      return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
+    })();
   return {
     stack: [
       {
@@ -565,10 +586,10 @@ function pageHeading(kicker, title, subtitle, id) {
     },
     {
       canvas: [
-        { type: "rect", x: 0,   y: 0, w: 110, h: 5, color: INDIGO },
-        { type: "rect", x: 114, y: 0, w: 70,  h: 5, color: PLUM },
-        { type: "rect", x: 188, y: 0, w: 46,  h: 5, color: CORAL },
-        { type: "rect", x: 238, y: 0, w: 26,  h: 5, color: GOLD },
+        { type: "rect", x: 0, y: 0, w: 110, h: 5, color: INDIGO },
+        { type: "rect", x: 114, y: 0, w: 70, h: 5, color: PLUM },
+        { type: "rect", x: 188, y: 0, w: 46, h: 5, color: CORAL },
+        { type: "rect", x: 238, y: 0, w: 26, h: 5, color: GOLD },
       ],
       margin: [0, 0, 0, 8],
     },
@@ -580,8 +601,10 @@ function groupHeading(group) {
   return {
     columns: [
       { width: 13, canvas: [{ type: "rect", x: 0, y: 1, w: 9, h: 9, color: group.color || BRAND }] },
-      { width: "*", text: group.title.toUpperCase(), fontSize: 10, bold: true,
-        color: group.color || BRAND, characterSpacing: 0.6 },
+      {
+        width: "*", text: group.title.toUpperCase(), fontSize: 10, bold: true,
+        color: group.color || BRAND, characterSpacing: 0.6
+      },
     ],
     margin: [0, 8, 0, 5],
   };
@@ -620,10 +643,14 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     // Full-width colour band naming the metric — fences each section off and makes every
     // page self-identifying (the metric's colour carries through its charts below).
     block.push({
-      table: { widths: ["*"], body: [[
-        { text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
-          fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5 },
-      ]] },
+      table: {
+        widths: ["*"], body: [[
+          {
+            text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
+            fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5
+          },
+        ]]
+      },
       layout: "noBorders",
       id: `pb-sec-${sec.name}`,
       margin: [0, 0, 0, 8],
@@ -661,36 +688,36 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     ? headline.filter((m) => !chartedKeys.includes(m.metricKey))
     : headline;
   if (headlineToShow.length) {
-  block.push({
-    columns: headlineToShow.map((m) => {
-      const d = deltaText(m.pctDelta);
-      // const r = rangeText(m);
-      const lines = [
-        { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
-      ];
-      if (sec.name === 'suvidha') {
-        const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
-        if (gross && gross.metricKey !== m.metricKey) lines.push({
-          text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
-          fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
-        });
-      }
-      lines.push(
-        { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
-        { text: d.text, fontSize: 9, color: d.color },
-      );
-      // if (r)
-      //   lines.push({
-      //     text: r.text,
-      //     fontSize: 9,
-      //     color: r.color,
-      //     margin: [0, 1, 0, 0],
-      //   });
-      return { stack: lines };
-    }),
-    columnGap: 24,
-    margin: [12, 0, 0, 8],
-  });
+    block.push({
+      columns: headlineToShow.map((m) => {
+        const d = deltaText(m.pctDelta);
+        // const r = rangeText(m);
+        const lines = [
+          { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
+        ];
+        if (sec.name === 'suvidha') {
+          const gross = byKey[m.metricKey.replace('_revenue', '_gross')];
+          if (gross && gross.metricKey !== m.metricKey) lines.push({
+            text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
+            fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
+          });
+        }
+        lines.push(
+          { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
+          { text: d.text, fontSize: 9, color: d.color },
+        );
+        // if (r)
+        //   lines.push({
+        //     text: r.text,
+        //     fontSize: 9,
+        //     color: r.color,
+        //     margin: [0, 1, 0, 0],
+        //   });
+        return { stack: lines };
+      }),
+      columnGap: 24,
+      margin: [12, 0, 0, 8],
+    });
   }
 
   // Breakdown table.
@@ -704,10 +731,12 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // A value + its "from previous" delta, stacked right-aligned.
       const valCell = (v, unit, pct) => {
         const d = deltaText(pct);
-        return { stack: [
-          { text: cell(v, unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
-          { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 6.5, color: d.color, alignment: "right" },
-        ] };
+        return {
+          stack: [
+            { text: cell(v, unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
+            { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 6.5, color: d.color, alignment: "right" },
+          ]
+        };
       };
       const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
       // Each charted sub-metric now shows its own numbers in its block, so the top table
@@ -719,154 +748,154 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         ? breakdown.filter((m) => sec.components.includes(m.metricKey))
         : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
-      // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
-      // marketing expense lists), the 3-scope table is just a long column of dashes that
-      // also evicts the charts to a second page. Render a compact two-column TODAY-only
-      // grid instead — drops the dead columns, ~halves the height, keeps the whole section
-      // (table + charts) on one page.
-      // "Empty-grain" = these breakdown rows have NO weekly/monthly trend series of their own
-      // (e.g. the per-vendor tech list — only the section total is a weekly/monthly series).
-      // Test the grain tables (CFG._wk/_mo), NOT progressMap: progressMap sums each row's daily
-      // ReportMetrics history, so it yields 0 (not null) for these and would wrongly force the
-      // full 3-scope table — a 15-row column of dashes that evicts the charts to a 2nd page.
-      const noWkMo = tableRows.every((m) => {
-        const w = CFG._wk && CFG._wk[m.metricKey];
-        const mo = CFG._mo && CFG._mo[m.metricKey];
-        return (!w || !w.length) && (!mo || !mo.length);
-      });
-      if (noWkMo && tableRows.length > 6) {
-        const half = Math.ceil(tableRows.length / 2);
-        const compactCell = (m) => [
-          { text: m.metricLabel, fontSize: 9, color: INK },
-          { text: cell(m.value, m.unit), fontSize: 9, bold: true, color: INK, alignment: "right" },
-        ];
-        const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr(" ", "left"), hdr("TODAY", "right")]];
-        for (let i = 0; i < half; i++) {
-          const r = tableRows[i + half];
-          body.push([...compactCell(tableRows[i]), ...(r ? compactCell(r) : [{ text: "" }, { text: "" }])]);
-        }
-        block.push({
-          table: { widths: ["*", "auto", "*", "auto"], body },
-          layout: {
-            hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
-            paddingLeft: (i) => [0, 8, 24, 8][i], paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
-          },
-          margin: [12, 0, 0, 8],
+        // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
+        // marketing expense lists), the 3-scope table is just a long column of dashes that
+        // also evicts the charts to a second page. Render a compact two-column TODAY-only
+        // grid instead — drops the dead columns, ~halves the height, keeps the whole section
+        // (table + charts) on one page.
+        // "Empty-grain" = these breakdown rows have NO weekly/monthly trend series of their own
+        // (e.g. the per-vendor tech list — only the section total is a weekly/monthly series).
+        // Test the grain tables (CFG._wk/_mo), NOT progressMap: progressMap sums each row's daily
+        // ReportMetrics history, so it yields 0 (not null) for these and would wrongly force the
+        // full 3-scope table — a 15-row column of dashes that evicts the charts to a 2nd page.
+        const noWkMo = tableRows.every((m) => {
+          const w = CFG._wk && CFG._wk[m.metricKey];
+          const mo = CFG._mo && CFG._mo[m.metricKey];
+          return (!w || !w.length) && (!mo || !mo.length);
         });
-      } else {
+        if (noWkMo && tableRows.length > 6) {
+          const half = Math.ceil(tableRows.length / 2);
+          const compactCell = (m) => [
+            { text: m.metricLabel, fontSize: 9, color: INK },
+            { text: cell(m.value, m.unit), fontSize: 9, bold: true, color: INK, alignment: "right" },
+          ];
+          const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr(" ", "left"), hdr("TODAY", "right")]];
+          for (let i = 0; i < half; i++) {
+            const r = tableRows[i + half];
+            body.push([...compactCell(tableRows[i]), ...(r ? compactCell(r) : [{ text: "" }, { text: "" }])]);
+          }
+          block.push({
+            table: { widths: ["*", "auto", "*", "auto"], body },
+            layout: {
+              hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+              paddingLeft: (i) => [0, 8, 24, 8][i], paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
+            },
+            margin: [12, 0, 0, 8],
+          });
+        } else {
+          block.push({
+            table: {
+              widths: ["*", "auto", "auto", "auto"],
+              body: [
+                [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+                ...tableRows.map((m) => {
+                  const prog = getProgress(sec.name, m.metricKey);
+                  return [
+                    { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+                    valCell(m.value, m.unit, m.pctDelta),
+                    valCell(prog.wtd, m.unit, prog.wtdDelta),
+                    valCell(prog.mtd, m.unit, prog.mtdDelta),
+                  ];
+                }),
+              ],
+            },
+            layout: {
+              hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+              paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+            },
+            margin: [12, 0, 0, 3],
+          });
+          const note = [
+            { text: "How to read.  ", bold: true, color: INK },
+            { text: "TODAY", bold: true, color: INK }, " is the latest single day.  ",
+            { text: "THIS WEEK", bold: true, color: INK }, " and ",
+            { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
+            { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
+          ];
+          // Exception note only where it applies: this section's table actually lists a
+          // stock metric (a live count, not a flow). Name the metric(s) so it's concrete.
+          const stockRows = tableRows.filter((m) => STOCK_KEYS.has(m.metricKey));
+          if (stockRows.length) {
+            const names = stockRows.map((m) => m.metricLabel).join(" and ");
+            note.push(
+              "\n",
+              { text: "Note: ", bold: true, color: INK },
+              `${names} ${stockRows.length > 1 ? "are live counts" : "is a live count"}, not a running total — `,
+              { text: "TODAY", bold: true, color: INK }, ", ",
+              { text: "THIS WEEK", bold: true, color: INK }, " and ",
+              { text: "THIS MONTH", bold: true, color: INK }, " all show the current level.",
+            );
+          }
+          block.push({ text: note, fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8] });
+        }
+      }
+    } else {
       block.push({
         table: {
-          widths: ["*", "auto", "auto", "auto"],
+          widths: ["*", "auto", "auto"],
           body: [
-            [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
-            ...tableRows.map((m) => {
-              const prog = getProgress(sec.name, m.metricKey);
+            [
+              {
+                text: sec.breakdownLabel || "BREAKDOWN",
+                fontSize: 9,
+                bold: true,
+                color: INK,
+                characterSpacing: 0.4,
+                border: [false, false, false, true],
+              },
+              {
+                text: "VALUE",
+                fontSize: 9,
+                bold: true,
+                color: INK,
+                characterSpacing: 0.4,
+                alignment: "right",
+                border: [false, false, false, true],
+              },
+              {
+                text: "Δ vs PREV",
+                fontSize: 9,
+                bold: true,
+                color: INK,
+                characterSpacing: 0.4,
+                alignment: "right",
+                border: [false, false, false, true],
+              },
+            ],
+            ...breakdown.map((m) => {
+              const d = deltaText(m.pctDelta);
               return [
-                { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
-                valCell(m.value, m.unit, m.pctDelta),
-                valCell(prog.wtd, m.unit, prog.wtdDelta),
-                valCell(prog.mtd, m.unit, prog.mtdDelta),
+                { text: m.metricLabel, fontSize: 11, color: INK },
+                {
+                  text: fmtValue(m.value, m.unit),
+                  fontSize: 11,
+                  bold: true,
+                  color: INK,
+                  alignment: "right",
+                },
+                {
+                  text: d.text.replace(" " + CFG.deltaSuffix, ""),
+                  fontSize: 11,
+                  bold: true,
+                  color: d.color,
+                  alignment: "right",
+                },
               ];
             }),
           ],
         },
         layout: {
-          hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
-          paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => "#1f2937",
+          // gap before the value/delta columns so right-aligned headers don't touch
+          paddingLeft: (i) => (i === 0 ? 0 : 16),
+          paddingRight: () => 0,
+          paddingTop: () => 5,
+          paddingBottom: () => 5,
         },
-        margin: [12, 0, 0, 3],
+        margin: [12, 0, 0, 8],
       });
-      const note = [
-        { text: "How to read.  ", bold: true, color: INK },
-        { text: "TODAY", bold: true, color: INK }, " is the latest single day.  ",
-        { text: "THIS WEEK", bold: true, color: INK }, " and ",
-        { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
-        { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
-      ];
-      // Exception note only where it applies: this section's table actually lists a
-      // stock metric (a live count, not a flow). Name the metric(s) so it's concrete.
-      const stockRows = tableRows.filter((m) => STOCK_KEYS.has(m.metricKey));
-      if (stockRows.length) {
-        const names = stockRows.map((m) => m.metricLabel).join(" and ");
-        note.push(
-          "\n",
-          { text: "Note: ", bold: true, color: INK },
-          `${names} ${stockRows.length > 1 ? "are live counts" : "is a live count"}, not a running total — `,
-          { text: "TODAY", bold: true, color: INK }, ", ",
-          { text: "THIS WEEK", bold: true, color: INK }, " and ",
-          { text: "THIS MONTH", bold: true, color: INK }, " all show the current level.",
-        );
-      }
-      block.push({ text: note, fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8] });
-      }
-      }
-    } else {
-    block.push({
-      table: {
-        widths: ["*", "auto", "auto"],
-        body: [
-          [
-            {
-              text: sec.breakdownLabel || "BREAKDOWN",
-              fontSize: 9,
-              bold: true,
-              color: INK,
-              characterSpacing: 0.4,
-              border: [false, false, false, true],
-            },
-            {
-              text: "VALUE",
-              fontSize: 9,
-              bold: true,
-              color: INK,
-              characterSpacing: 0.4,
-              alignment: "right",
-              border: [false, false, false, true],
-            },
-            {
-              text: "Δ vs PREV",
-              fontSize: 9,
-              bold: true,
-              color: INK,
-              characterSpacing: 0.4,
-              alignment: "right",
-              border: [false, false, false, true],
-            },
-          ],
-          ...breakdown.map((m) => {
-            const d = deltaText(m.pctDelta);
-            return [
-              { text: m.metricLabel, fontSize: 11, color: INK },
-              {
-                text: fmtValue(m.value, m.unit),
-                fontSize: 11,
-                bold: true,
-                color: INK,
-                alignment: "right",
-              },
-              {
-                text: d.text.replace(" " + CFG.deltaSuffix, ""),
-                fontSize: 11,
-                bold: true,
-                color: d.color,
-                alignment: "right",
-              },
-            ];
-          }),
-        ],
-      },
-      layout: {
-        hLineWidth: (i) => (i === 1 ? 1.2 : 0),
-        vLineWidth: () => 0,
-        hLineColor: () => "#1f2937",
-        // gap before the value/delta columns so right-aligned headers don't touch
-        paddingLeft: (i) => (i === 0 ? 0 : 16),
-        paddingRight: () => 0,
-        paddingTop: () => 5,
-        paddingBottom: () => 5,
-      },
-      margin: [12, 0, 0, 8],
-    });
     }
   }
 
@@ -890,10 +919,12 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const blockHeader = (label, desc) => ({
       columns: [
         { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-        { width: "*", margin: [9, 0, 0, 0], stack: [
-          { text: label, fontSize: 12.5, bold: true, color: INK },
-          { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-        ] },
+        {
+          width: "*", margin: [9, 0, 0, 0], stack: [
+            { text: label, fontSize: 12.5, bold: true, color: INK },
+            { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+          ]
+        },
       ],
       margin: [0, 5, 0, 3],
     });
@@ -917,11 +948,13 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           lab("WEEKLY · last 7 weeks"),
           { svg: stackedAreaChart(wDates, cArr(CFG._wk, wDates), [], { width: 515, height: 150, xLabelFormatter: formatWeekLabel }), width: 515 },
           { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
-          { columns: [
-            { width: 247, stack: [ lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 125, showLegend: false }), width: 247 } ] },
-            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 138, lineWidth: 1, lineColor: "#000" }] },
-            { width: 247, stack: [ lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 125, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 } ] },
-          ], columnGap: 9, margin: [0, 0, 0, 0] },
+          {
+            columns: [
+              { width: 247, stack: [lab("DAILY · last 7 days"), { svg: stackedAreaChart(dDates, dComps, [], { width: 247, height: 125, showLegend: false }), width: 247 }] },
+              { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 138, lineWidth: 1, lineColor: "#000" }] },
+              { width: 247, stack: [lab("MONTHLY · last 7 months"), { svg: stackedAreaChart(mDates, cArr(CFG._mo, mDates), [], { width: 247, height: 125, showLegend: false, denseX: true, xLabelFormatter: formatMonthLabel }), width: 247 }] },
+            ], columnGap: 9, margin: [0, 0, 0, 0]
+          },
         ],
         margin: [12, 2, 0, 0],
         unbreakable: true,
@@ -944,29 +977,39 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       const getProgress = (reportName, k) => (CFG._progressMap && CFG._progressMap[reportName + "||" + k]) || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
       const prog = getProgress(sec.name, key);
       const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
-      const kpi = (l, v, pct) => { const d = deltaText(pct); return { width: "*", stack: [
-        { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
-        { text: cell(v), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
-        { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
-      ] }; };
-      return { columns: [
-        kpi("TODAY", m.value, m.pctDelta),
-        kpi("THIS WEEK", prog.wtd, prog.wtdDelta),
-        kpi("THIS MONTH", prog.mtd, prog.mtdDelta),
-      ], columnGap: 16, margin: [14, 1, 0, 3] };
+      const kpi = (l, v, pct) => {
+        const d = deltaText(pct); return {
+          width: "*", stack: [
+            { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+            { text: cell(v), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+            { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
+          ]
+        };
+      };
+      return {
+        columns: [
+          kpi("TODAY", m.value, m.pctDelta),
+          kpi("THIS WEEK", prog.wtd, prog.wtdDelta),
+          kpi("THIS MONTH", prog.mtd, prog.mtdDelta),
+        ], columnGap: 16, margin: [14, 1, 0, 3]
+      };
     };
 
     const todayOnlyNumbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
       const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const d = deltaText(m.pctDelta);
-      return { columns: [
-        { width: "*", stack: [
-          { text: "TODAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
-          { text: cell(m.value), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
-          { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
-        ] }
-      ], margin: [14, 1, 0, 3] };
+      return {
+        columns: [
+          {
+            width: "*", stack: [
+              { text: "TODAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+              { text: cell(m.value), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+              { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
+            ]
+          }
+        ], margin: [14, 1, 0, 3]
+      };
     };
 
     chartList.forEach((cs) => {
@@ -1002,21 +1045,35 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
             blockHeader(cs.label, SERIES_DESC[cs.key]),
-            numbersRow(cs.key, unit),
+            numbersRow(metricKey, unit),
             lab("WEEKLY · last 7 weeks"),
-            { svg: miniTrendChart(wk, { width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
-                partial: wtd != null ? { value: wtd, label: "now" } : null }), width: 515 },
+            {
+              svg: miniTrendChart(wk, {
+                width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
+                partial: wtd != null ? { value: wtd, label: "now" } : null
+              }), width: 515
+            },
             // Horizontal black rule separating the weekly hero from the daily/monthly pair.
             { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
-            { columns: [
-              { width: 247, stack: [ lab("DAILY · last 7 days"),
-                { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
-              // Vertical black rule between the daily and monthly charts.
-              { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
-              { width: 247, stack: [ lab("MONTHLY · last 7 months"),
-                { svg: miniTrendChart(mo, { width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
-                    partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 } ] },
-            ], columnGap: 9, margin: [0, 0, 0, 0] },
+            {
+              columns: [
+                {
+                  width: 247, stack: [lab("DAILY · last 7 days"),
+                  { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 }]
+                },
+                // Vertical black rule between the daily and monthly charts.
+                { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+                {
+                  width: 247, stack: [lab("MONTHLY · last 7 months"),
+                  {
+                    svg: miniTrendChart(mo, {
+                      width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
+                      partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16
+                    }), width: 247
+                  }]
+                },
+              ], columnGap: 9, margin: [0, 0, 0, 0]
+            },
           ],
           margin: [12, 2, 0, 0],
           unbreakable: true,
@@ -1159,42 +1216,54 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
 // Cover KPI grid, grouped into labelled rows (4 cards each). Each group renders a
 // small accent heading above its row of cards.
 const COVER_KPIS = [
-  { title: "Collections", color: "#2563eb", items: [
-    { key: "total_collection", label: "Total Collection" },
-    { key: "subscription_collection", label: "Subscription Collection" },
-    { key: "wallet_collection", label: "Wallet Collection" },
-    { key: "suvidha_collected", label: "Suvidha Collection (Direct)" },
-  ] },
-  { title: "Revenue", color: "#b45309", items: [
-    { key: "total_revenue", label: "Total Revenue" },
-    { key: "rev_subscription_revenue", label: "Subscription Revenue" },
-    { key: "rev_booking_revenue", label: "Booking Revenue" },
-    { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
-  ] },
-  { title: "Profit & Expenses", color: "#16a34a", items: [
-    { key: "total_profit", label: "Total Profit" },
-    { key: "profit_total_expense", label: "Total Expense" },
-    { key: "total_expense", label: "Marketing Expense" },
-    { key: "total_tech_expense", label: "Tech Expense" },
-  ] },
-  { title: "Wallet", color: "#4f46e5", items: [
-    { key: "wallet_topup", label: "Wallet Recharge" },
-    { key: "wallet_consumption", label: "Wallet Consumption" },
-    { key: "booking_consumption", label: "Wallet Booking Consumption" },
-    { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-  ] },
-  { title: "Suvidha", color: "#ea580c", items: [
-    { key: "suvidha_total_collection", label: "Suvidha Total Collection" },
-    { key: "suvidha_tax", label: "Suvidha Govt Amount" },
-    { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
-    { key: "suvidha_challan_revenue", label: "Challan Revenue" },
-  ] },
-  { title: "Users", color: "#db2777", items: [
-    { key: "onboarded_users", label: "Onboarded Users" },
-    { key: "active_users_7d", label: "Active Users - 7 days" },
-    { key: "active_users_30d", label: "Active Users 30 days" },
-    { key: "total_unique_drivers", label: "Driver Value" },
-  ] },
+  {
+    title: "Collections", color: "#2563eb", items: [
+      { key: "total_collection", label: "Total Collection" },
+      { key: "subscription_collection", label: "Subscription Collection" },
+      { key: "wallet_collection", label: "Wallet Collection" },
+      { key: "suvidha_collected", label: "Suvidha Collection (Direct)" },
+    ]
+  },
+  {
+    title: "Revenue", color: "#b45309", items: [
+      { key: "total_revenue", label: "Total Revenue" },
+      { key: "rev_subscription_revenue", label: "Subscription Revenue" },
+      { key: "rev_booking_revenue", label: "Booking Revenue" },
+      { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
+    ]
+  },
+  {
+    title: "Profit & Expenses", color: "#16a34a", items: [
+      { key: "total_profit", label: "Total Profit" },
+      { key: "profit_total_expense", label: "Total Expense" },
+      { key: "total_expense", label: "Marketing Expense" },
+      { key: "total_tech_expense", label: "Tech Expense" },
+    ]
+  },
+  {
+    title: "Wallet", color: "#4f46e5", items: [
+      { key: "wallet_topup", label: "Wallet Recharge" },
+      { key: "wallet_consumption", label: "Wallet Consumption" },
+      { key: "booking_consumption", label: "Wallet Booking Consumption" },
+      { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+    ]
+  },
+  {
+    title: "Suvidha", color: "#ea580c", items: [
+      { key: "suvidha_total_collection", label: "Suvidha Total Collection" },
+      { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+      { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+      { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+    ]
+  },
+  {
+    title: "Users", color: "#db2777", items: [
+      { key: "onboarded_users", label: "Onboarded Users" },
+      { key: "active_users_7d", label: "Active Users - 7 days" },
+      { key: "active_users_30d", label: "Active Users 30 days" },
+      { key: "total_unique_drivers", label: "Driver Value" },
+    ]
+  },
 ];
 
 // On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
@@ -1285,27 +1354,27 @@ function buildDoc({ metrics, series }, reportDate) {
   // summable money groups are shown (the Users group is day-only and dropped here).
   // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
   if (CFG.includeMonthPage) {
-  const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
-    month: "long", year: "numeric", timeZone: "UTC",
-  });
-  const monthCard = (def, accent) => {
-    if (def.key === null) return emptyCard;
-    const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-    return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
-  };
-  content.push(
-    ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
-  );
-  for (const group of COVER_KPIS) {
-    if (group.title === "Users") continue;
-    content.push({
-      unbreakable: true,
-      stack: [
-        groupHeading(group),
-        kpiGrid(group.items.map((d) => monthCard(d, group.color))),
-      ],
+    const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+      month: "long", year: "numeric", timeZone: "UTC",
     });
-  }
+    const monthCard = (def, accent) => {
+      if (def.key === null) return emptyCard;
+      const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
+      return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
+    };
+    content.push(
+      ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
+    );
+    for (const group of COVER_KPIS) {
+      if (group.title === "Users") continue;
+      content.push({
+        unbreakable: true,
+        stack: [
+          groupHeading(group),
+          kpiGrid(group.items.map((d) => monthCard(d, group.color))),
+        ],
+      });
+    }
   } // end CFG.includeMonthPage
 
   // Year-to-date page — cumulative from 1 Jan through the report date (reportName

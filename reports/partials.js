@@ -34,18 +34,23 @@ function revenueSql(grain) {
 }
 
 const FLOW = {
-  value_drivers:  { key: 'total_unique_drivers',  make: (g) => sql(g, 'value_provided', 'SUM(total_unique_drivers)') },
-  collection:     { key: 'total_collection',      make: (g) => sql(g, 'collection', 'SUM(amount)') },
-  revenue:        { key: 'total_revenue',         make: (g) => revenueSql(g) },
-  profit:         { key: 'total_profit',          make: (g) => sql(g, 'profit', 'SUM(profit)') },
-  consumption:    { key: 'wallet_consumption',    make: (g) => sql(g, 'consumption', 'SUM(amount)', "AND category IN ('booking','suvidha','others')") },
-  subscription:   { key: 'subscription_revenue',  make: (g) => sql(g, 'subscription', 'SUM(revenue)/1.18') },
-  booking:        { key: 'booking_revenue',       make: (g) => sql(g, 'booking', 'SUM(booking_revenue)') },
-  suvidha:        { key: 'suvidha_total_revenue', make: (g) => sql(g, 'suvidha', 'SUM(serviceCharge)/1.18') },
-  expenses:       { key: 'total_expense',         make: (g) => sql(g, 'expense', 'SUM(total_expense)') },
-  tech_expenses:  { key: 'total_tech_expense',    make: (g) => sql(g, 'tech_expense', 'SUM(total_tech_expense)') },
-  other_expenses: { key: 'total_other_expense',   make: (g) => sql(g, 'other_expense', 'SUM(total_other_expense)') },
-  users:          { key: 'onboarded_users',       make: (g) => sql(g, 'users', 'SUM(onboarded_users)') },
+  value_drivers: { key: 'total_unique_drivers', make: (g) => sql(g, 'value_provided', 'SUM(total_unique_drivers)') },
+  collection: { key: 'total_collection', make: (g) => sql(g, 'collection', 'SUM(amount)') },
+  revenue: { key: 'total_revenue', make: (g) => revenueSql(g) },
+  profit: { key: 'total_profit', make: (g) => sql(g, 'profit', 'SUM(profit)') },
+  consumption: { key: 'wallet_consumption', make: (g) => sql(g, 'consumption', 'SUM(amount)', "AND category IN ('booking','suvidha','others')") },
+  subscription: { key: 'subscription_revenue', make: (g) => sql(g, 'subscription', 'SUM(revenue)/1.18') },
+  booking: { key: 'booking_revenue', make: (g) => sql(g, 'booking', 'SUM(booking_revenue)') },
+  suvidha: { key: 'suvidha_total_revenue', make: (g) => sql(g, 'suvidha', 'SUM(serviceCharge)/1.18') },
+  expenses: { key: 'total_expense', make: (g) => sql(g, 'expense', 'SUM(total_expense)') },
+  tech_expenses: {
+    key: 'total_tech_expense',
+    make: (g) => g === 'weekly'
+      ? `SELECT SUM(total_tech_expense) AS v FROM ${DS}v_tech_expense_daily\` WHERE istDate BETWEEN DATE_TRUNC(DATE(@d), WEEK(MONDAY)) AND DATE(@d)`
+      : `SELECT SUM(total_tech_expense) AS v FROM ${DS}v_tech_expense_daily\` WHERE istDate BETWEEN DATE_TRUNC(DATE(@d), MONTH) AND DATE(@d)`
+  },
+  other_expenses: { key: 'total_other_expense', make: (g) => sql(g, 'other_expense', 'SUM(total_other_expense)') },
+  users: { key: 'onboarded_users', make: (g) => sql(g, 'users', 'SUM(onboarded_users)') },
 };
 
 async function scalar(q, params) {

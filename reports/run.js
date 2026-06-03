@@ -92,7 +92,8 @@ async function runRollup(reportDate) {
       // Expected-range grounding — attach the reportDate band to headline metrics
       // whose metricKey matches a forecast series (6 of 7; active_users windows skip).
       for (const m of metrics) {
-        const g = fc.grounding[m.metricKey];
+        const forecastKey = m.metricKey === 'premium_users' ? 'premium_users_daily' : m.metricKey;
+        const g = fc.grounding[forecastKey];
         if (g) {
           m.expectedLow = g.low;
           m.expectedHigh = g.high;
