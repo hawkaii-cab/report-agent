@@ -586,15 +586,60 @@ function kpiCard(m) {
       const d = deltaText(m.pctDelta);
       return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
     })();
+  const isValidatedKpi = [
+    "total_collection",
+    "subscription_collection",
+    "wallet_collection",
+    "suvidha_collected",
+    "rev_subscription_revenue",
+    "profit_total_expense",
+    "total_expense",
+    "total_tech_expense",
+    "wallet_topup",
+    "suvidha_consumption",
+    "driver_value"
+  ].includes(m.metricKey);
+  const labelText = m.metricLabel.toUpperCase();
+  const labelTextElem = isValidatedKpi
+    ? {
+      columns: [
+        { text: labelText, width: "auto" },
+        {
+          width: 8,
+          canvas: [
+            {
+              type: "line",
+              x1: 0, y1: 3,
+              x2: 2, y2: 5,
+              lineWidth: 1.5,
+              lineColor: "#16a34a"
+            },
+            {
+              type: "line",
+              x1: 2, y1: 5,
+              x2: 6, y2: 1,
+              lineWidth: 1.5,
+              lineColor: "#16a34a"
+            }
+          ],
+          margin: [3, 1, 0, 0]
+        }
+      ],
+      fontSize: 7,
+      bold: true,
+      color: m.accent || sectionColor(m.reportName),
+      characterSpacing: 0.4,
+    }
+    : {
+      text: labelText,
+      fontSize: 7,
+      bold: true,
+      color: m.accent || sectionColor(m.reportName),
+      characterSpacing: 0.4,
+    };
   return {
     stack: [
-      {
-        text: m.metricLabel.toUpperCase(),
-        fontSize: 7,
-        bold: true,
-        color: m.accent || sectionColor(m.reportName),
-        characterSpacing: 0.4,
-      },
+      labelTextElem,
       {
         // Month-/year-to-date cards round off to compact notation (₹4.3Cr, ₹98.7L);
         // daily cards keep the exact figure.
