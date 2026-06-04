@@ -142,12 +142,12 @@ let CFG = { ...DEFAULT_CFG };
 const SECTIONS = [
   {
     name: "value_drivers",
-    title: "Value Drivers (Paid)",
+    title: "Paying Drivers",
     series: "total_unique_drivers",
     color: "#0d9488",
-    breakdownLabel: "Value Provided (Paid)",
+    breakdownLabel: "Paying Drivers",
     multiCharts: [
-      { series: "total_unique_drivers", title: "Driver Value" },
+      { series: "total_unique_drivers", title: "Paying Drivers" },
       { series: "unique_customers", title: "Value Customers (Phone Exchanged)" },
     ],
   },
@@ -202,11 +202,11 @@ const SECTIONS = [
   },
   {
     name: "daily_arpu",
-    title: "Daily ARPU",
+    title: "ARPU",
     series: "daily_arpu",
     color: "#be123c",
     chartType: "area-basic",
-    seriesLabel: "Revenue per Daily Paying Driver",
+    seriesLabel: "Revenue per Paying Driver",
   },
   {
     name: "subscription",
@@ -714,6 +714,14 @@ function groupHeading(group) {
 // One report section: heading, headline number(s), breakdown table, trend chart.
 // `seriesRows` = every ReportTimeseries row for this report.
 function reportSection(sec, metrics, seriesRows, reportDate) {
+  metrics = metrics.map((m) => {
+    if (m.reportName === "daily_arpu") {
+      if (m.metricKey === "daily_arpu") return { ...m, metricLabel: "ARPU" };
+      if (m.metricKey === "daily_arpu_revenue") return { ...m, metricLabel: "Revenue" };
+      if (m.metricKey === "daily_arpu_drivers") return { ...m, metricLabel: "Paying Drivers" };
+    }
+    return m;
+  });
   const rows = metrics.filter((m) => m.reportName === sec.name);
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
@@ -847,7 +855,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // the section would have no numeric breakdown at all.
       const tableRows = sec.components
         ? breakdown.filter((m) => sec.components.includes(m.metricKey))
-        : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+        : sec.name === "consumption"
+          ? breakdown
+          : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
         // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
         // marketing expense lists), the 3-scope table is just a long column of dashes that
@@ -870,7 +880,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             { text: m.metricLabel, fontSize: 9, color: INK },
             { text: cell(m.value, m.unit), fontSize: 9, bold: true, color: INK, alignment: "right" },
           ];
-          const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr(" ", "left"), hdr("TODAY", "right")]];
+          const body = [[hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr(" ", "left"), hdr("PREV DAY", "right")]];
           for (let i = 0; i < half; i++) {
             const r = tableRows[i + half];
             body.push([...compactCell(tableRows[i]), ...(r ? compactCell(r) : [{ text: "" }, { text: "" }])]);
@@ -888,7 +898,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             table: {
               widths: ["*", "auto", "auto", "auto"],
               body: [
-                [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("TODAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+                [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
                 ...tableRows.map((m) => {
                   const prog = getProgress(sec.name, m.metricKey);
                   return [
@@ -908,7 +918,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           });
           const note = [
             { text: "How to read.  ", bold: true, color: INK },
-            { text: "TODAY", bold: true, color: INK }, " is the latest single day.  ",
+            { text: "PREV DAY", bold: true, color: INK }, " is the latest single day.  ",
             { text: "THIS WEEK", bold: true, color: INK }, " and ",
             { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
             { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
@@ -922,7 +932,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
               "\n",
               { text: "Note: ", bold: true, color: INK },
               `${names} ${stockRows.length > 1 ? "are live counts" : "is a live count"}, not a running total — `,
-              { text: "TODAY", bold: true, color: INK }, ", ",
+              { text: "PREV DAY", bold: true, color: INK }, ", ",
               { text: "THIS WEEK", bold: true, color: INK }, " and ",
               { text: "THIS MONTH", bold: true, color: INK }, " all show the current level.",
             );
@@ -1089,7 +1099,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       };
       return {
         columns: [
-          kpi("TODAY", m.value, m.pctDelta),
+          kpi("PREV DAY", m.value, m.pctDelta),
           kpi("THIS WEEK", prog.wtd, prog.wtdDelta),
           kpi("THIS MONTH", prog.mtd, prog.mtdDelta),
         ], columnGap: 16, margin: [14, 1, 0, 3]
@@ -1104,7 +1114,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         columns: [
           {
             width: "*", stack: [
-              { text: "TODAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+              { text: "PREV DAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
               { text: cell(m.value), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
               { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 7.5, color: d.color },
             ]
@@ -1127,7 +1137,6 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
             blockHeader(cs.label, SERIES_DESC[cs.key]),
             todayOnlyNumbersRow(cs.key, unit),
-            lab("DAILY · last 7 days"),
             { svg: miniTrendChart(daily, { width: 515, height: 135, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
           ],
           margin: [12, 2, 0, 0],
