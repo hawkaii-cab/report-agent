@@ -429,7 +429,8 @@ async function fetchData(reportDate) {
     const history = await query(
       "SELECT reportName, metricKey, CAST(reportDate AS STRING) AS rDate, value " +
       "FROM `bwi-cabswalle.reporting.ReportMetrics` " +
-      "WHERE reportDate BETWEEN DATE(@start) AND DATE(@d)",
+      "WHERE reportDate BETWEEN DATE(@start) AND DATE(@d) " +
+      "AND reportName NOT IN ('tech_expenses', 'expenses', 'other_expenses')",
       { start, d: reportDate }
     );
 
@@ -438,6 +439,61 @@ async function fetchData(reportDate) {
       const compoundKey = row.reportName + "||" + row.metricKey;
       if (!historyMap[compoundKey]) historyMap[compoundKey] = [];
       historyMap[compoundKey].push({ rDate: row.rDate, value: Number(row.value) || 0 });
+    }
+
+    // Live query for Tech Expenses history directly from the daily view
+    const techMapping = require("../reports/tech-expense").MAPPING;
+    const techKeys = ["total_tech_expense", ...Object.keys(techMapping)];
+    const techSelect = techKeys.map(k => k).join(", ");
+    const techHistoryRows = await query(
+      `SELECT CAST(istDate AS STRING) AS rDate, ${techSelect} ` +
+      `FROM \`bwi-cabswalle.reporting.v_tech_expense_daily\` ` +
+      `WHERE istDate BETWEEN DATE(@start) AND DATE(@d)`,
+      { start, d: reportDate }
+    );
+
+    for (const row of techHistoryRows) {
+      for (const key of techKeys) {
+        const compoundKey = "tech_expenses||" + key;
+        if (!historyMap[compoundKey]) historyMap[compoundKey] = [];
+        historyMap[compoundKey].push({ rDate: row.rDate, value: Number(row[key]) || 0 });
+      }
+    }
+
+    // Live query for Marketing Expenses history directly from the daily view
+    const mktKeys = ["total_expense", "google_ads", "influencer"];
+    const mktSelect = mktKeys.join(", ");
+    const mktHistoryRows = await query(
+      `SELECT CAST(istDate AS STRING) AS rDate, ${mktSelect} ` +
+      `FROM \`bwi-cabswalle.reporting.v_expense_daily\` ` +
+      `WHERE istDate BETWEEN DATE(@start) AND DATE(@d)`,
+      { start, d: reportDate }
+    );
+
+    for (const row of mktHistoryRows) {
+      for (const key of mktKeys) {
+        const compoundKey = "expenses||" + key;
+        if (!historyMap[compoundKey]) historyMap[compoundKey] = [];
+        historyMap[compoundKey].push({ rDate: row.rDate, value: Number(row[key]) || 0 });
+      }
+    }
+
+    // Live query for Other Expenses history directly from the daily view
+    const otherKeys = ["total_other_expense", "accounting", "legal", "office_rent", "office_expenses", "tax_vendor"];
+    const otherSelect = otherKeys.join(", ");
+    const otherHistoryRows = await query(
+      `SELECT CAST(istDate AS STRING) AS rDate, ${otherSelect} ` +
+      `FROM \`bwi-cabswalle.reporting.v_other_expense_daily\` ` +
+      `WHERE istDate BETWEEN DATE(@start) AND DATE(@d)`,
+      { start, d: reportDate }
+    );
+
+    for (const row of otherHistoryRows) {
+      for (const key of otherKeys) {
+        const compoundKey = "other_expenses||" + key;
+        if (!historyMap[compoundKey]) historyMap[compoundKey] = [];
+        historyMap[compoundKey].push({ rDate: row.rDate, value: Number(row[key]) || 0 });
+      }
     }
 
     const weekStart = weekStartMonday(reportDate);
@@ -564,7 +620,7 @@ function kpiGrid(cards) {
     const cols = slice.map((c) =>
       c == null
         ? { width: "*", text: "" }
-        : { width: "*", table: { widths: ["*"], body: [[c]] }, layout: NB_CARD_LAYOUT },
+        : { width: "*", table: { widths: ["*"], heights: [48], body: [[c]] }, layout: NB_CARD_LAYOUT },
     );
     rows.push({ columns: cols, columnGap: 9, margin: [0, 0, 0, 9] });
   }

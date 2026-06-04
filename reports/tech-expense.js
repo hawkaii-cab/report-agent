@@ -68,4 +68,4 @@ async function build(reportDate) {
   return { metrics, series };
 }
 
-module.exports = { REPORT_NAME, build };
+module.exports = { REPORT_NAME, build, MAPPING };
