@@ -26,6 +26,8 @@ const REPORTS = [
   require('./consumption'),
   require('./driver-ltv'),
   require('./daily-arpu'),
+  require('./trips'),
+  require('./routes'),
   require('./expense'),
   require('./tech-expense'),
   require('./other-expense'),

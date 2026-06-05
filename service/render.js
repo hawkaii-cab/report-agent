@@ -80,15 +80,13 @@ const SERIES_DESC = {
   old_user_subscription: "Renewal subscription payments",
   booking_revenue: "CabsWale's take from bookings",
   trips_phone_exchange: "Trips where a phone number was exchanged",
+  trips_created: "Total trips created (all types)",
+  trips_confirmed: "Trips where a phone number was exchanged (confirmed)",
+  lead_cost: "Google Ads spend ÷ trips created",
+  trip_cost: "Google Ads spend ÷ trips confirmed",
+  missed_trips: "Missed trips",
+  tried_trips: "Tried trips",
   suvidha_total_revenue: "Suvidha service-charge revenue — taxes + challan",
-  suvidha_taxes_revenue: "Suvidha taxes / RTO service revenue",
-  suvidha_challan_revenue: "Suvidha challan service revenue",
-  total_expense: "Marketing spend",
-  total_tech_expense: "Technology / infrastructure spend",
-  onboarded_users: "New drivers onboarded",
-  premium_users_daily: "Total premium drivers (current count)",
-  active_users_7d: "Drivers active in the last 7 days",
-  active_users_30d: "Drivers active in the last 30 days",
 };
 
 // Stock (point-in-time level) metrics: their week/month value is the *current count*,
@@ -293,6 +291,24 @@ const SECTIONS = [
       { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
       { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
     ],
+  },
+  {
+    name: "trips",
+    title: "Trips Analytics",
+    series: "trips_created",
+    color: "#0d9488",
+    breakdownLabel: "Trips Breakdown",
+    multiCharts: [
+      { series: "trips_created", title: "Trips Created" },
+      { series: "trips_confirmed", title: "Trips Confirmed" },
+      { series: "lead_cost", title: "Lead Cost (Google Ads ÷ Trips Created)" },
+      { series: "trip_cost", title: "Trip Cost (Google Ads ÷ Trips Confirmed)" },
+    ],
+  },
+  {
+    name: "routes",
+    title: "Top 25 Routes",
+    color: "#4f46e5",
   },
 ];
 
@@ -522,10 +538,11 @@ async function fetchData(reportDate) {
       const [reportName, metricKey] = compoundKey.split("||");
       const isSnapshot = SNAPSHOT_KEYS.has(metricKey);
       const isPremiumUsers = metricKey === "premium_users" || metricKey === "premium_users_daily";
+      const isAvgMetric = metricKey === "lead_cost" || metricKey === "trip_cost";
 
       // WTD
       let wtdVal, priorWtdVal;
-      if (isPremiumUsers) {
+      if (isPremiumUsers || isAvgMetric) {
         wtdVal = avgRange(valMap, weekStart, reportDate);
         priorWtdVal = avgRange(valMap, prevWeekStart, prevWeekEnd);
       } else if (isSnapshot) {
@@ -538,7 +555,7 @@ async function fetchData(reportDate) {
 
       // MTD
       let mtdVal, priorMtdVal;
-      if (isPremiumUsers) {
+      if (isPremiumUsers || isAvgMetric) {
         mtdVal = avgRange(valMap, monthStartDay, reportDate);
         priorMtdVal = avgRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
       } else if (isSnapshot) {
@@ -587,17 +604,6 @@ function kpiCard(m) {
       return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
     })();
   const isValidatedKpi = [
-    "total_collection",
-    "subscription_collection",
-    "wallet_collection",
-    "suvidha_collected",
-    "rev_subscription_revenue",
-    "profit_total_expense",
-    "total_expense",
-    "total_tech_expense",
-    "wallet_topup",
-    "suvidha_consumption",
-    "driver_value"
   ].includes(m.metricKey);
   const labelText = m.metricLabel.toUpperCase();
   const labelTextElem = isValidatedKpi
@@ -737,6 +743,22 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   } else if (sec.name === "profit") {
     const headOrder = ["total_profit", "profit_revenue", "profit_total_expense"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+  } else if (sec.name === "trips") {
+    const headOrder = ["trips_created", "trips_confirmed", "lead_cost", "trip_cost"];
+    headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+
+    const breakOrder = [
+      "trips_created",
+      "trips_confirmed",
+      "lead_cost",
+      "trip_cost",
+      "one_way_trips",
+      "round_trips",
+      "missed_trips",
+      "tried_trips",
+      "connected_trips"
+    ];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else {
     headline.sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
     breakdown.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
@@ -830,7 +852,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   }
 
   // Breakdown table.
-  if (breakdown.length && sec.name !== 'suvidha') {
+  if (breakdown.length && sec.name !== 'suvidha' && sec.name !== 'driver_ltv') {
     if (CFG.mergedHorizons) {
       // 3 scopes per sub-metric: Today (latest day) · This week (week-to-date) · This month
       // (month-to-date). Week/month read the rolling to-date values calculated in progressMap.
@@ -855,7 +877,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // the section would have no numeric breakdown at all.
       const tableRows = sec.components
         ? breakdown.filter((m) => sec.components.includes(m.metricKey))
-        : sec.name === "consumption"
+        : (sec.name === "consumption" || sec.name === "trips")
           ? breakdown
           : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
       if (tableRows.length) {
@@ -873,7 +895,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           const w = CFG._wk && CFG._wk[m.metricKey];
           const mo = CFG._mo && CFG._mo[m.metricKey];
           return (!w || !w.length) && (!mo || !mo.length);
-        });
+        }) && sec.name !== "trips";
         if (noWkMo && tableRows.length > 6) {
           const half = Math.ceil(tableRows.length / 2);
           const compactCell = (m) => [
@@ -1131,7 +1153,11 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
 
-      if (sec.name === "active_users") {
+      if (sec.name === "routes") {
+        return; // Handled specially below
+      }
+
+      if (sec.name === "active_users" || sec.name === "driver_ltv") {
         block.push({
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
@@ -1518,6 +1544,9 @@ function buildDoc({ metrics, series }, reportDate) {
   for (const sec of SECTIONS) {
     const rows = series.filter((s) => s.reportName === sec.name);
     content.push(...reportSection(sec, metrics, rows, reportDate));
+    if (sec.name === "routes") {
+      content.push(routesSection(metrics.filter(m => m.reportName === "routes")));
+    }
   }
 
 
@@ -1588,6 +1617,69 @@ function buildDoc({ metrics, series }, reportDate) {
       margin: [40, 0, 40, 0],
     }),
     content,
+  };
+}
+
+function routesSection(metrics) {
+  const customerRows = metrics
+    .filter((m) => m.section === "customer_routes")
+    .sort((a, b) => a.priorValue - b.priorValue);
+  const driverRows = metrics
+    .filter((m) => m.section === "driver_routes")
+    .sort((a, b) => a.priorValue - b.priorValue);
+
+  const headerStyle = { bold: true, fontSize: 8, color: "#FFFFFF", fillColor: "#4f46e5", margin: [0, 4, 0, 4] };
+  const cellStyle = { fontSize: 8, margin: [0, 3, 0, 3] };
+
+  const buildTable = (rows, labelCol, valLabel, pctLabel) => {
+    const tableBody = [
+      [
+        { text: "#", ...headerStyle, alignment: "center" },
+        { text: labelCol, ...headerStyle },
+        { text: valLabel, ...headerStyle, alignment: "right" },
+        { text: pctLabel, ...headerStyle, alignment: "right" },
+      ]
+    ];
+
+    rows.forEach((r, i) => {
+      const fill = i % 2 === 0 ? "#f9fafb" : "#ffffff";
+      tableBody.push([
+        { text: String(r.priorValue), ...cellStyle, alignment: "center", fillColor: fill, color: MUTED },
+        { text: r.metricLabel ? r.metricLabel.replace(/\s*→\s*/g, "-").replace(/\s*-\s*/g, "-") : "", ...cellStyle, fillColor: fill, bold: true },
+        { text: fmtValue(r.value, "count"), ...cellStyle, alignment: "right", fillColor: fill },
+        { text: r.pctDelta != null ? r.pctDelta.toFixed(1) + "%" : "0%", ...cellStyle, alignment: "right", fillColor: fill, color: MUTED },
+      ]);
+    });
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: [15, "*", 40, 50],
+        body: tableBody,
+      },
+      layout: "lightHorizontalLines",
+    };
+  };
+
+  return {
+    columns: [
+      {
+        width: "48%",
+        stack: [
+          { text: "Customer Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
+          buildTable(customerRows, "Customer Route (From-To)", "Trips", "% of Total"),
+        ]
+      },
+      { width: "4%", text: "" },
+      {
+        width: "48%",
+        stack: [
+          { text: "Driver Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
+          buildTable(driverRows, "Driver Route (From-To)", "Drivers", "% of Total"),
+        ]
+      }
+    ],
+    margin: [12, 10, 0, 0]
   };
 }
 
