@@ -29,13 +29,13 @@ FROM (
 
     COUNT(DISTINCT IF(
       COALESCE(callMetaCustomerTriggeredCallCount, 0) <= 0
-      AND COALESCE(callsCount, 0) <= 0,
+      AND COALESCE(callsCount, 0) <= 0 AND COALESCE(Connected_Call_Count, 0) <=0,
       tripId,
       NULL
     )) AS missed_trips,
 
     COUNT(DISTINCT IF(
-      COALESCE(callMetaCustomerTriggeredCallCount, 0) > 0,
+      COALESCE(callMetaCustomerTriggeredCallCount, 0) > 0 AND COALESCE(Connected_Call_Count, 0) <=0,
       tripId,
       NULL
     )) AS tried_trips

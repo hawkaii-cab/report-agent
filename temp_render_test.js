@@ -23,7 +23,7 @@ const {
 // Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
 // image has no system Ubuntu fonts, and pointing at /usr/share/fonts there crashes render
 // with ENOENT. The bundled bytes are the same files used locally, so output is identical.
-const FONT_DIR = path.join(__dirname, "fonts");
+const FONT_DIR = path.join(__dirname, "service", "fonts");
 pdfmake.setFonts({
   Ubuntu: {
     normal: path.join(FONT_DIR, "Ubuntu-R.ttf"),
@@ -1631,7 +1631,19 @@ function routesSection(metrics) {
   const headerStyle = { bold: true, fontSize: 8, color: "#FFFFFF", fillColor: "#4f46e5", margin: [0, 4, 0, 4] };
   const cellStyle = { fontSize: 8, margin: [0, 3, 0, 3] };
 
-  const buildTable = (rows, labelCol, valLabel, pctLabel) => {
+  const norm = (str) => {
+    if (!str) return "";
+    return str.toLowerCase()
+      .replace(/_/g, "-")
+      .replace(/→/g, "-")
+      .replace(/\s+/g, "")
+      .replace(/-+/g, "-");
+  };
+
+  const customerNorms = new Set(customerRows.map((r) => norm(r.metricLabel)));
+  const driverNorms = new Set(driverRows.map((r) => norm(r.metricLabel)));
+
+  const buildTable = (rows, labelCol, valLabel, pctLabel, isCustomer) => {
     const tableBody = [
       [
         { text: "#", ...headerStyle, alignment: "center" },
@@ -1642,7 +1654,10 @@ function routesSection(metrics) {
     ];
 
     rows.forEach((r, i) => {
-      const fill = i % 2 === 0 ? "#f9fafb" : "#ffffff";
+      const normRoute = norm(r.metricLabel);
+      const inBoth = isCustomer ? driverNorms.has(normRoute) : customerNorms.has(normRoute);
+      const fill = inBoth ? (i % 2 === 0 ? "#f9fafb" : "#ffffff") : "#fee2e2";
+
       tableBody.push([
         { text: String(r.priorValue), ...cellStyle, alignment: "center", fillColor: fill, color: MUTED },
         { text: r.metricLabel ? r.metricLabel.replace(/\s*→\s*/g, "-").replace(/\s*-\s*/g, "-") : "", ...cellStyle, fillColor: fill, bold: true },
@@ -1667,7 +1682,7 @@ function routesSection(metrics) {
         width: "48%",
         stack: [
           { text: "Customer Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
-          buildTable(customerRows, "Customer Route (From-To)", "Trips", "% of Total"),
+          buildTable(customerRows, "Customer Route (From-To)", "Trips", "% of Total", true),
         ]
       },
       { width: "4%", text: "" },
@@ -1675,7 +1690,7 @@ function routesSection(metrics) {
         width: "48%",
         stack: [
           { text: "Driver Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
-          buildTable(driverRows, "Driver Route (From-To)", "Drivers", "% of Total"),
+          buildTable(driverRows, "Driver Route (From-To)", "Drivers", "% of Total", false),
         ]
       }
     ],
