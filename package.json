@@ -16,7 +16,7 @@
     "report:weekly:pdf": "node service/render-weekly.js",
     "report:monthly:run": "node reports/run-monthly.js",
     "report:merged:pdf": "cross-env MERGED=true node service/render.js",
-    "deploy": "powershell -ExecutionPolicy Bypass -File deploy.ps1"
+    "deploy": "node deploy.js"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",
