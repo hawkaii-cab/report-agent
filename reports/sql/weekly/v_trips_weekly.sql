@@ -8,8 +8,7 @@ WITH trips_dedup AS (
     ARRAY_AGG(tripType IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
-    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count,
-    MAX(COALESCE(callsCount, 0)) AS calls_count
+    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count
 
   FROM `bwi-cabswalle.businessDataset.Trips`
   GROUP BY tripId
@@ -28,16 +27,15 @@ trips_weekly AS (
     )) AS connected_trips,
 
     COUNT(DISTINCT IF(
-      connected_call_count <= 0
-      AND (trigger_call_count > 0 OR calls_count > 0),
+      connected_call_count = 0
+      AND trigger_call_count > 0,
       tripId,
       NULL
     )) AS tried_trips,
 
     COUNT(DISTINCT IF(
-      connected_call_count <= 0
-      AND trigger_call_count <= 0
-      AND calls_count <= 0,
+      connected_call_count = 0
+      AND trigger_call_count = 0,
       tripId,
       NULL
     )) AS missed_trips,

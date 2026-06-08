@@ -8,8 +8,7 @@ WITH trips_dedup AS (
     ANY_VALUE(tripType) AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
-    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count,
-    MAX(COALESCE(callsCount, 0)) AS calls_count
+    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count
 
   FROM `bwi-cabswalle.businessDataset.Trips`
   GROUP BY tripId
