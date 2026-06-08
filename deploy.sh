@@ -17,10 +17,15 @@ TEST_RECIPIENTS="+919083346516,+918882511472"
 # (comma-separated) and add it to --set-env-vars below.
 # timeout=1500s mirrors the live fix (Sun/month-end folds extra rollups into the daily run);
 # do NOT drop back to 540s or a deploy reverts it.
+# No --no-allow-unauthenticated here on purpose: passing it makes gcloud reconcile the Cloud
+# Run invoker IAM policy on every deploy (needs run.services.setIamPolicy, which co-workers may
+# lack → 403). The function already exists and is already private, and omitting the flag PRESERVES
+# the existing IAM policy (no setIamPolicy call). To (re)create it private, an admin runs once:
+#   gcloud functions deploy daily-report ... --no-allow-unauthenticated
 gcloud functions deploy "$FUNCTION" \
   --project=bwi-cabswalle \
   --gen2 --region="$REGION" --runtime=nodejs22 --source=. --entry-point=runDailyReport \
-  --trigger-http --no-allow-unauthenticated \
+  --trigger-http \
   --service-account="$SA" --memory=1Gi --cpu=1 --timeout=1500s \
   --set-env-vars="^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=${INTERAKT_API_KEY}|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=${TEST_RECIPIENTS}"
 
