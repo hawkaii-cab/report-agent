@@ -22,7 +22,7 @@ gcloud functions deploy "$FUNCTION" \
   --gen2 --region="$REGION" --runtime=nodejs22 --source=. --entry-point=runDailyReport \
   --trigger-http --no-allow-unauthenticated \
   --service-account="$SA" --memory=1Gi --cpu=1 --timeout=1500s \
-  --set-env-vars="WHATSAPP_NOTIFY=true,INTERAKT_API_KEY=${INTERAKT_API_KEY},OUT_DIR=/tmp,WHATSAPP_TEST_RECIPIENTS=${TEST_RECIPIENTS}"
+  --set-env-vars="^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=${INTERAKT_API_KEY}|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=${TEST_RECIPIENTS}"
 
 # --- post-deploy smoke test: render the latest report and WhatsApp it to TEST_RECIPIENTS ---
 # Render-only (no rollup) so it never touches the shared rollup tables the morning job depends
