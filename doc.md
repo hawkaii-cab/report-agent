@@ -549,7 +549,7 @@ HTTP entry point `runDailyReport` that chains the full pipeline:
 - Calls `runRollup()` → `renderPdf()` → `notify()`
 - Returns JSON `{ ok, reportDate, durations, notify }`
 
-Deployed as a Cloud Run function (gen 2) triggered by Cloud Scheduler at 07:00 IST daily. Uses Application Default Credentials (ADC) with a fallback to the JSON key file for local dev. See `cloudRunPlan.md` for deployment details.
+Deployed as a Cloud Run function (gen 2) triggered by Cloud Scheduler at 04:00 IST daily. Uses Application Default Credentials (ADC) with a fallback to the JSON key file for local dev. See `cloudRunPlan.md` for deployment details.
 
 ---
 
