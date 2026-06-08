@@ -154,7 +154,10 @@ async function sendOne(recipient, pdfUrl, dateStr, grain) {
   return text;
 }
 
-async function notify(reportDate, outDir, type = "daily") {
+// `recipientsOverride` (used by the test-mode endpoint) is an explicit list that BYPASSES
+// parseRecipients — so the DEFAULT_RECIPIENTS (exec) fallback is unreachable from the test
+// path. A provided-but-empty override throws rather than silently degrading to the execs.
+async function notify(reportDate, outDir, type = "daily", recipientsOverride = null) {
   outDir = outDir || path.join(__dirname, "..", "out");
   const grain = GRAINS[type] || GRAINS.daily;
   if (process.env.WHATSAPP_NOTIFY !== "true") {
@@ -165,7 +168,9 @@ async function notify(reportDate, outDir, type = "daily") {
   }
   if (!process.env.INTERAKT_API_KEY)
     throw new Error("INTERAKT_API_KEY is not set");
-  const recipients = grain.recipients().map(splitPhone);
+  if (recipientsOverride !== null && recipientsOverride.length === 0)
+    throw new Error("recipientsOverride is empty — refusing to send");
+  const recipients = (recipientsOverride ?? grain.recipients()).map(splitPhone);
 
   const pdfPath = path.join(outDir, `${grain.filePrefix}-${reportDate}.pdf`);
   if (!fs.existsSync(pdfPath)) {
