@@ -3,7 +3,7 @@ require("dotenv").config({
   quiet: true,
 });
 const functions = require("@google-cloud/functions-framework");
-const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays } = require("./reports/lib");
+const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays, query } = require("./reports/lib");
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
@@ -20,12 +20,36 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 //   POST /?date=2026-05-19  → backfill the merged report for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
+//   POST /?test=true        → CI smoke test: render the latest rolled-up day (NO rollup) and
+//                             WhatsApp it ONLY to WHATSAPP_TEST_RECIPIENTS. Never the exec list.
 functions.http("runDailyReport", async (req, res) => {
   const type = req.query.type || req.body?.type || "daily";
   const dateArg = req.query.date || req.body?.date || process.env.REPORT_DATE;
+  const isTest = (req.query.test || req.body?.test) === "true";
   const t0 = Date.now();
   const durations = {};
   try {
+    // Test-mode (CI on merge to main): render-only + send to the two test numbers. Render reads
+    // reporting.* tables only, so this never touches the rollup data the exec report depends on.
+    if (isTest) {
+      const testList = (process.env.WHATSAPP_TEST_RECIPIENTS || "")
+        .split(",").map((s) => s.trim()).filter(Boolean);
+      if (!testList.length) {
+        return res.status(400).json({ ok: false, test: true, error: "WHATSAPP_TEST_RECIPIENTS empty — refusing test send" });
+      }
+      // Render the latest day that actually has rolled-up data so the smoke test always
+      // produces a real report regardless of when the merge lands relative to the daily cron.
+      const rows = await query("SELECT MAX(reportDate) AS d FROM reporting.ReportMetrics");
+      const reportDate = dateArg || rows?.[0]?.d?.value || yesterdayIST();
+      let t = Date.now();
+      await renderPdf(reportDate, OUT_DIR, MERGED_CFG);
+      durations.render = Date.now() - t;
+      t = Date.now();
+      const r = await notify(reportDate, OUT_DIR, "daily", testList);
+      durations.notify = Date.now() - t;
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r });
+    }
+
     if (type === "weekly") {
       const weekEnd = lastCompleteWeekEnd(dateArg || yesterdayIST());
       await runWeeklyRollup(weekEnd);

@@ -1,0 +1,44 @@
+name: Deploy and test report-agent
+
+# On every merge to main: redeploy the daily-report function, then fire one authenticated
+# test request that renders the latest report and WhatsApps it ONLY to the two test numbers
+# (WHATSAPP_TEST_RECIPIENTS). The production 07:00 IST exec send is never touched here.
+on:
+  push:
+    branches: [main]
+
+# Serialize merges so two deploys never race on the same function.
+concurrency:
+  group: deploy-report-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy
+        env:
+          INTERAKT_API_KEY: ${{ secrets.INTERAKT_API_KEY }}
+          WHATSAPP_TEST_RECIPIENTS: ${{ secrets.WHATSAPP_TEST_RECIPIENTS }}
+        run: bash deploy.sh
+
+      - name: Smoke test (render + send to the two test numbers)
+        run: |
+          URL="$(gcloud functions describe daily-report --gen2 --region=asia-south1 \
+                   --project=bwi-cabswalle --format='value(serviceConfig.uri)')"
+          TOKEN="$(gcloud auth print-identity-token --audiences="$URL")"
+          HTTP="$(curl -sS -w '%{http_code}' -o /tmp/resp.json -X POST "$URL?type=daily&test=true" \
+                   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")"
+          cat /tmp/resp.json; echo
+          test "$HTTP" = "200"
