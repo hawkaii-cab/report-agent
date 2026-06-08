@@ -521,6 +521,44 @@ async function fetchData(reportDate) {
     const priorMonthMatchingDay = getPriorMonthMatchingDay(reportDate);
     const prevMonthStartDay = monthStart(addMonths(reportDate, -1));
 
+    // Fetch weekly and monthly trip & value driver values from the SQL views directly
+    const [tripWeeklyRows, tripMonthlyRows, valWeeklyRows, valMonthlyRows] = await Promise.all([
+      query(
+        "SELECT CAST(weekStart AS STRING) AS weekStart, trips_created, trips_confirmed, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips " +
+        "FROM `bwi-cabswalle.reporting.v_trips_weekly` " +
+        "WHERE weekStart IN (DATE(@curWk), DATE(@prevWk))",
+        { curWk: weekStart, prevWk: prevWeekStart }
+      ),
+      query(
+        "SELECT CAST(monthStart AS STRING) AS monthStart, trips_created, trips_confirmed, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips " +
+        "FROM `bwi-cabswalle.reporting.v_trips_monthly` " +
+        "WHERE monthStart IN (DATE(@curMo), DATE(@prevMo))",
+        { curMo: monthStartDay, prevMo: prevMonthStartDay }
+      ),
+      query(
+        "SELECT CAST(weekStart AS STRING) AS weekStart, b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, unique_customers, total_unique_drivers " +
+        "FROM `bwi-cabswalle.reporting.v_value_provided_weekly` " +
+        "WHERE weekStart IN (DATE(@curWk), DATE(@prevWk))",
+        { curWk: weekStart, prevWk: prevWeekStart }
+      ),
+      query(
+        "SELECT CAST(monthStart AS STRING) AS monthStart, b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, unique_customers, total_unique_drivers " +
+        "FROM `bwi-cabswalle.reporting.v_value_provided_monthly` " +
+        "WHERE monthStart IN (DATE(@curMo), DATE(@prevMo))",
+        { curMo: monthStartDay, prevMo: prevMonthStartDay }
+      )
+    ]);
+
+    const tripWeeklyMap = {};
+    for (const r of tripWeeklyRows) tripWeeklyMap[r.weekStart] = r;
+    const tripMonthlyMap = {};
+    for (const r of tripMonthlyRows) tripMonthlyMap[r.monthStart] = r;
+
+    const valWeeklyMap = {};
+    for (const r of valWeeklyRows) valWeeklyMap[r.weekStart] = r;
+    const valMonthlyMap = {};
+    for (const r of valMonthlyRows) valMonthlyMap[r.monthStart] = r;
+
     const SNAPSHOT_KEYS = new Set([
       ...STOCK_KEYS,
       "driver_ltv",
@@ -539,10 +577,22 @@ async function fetchData(reportDate) {
       const isSnapshot = SNAPSHOT_KEYS.has(metricKey);
       const isPremiumUsers = metricKey === "premium_users" || metricKey === "premium_users_daily";
       const isAvgMetric = metricKey === "lead_cost" || metricKey === "trip_cost";
+      const isDirectTripMetric = reportName === "trips" && !isAvgMetric;
+      const isDirectValueDriversMetric = reportName === "value_drivers";
 
       // WTD
       let wtdVal, priorWtdVal;
-      if (isPremiumUsers || isAvgMetric) {
+      if (isDirectTripMetric) {
+        const curWkRow = tripWeeklyMap[weekStart] || {};
+        const prevWkRow = tripWeeklyMap[prevWeekStart] || {};
+        wtdVal = curWkRow[metricKey] !== undefined ? Number(curWkRow[metricKey]) : 0;
+        priorWtdVal = prevWkRow[metricKey] !== undefined ? Number(prevWkRow[metricKey]) : 0;
+      } else if (isDirectValueDriversMetric) {
+        const curWkRow = valWeeklyMap[weekStart] || {};
+        const prevWkRow = valWeeklyMap[prevWeekStart] || {};
+        wtdVal = curWkRow[metricKey] !== undefined ? Number(curWkRow[metricKey]) : 0;
+        priorWtdVal = prevWkRow[metricKey] !== undefined ? Number(prevWkRow[metricKey]) : 0;
+      } else if (isPremiumUsers || isAvgMetric) {
         wtdVal = avgRange(valMap, weekStart, reportDate);
         priorWtdVal = avgRange(valMap, prevWeekStart, prevWeekEnd);
       } else if (isSnapshot) {
@@ -555,7 +605,17 @@ async function fetchData(reportDate) {
 
       // MTD
       let mtdVal, priorMtdVal;
-      if (isPremiumUsers || isAvgMetric) {
+      if (isDirectTripMetric) {
+        const curMoRow = tripMonthlyMap[monthStartDay] || {};
+        const prevMoRow = tripMonthlyMap[prevMonthStartDay] || {};
+        mtdVal = curMoRow[metricKey] !== undefined ? Number(curMoRow[metricKey]) : 0;
+        priorMtdVal = prevMoRow[metricKey] !== undefined ? Number(prevMoRow[metricKey]) : 0;
+      } else if (isDirectValueDriversMetric) {
+        const curMoRow = valMonthlyMap[monthStartDay] || {};
+        const prevMoRow = valMonthlyMap[prevMonthStartDay] || {};
+        mtdVal = curMoRow[metricKey] !== undefined ? Number(curMoRow[metricKey]) : 0;
+        priorMtdVal = prevMoRow[metricKey] !== undefined ? Number(prevMoRow[metricKey]) : 0;
+      } else if (isPremiumUsers || isAvgMetric) {
         mtdVal = avgRange(valMap, monthStartDay, reportDate);
         priorMtdVal = avgRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
       } else if (isSnapshot) {
@@ -916,19 +976,28 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             margin: [12, 0, 0, 8],
           });
         } else {
+          const isSubscription = sec.name === "subscription";
+          const widths = isSubscription ? ["*", "auto"] : ["*", "auto", "auto", "auto"];
+          const headers = isSubscription
+            ? [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right")]
+            : [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")];
+
           block.push({
             table: {
-              widths: ["*", "auto", "auto", "auto"],
+              widths,
               body: [
-                [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+                headers,
                 ...tableRows.map((m) => {
                   const prog = getProgress(sec.name, m.metricKey);
-                  return [
+                  const row = [
                     { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
                     valCell(m.value, m.unit, m.pctDelta),
-                    valCell(prog.wtd, m.unit, prog.wtdDelta),
-                    valCell(prog.mtd, m.unit, prog.mtdDelta),
                   ];
+                  if (!isSubscription) {
+                    row.push(valCell(prog.wtd, m.unit, prog.wtdDelta));
+                    row.push(valCell(prog.mtd, m.unit, prog.mtdDelta));
+                  }
+                  return row;
                 }),
               ],
             },

@@ -49,8 +49,10 @@ async function build(reportDate) {
     driverRows = await query(
       `SELECT route, driverCount
        FROM \`bwi-cabswalle.reporting.v_driver_routes\`
+       WHERE istDate = DATE(@d)
        ORDER BY driverCount DESC
-       LIMIT 25`
+       LIMIT 25`,
+      { d: reportDate }
     );
   } catch (e) {
     console.error(`  routes — v_driver_routes query failed: ${e.message}`);
@@ -62,7 +64,9 @@ async function build(reportDate) {
   try {
     const totalDriverRows = await query(
       `SELECT SUM(driverCount) AS total
-       FROM \`bwi-cabswalle.reporting.v_driver_routes\``
+       FROM \`bwi-cabswalle.reporting.v_driver_routes\`
+       WHERE istDate = DATE(@d)`,
+      { d: reportDate }
     );
     totalDrivers = Number(totalDriverRows[0]?.total || 0);
   } catch (e) {

@@ -1,67 +1,93 @@
 -- Trips Analytics: trips created per IST day from businessDataset.Trips,
 -- split by tripType (one-way / round-trip). NULL tripType rows are excluded.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_trips_daily` AS
-SELECT
-  istDate,
-
-  SUM(created_trips) AS created_trips,
-  SUM(confirmed_trips) AS confirmed_trips,
-  SUM(connected_trips) AS connected_trips,
-  SUM(one_way_trips) AS one_way_trips,
-  SUM(round_trips) AS round_trips,
-  SUM(missed_trips) AS missed_trips,
-  SUM(tried_trips) AS tried_trips
-
-FROM (
-  -- Created, connected, one-way, round, missed, tried from Trips table
+WITH trips_dedup AS (
   SELECT
-    DATE(CAST(createdAt AS TIMESTAMP), 'Asia/Kolkata') AS istDate,
+    DATE(MIN(CAST(createdAt AS TIMESTAMP)), 'Asia/Kolkata') AS istDate,
+    tripId,
+
+    ARRAY_AGG(tripType IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS tripType,
+
+    MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
+    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count
+
+  FROM `bwi-cabswalle.businessDataset.Trips`
+  GROUP BY tripId
+),
+
+trips_daily AS (
+  SELECT
+    istDate,
 
     COUNT(DISTINCT tripId) AS created_trips,
 
-    0 AS confirmed_trips,
-
-    COUNT(DISTINCT IF(COALESCE(Connected_Call_Count, 0) > 0, tripId, NULL)) AS connected_trips,
-
-    COUNT(DISTINCT IF(tripType = 'one-way', tripId, NULL)) AS one_way_trips,
-
-    COUNT(DISTINCT IF(tripType = 'round-trip', tripId, NULL)) AS round_trips,
+    COUNT(DISTINCT IF(
+      connected_call_count > 0,
+      tripId,
+      NULL
+    )) AS connected_trips,
 
     COUNT(DISTINCT IF(
-      COALESCE(callMetaCustomerTriggeredCallCount, 0) <= 0
-      AND COALESCE(callsCount, 0) <= 0 AND COALESCE(Connected_Call_Count, 0) <=0,
+      connected_call_count = 0
+      AND trigger_call_count > 0,
+      tripId,
+      NULL
+    )) AS tried_trips,
+
+    COUNT(DISTINCT IF(
+      connected_call_count = 0
+      AND trigger_call_count = 0,
       tripId,
       NULL
     )) AS missed_trips,
 
     COUNT(DISTINCT IF(
-      COALESCE(callMetaCustomerTriggeredCallCount, 0) > 0 AND COALESCE(Connected_Call_Count, 0) <=0,
+      tripType = 'one-way',
       tripId,
       NULL
-    )) AS tried_trips
+    )) AS one_way_trips,
 
-  FROM `bwi-cabswalle.businessDataset.Trips`
-  GROUP BY 1
+    COUNT(DISTINCT IF(
+      tripType = 'round-trip',
+      tripId,
+      NULL
+    )) AS round_trips
 
-  UNION ALL
+  FROM trips_dedup
+  GROUP BY istDate
+),
 
-  -- Confirmed trips from TripsConfirmed table
+confirmed_daily AS (
   SELECT
-    DATE(CAST(createdAt AS TIMESTAMP), 'Asia/Kolkata') AS istDate,
-
-    0 AS created_trips,
-
-    COUNT(DISTINCT tripId) AS confirmed_trips,
-
-    0 AS connected_trips,
-    0 AS one_way_trips,
-    0 AS round_trips,
-    0 AS missed_trips,
-    0 AS tried_trips
-
+    DATE(MIN(CAST(createdAt AS TIMESTAMP)), 'Asia/Kolkata') AS istDate,
+    tripId
   FROM `bwi-cabswalle.businessDataset.TripsConfirmed`
-  GROUP BY 1
+  GROUP BY tripId
+),
+
+confirmed_daily_count AS (
+  SELECT
+    istDate,
+    COUNT(DISTINCT tripId) AS confirmed_trips
+  FROM confirmed_daily
+  GROUP BY istDate
 )
 
-GROUP BY istDate
-ORDER BY istDate;
+SELECT
+  t.istDate,
+
+  t.created_trips,
+  COALESCE(c.confirmed_trips, 0) AS confirmed_trips,
+
+  t.connected_trips,
+  t.tried_trips,
+  t.missed_trips,
+
+  t.one_way_trips,
+  t.round_trips,
+
+FROM trips_daily t
+LEFT JOIN confirmed_daily_count c
+  ON t.istDate = c.istDate
+
+ORDER BY t.istDate;
