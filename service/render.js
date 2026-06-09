@@ -140,12 +140,12 @@ let CFG = { ...DEFAULT_CFG };
 const SECTIONS = [
   {
     name: "value_drivers",
-    title: "Paying Drivers",
+    title: "Drivers Benefited",
     series: "total_unique_drivers",
     color: "#0d9488",
-    breakdownLabel: "Paying Drivers",
+    breakdownLabel: "Drivers Benefited",
     multiCharts: [
-      { series: "total_unique_drivers", title: "Paying Drivers" },
+      { series: "total_unique_drivers", title: "Drivers Benefited" },
       { series: "unique_customers", title: "Value Customers (Phone Exchanged)" },
     ],
   },
@@ -309,6 +309,16 @@ const SECTIONS = [
     name: "routes",
     title: "Top 25 Routes",
     color: "#4f46e5",
+  },
+  {
+    name: "payment_distribution",
+    title: "Payment Distribution",
+    color: "#be123c",
+  },
+  {
+    name: "state_wise_payment_distribution",
+    title: "State Wise Payment Distribution",
+    color: "#6366f1",
   },
 ];
 
@@ -789,7 +799,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     if (m.reportName === "daily_arpu") {
       if (m.metricKey === "daily_arpu") return { ...m, metricLabel: "ARPU" };
       if (m.metricKey === "daily_arpu_revenue") return { ...m, metricLabel: "Revenue" };
-      if (m.metricKey === "daily_arpu_drivers") return { ...m, metricLabel: "Paying Drivers" };
+      if (m.metricKey === "daily_arpu_drivers") return { ...m, metricLabel: "Drivers Benefited" };
     }
     return m;
   });
@@ -842,6 +852,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       table: {
         widths: ["*"], body: [[
           {
+            id: `ref-sec-${sec.name}`,
             text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
             fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5
           },
@@ -856,11 +867,18 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     block.push({
       columns: [
         { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }], width: 4 },
-        { text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0] },
+        {
+          id: `ref-sec-${sec.name}`,
+          text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0]
+        },
       ],
       id: `pb-sec-${sec.name}`,
       margin: [0, 0, 0, 10],
     });
+  }
+
+  if (sec.name === "state_wise_payment_distribution") {
+    return block;
   }
 
   // Optional axis clarifier (e.g. weekly: "each point = week ending Sunday").
@@ -1227,7 +1245,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
 
-      if (sec.name === "routes") {
+      if (sec.name === "routes" || sec.name === "payment_distribution") {
         return; // Handled specially below
       }
 
@@ -1537,8 +1555,69 @@ function buildDoc({ metrics, series }, reportDate) {
     { text: "", pageBreak: "after" },
   ];
 
+  // Dynamic Index (Table of Contents)
+  const skipIndex = new Set(["daily_arpu", "tech_expenses", "other_expenses"]);
+  const formatIndexLabel = (name, defaultTitle) => {
+    if (name === "value_drivers") return "Drivers Benefited";
+    if (name === "collection") return "Collection (prev day)";
+    if (name === "revenue") return "Revenue (prev day)";
+    if (name === "profit") return "Profit (prev day)";
+    if (name === "consumption") return "Wallet Recharge & Consumption";
+    if (name === "driver_ltv") return "Driver LTV & ARPU";
+    if (name === "expenses") return "Marketing, Tech & Other Expenses";
+    if (name === "users") return "Users Analytics";
+    if (name === "trips") return "B2C Trips Analytics (Quotation process)";
+    if (name === "routes") return "Top 25 Routes (Customers & Drivers)";
+    return defaultTitle;
+  };
+
+  const indexBody = [
+    [
+      { text: "SECTION", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4 },
+      { text: "", fontSize: 9, bold: true },
+      { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" }
+    ],
+    [
+      { text: "Prev Day Metrics, Current Month Progress & Current Year Progress", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
+    ]
+  ];
+
+  for (const sec of SECTIONS) {
+    if (skipIndex.has(sec.name)) continue;
+    const title = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
+    indexBody.push([
+      { text: formatIndexLabel(sec.name, title), color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: `ref-sec-${sec.name}`, color: INK, fontSize: 10, bold: true, alignment: "right" }
+    ]);
+  }
+
   content.push(
-    ...pageHeading("KEY METRICS", "Daily Metrics", prettyDate(reportDate)),
+    ...pageHeading("INDEX", "Report Directory", prettyDate(reportDate)),
+    { text: "", margin: [0, 10, 0, 10] },
+    {
+      table: {
+        widths: ["auto", "*", 30],
+        body: indexBody
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+        vLineWidth: () => 0,
+        hLineColor: () => INK,
+        paddingLeft: () => 0,
+        paddingRight: () => 0,
+        paddingTop: () => 6,
+        paddingBottom: () => 6
+      },
+      margin: [12, 10, 12, 10]
+    },
+    { text: "", pageBreak: "after" }
+  );
+
+  content.push(
+    ...pageHeading("KEY METRICS", "Prev Day Metrics, Current Month Progress & Current Year Progress", prettyDate(reportDate), "pb-key-metrics"),
     {
       text: "*Note: All revenue figures are GST-excluded.",
       fontSize: 8,
@@ -1621,6 +1700,12 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "routes") {
       content.push(routesSection(metrics.filter(m => m.reportName === "routes")));
     }
+    if (sec.name === "payment_distribution") {
+      content.push(paymentDistributionSection(metrics.filter(m => m.reportName === "payment_distribution"), sec.color));
+    }
+    if (sec.name === "state_wise_payment_distribution") {
+      content.push(stateWisePaymentDistributionSection(metrics.filter(m => m.reportName === "state_wise_payment_distribution"), sec.color));
+    }
   }
 
 
@@ -1651,6 +1736,28 @@ function buildDoc({ metrics, series }, reportDate) {
     },
   );
 
+  // --- Check for missing pageReferences ---
+  const ids = new Set();
+  const pageRefs = new Set();
+  function traverse(node) {
+    if (!node) return;
+    if (node.id) ids.add(node.id);
+    if (node.pageReference) pageRefs.add(node.pageReference);
+    if (Array.isArray(node)) {
+      node.forEach(traverse);
+    } else if (typeof node === 'object') {
+      for (const key of Object.keys(node)) {
+        traverse(node[key]);
+      }
+    }
+  }
+  traverse(content);
+  const missing = Array.from(pageRefs).filter(ref => !ids.has(ref));
+  if (missing.length > 0) {
+    console.warn("MISSING PAGE REFERENCE IDS IN buildDoc:", missing);
+    console.warn("ALL DECLARED IDS:", Array.from(ids));
+  }
+
   return {
     pageSize: "A4",
     pageMargins: [40, 44, 40, 48],
@@ -1660,12 +1767,11 @@ function buildDoc({ metrics, series }, reportDate) {
     // page (when the previous section filled to the bottom edge), inserting a blank
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
+      // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution") {
+        return true; // Always start these huge sections on a fresh page
+      }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
-      // Force a fresh page before each section / 2-chart boundary — but NOT when the
-      // node already sits near the top of its page. A blind break there would shove the
-      // node to the next page and strand the little above it (a prior section's overflow
-      // tail, e.g. a chart's forecast caption) alone on an otherwise-empty page — the
-      // classic pdfmake blank-orphan. verticalRatio is 0 at the top, ~1 at the bottom.
       const ratio = currentNode.startPosition
         ? currentNode.startPosition.verticalRatio
         : 1;
@@ -1771,6 +1877,158 @@ function routesSection(metrics) {
     margin: [12, 10, 0, 0]
   };
 }
+
+function paymentDistributionSection(metrics, color) {
+  const mtd1m = metrics.find(m => m.section === "current_month" && m.metricKey === "1_month_plan");
+  const mtd3m = metrics.find(m => m.section === "current_month" && m.metricKey === "3_month_plan");
+  const mtd6m = metrics.find(m => m.section === "current_month" && m.metricKey === "6_month_plan");
+  const mtdYearly = metrics.find(m => m.section === "current_month" && m.metricKey === "yearly_plan");
+
+  const ytd1m = metrics.find(m => m.section === "financial_year" && m.metricKey === "1_month_plan");
+  const ytd3m = metrics.find(m => m.section === "financial_year" && m.metricKey === "3_month_plan");
+  const ytd6m = metrics.find(m => m.section === "financial_year" && m.metricKey === "6_month_plan");
+  const ytdYearly = metrics.find(m => m.section === "financial_year" && m.metricKey === "yearly_plan");
+
+  const getVal = (m) => m ? m.value : 0;
+
+  const data = [
+    { plan: "1 Month Plan (549)", mtd: getVal(mtd1m), ytd: getVal(ytd1m) },
+    { plan: "3 Month Plan (749/999)", mtd: getVal(mtd3m), ytd: getVal(ytd3m) },
+    { plan: "6 Month Plan (1299)", mtd: getVal(mtd6m), ytd: getVal(ytd6m) },
+    { plan: "Yearly Plan (2099)", mtd: getVal(mtdYearly), ytd: getVal(ytdYearly) },
+  ];
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "PLANS", ...headerStyle, alignment: "left" },
+      { text: "CURRENT MONTH", ...headerStyle, alignment: "right" },
+      { text: "CURRENT FINANCIAL YEAR", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r, i) => {
+    tableBody.push([
+      { text: r.plan, ...cellStyle },
+      { text: num(r.mtd), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.ytd), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  const totalMtd = data.reduce((sum, r) => sum + r.mtd, 0);
+  const totalYtd = data.reduce((sum, r) => sum + r.ytd, 0);
+  tableBody.push([
+    { text: "Total Payments", ...cellStyle, bold: true, margin: [0, 10, 0, 0] },
+    { text: num(totalMtd), ...cellStyle, bold: true, alignment: "right", margin: [0, 10, 0, 0] },
+    { text: num(totalYtd), ...cellStyle, bold: true, alignment: "right", margin: [0, 10, 0, 0] },
+  ]);
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      },
+      {
+        text: "*Note: This table counts the volume (number of payment transactions) for each subscription plan. It does not reflect total revenue sums.",
+        fontSize: 7,
+        color: MUTED,
+        italics: true,
+        margin: [12, 5, 0, 0]
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function stateWisePaymentDistributionSection(metrics, color) {
+  const byState = {};
+  metrics.forEach(m => {
+    if (!byState[m.metricLabel]) {
+      byState[m.metricLabel] = { state: m.metricLabel, plans: 0, suvidha: 0, booking: 0 };
+    }
+    if (m.metricKey === "count_plans") byState[m.metricLabel].plans = m.value;
+    if (m.metricKey === "count_suvidha") byState[m.metricLabel].suvidha = m.value;
+    if (m.metricKey === "count_booking") byState[m.metricLabel].booking = m.value;
+  });
+
+  const data = Object.values(byState);
+  data.sort((a, b) => b.plans - a.plans);
+
+  let finalData = data;
+  if (data.length > 20) {
+    const top20 = data.slice(0, 20);
+    const others = data.slice(20);
+    const othersRow = {
+      state: "Others",
+      plans: others.reduce((sum, r) => sum + r.plans, 0),
+      suvidha: others.reduce((sum, r) => sum + r.suvidha, 0),
+      booking: others.reduce((sum, r) => sum + r.booking, 0)
+    };
+    finalData = [...top20, othersRow];
+  }
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "STATE", ...headerStyle, alignment: "left" },
+      { text: "COUNT OF PLANS", ...headerStyle, alignment: "right" },
+      { text: "COUNT OF SUVIDHA", ...headerStyle, alignment: "right" },
+      { text: "COUNT OF BOOKING", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  finalData.forEach((r) => {
+    tableBody.push([
+      { text: r.state, ...cellStyle },
+      { text: num(r.plans), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.suvidha), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.booking), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+
 
 async function renderPdf(reportDate, outDir, cfg) {
   outDir = outDir || path.join(__dirname, "..", "out");
