@@ -134,6 +134,9 @@ function formatMonthRange(monthStartStr) {
 // --- BigQuery ---
 
 async function query(sql, params) {
+  if (!sql) {
+    console.error("UNDEFINED SQL DETECTED!", new Error().stack);
+  }
   const [rows] = await bq.query({ query: sql, params, location: LOCATION });
   return rows;
 }

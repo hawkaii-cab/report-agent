@@ -320,6 +320,16 @@ const SECTIONS = [
     title: "State Wise Payment Distribution",
     color: "#6366f1",
   },
+  {
+    name: "guaranteed_trips",
+    title: "Guaranteed Trips Analytics",
+    color: "#f59e0b",
+  },
+  {
+    name: "guaranteed_booking_routes",
+    title: "Guaranteed Booking Routes",
+    color: "#0d9488",
+  },
 ];
 
 // Stacked-composition band colours, applied in component order (brand palette + tints).
@@ -877,7 +887,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips") {
     return block;
   }
 
@@ -1706,6 +1716,12 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "state_wise_payment_distribution") {
       content.push(stateWisePaymentDistributionSection(metrics.filter(m => m.reportName === "state_wise_payment_distribution"), sec.color));
     }
+    if (sec.name === "guaranteed_trips") {
+      content.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
+    }
+    if (sec.name === "guaranteed_booking_routes") {
+      content.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
+    }
   }
 
 
@@ -1768,7 +1784,7 @@ function buildDoc({ metrics, series }, reportDate) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2011,6 +2027,172 @@ function stateWisePaymentDistributionSection(metrics, color) {
           headerRows: 1,
           widths: ["*", "auto", "auto", "auto"],
           body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function guaranteedBookingRoutesSection(metrics, color) {
+  const byRoute = {};
+  metrics.forEach(m => {
+    if (!byRoute[m.metricLabel]) {
+      byRoute[m.metricLabel] = { route: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_count") byRoute[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_count") byRoute[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_count") byRoute[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byRoute);
+  data.sort((a, b) => a.rank - b.rank); // Sort by original rank (which is this_month_count DESC)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "ROUTE", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY COUNT", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.route, ...cellStyle },
+      { text: num(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function guaranteedTripsSection(metrics, color) {
+  let total = 0, today = 0, tomorrow = 0, future = 0;
+  metrics.forEach(m => {
+    if (m.metricKey === "total_created_trips") total = m.value;
+    if (m.metricKey === "today_trips") today = m.value;
+    if (m.metricKey === "tomorrow_trips") tomorrow = m.value;
+    if (m.metricKey === "future_trips") future = m.value;
+  });
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "BIFURCATION", ...headerStyle, alignment: "left" },
+      { text: "TRIP COUNT", ...headerStyle, alignment: "right" },
+    ],
+    [
+      { text: "Total Trip Created", ...cellStyle },
+      { text: num(total), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Today Trips", ...cellStyle },
+      { text: num(today), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Tomorrow Trips", ...cellStyle },
+      { text: num(tomorrow), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Future Trips", ...cellStyle },
+      { text: num(future), ...cellStyle, bold: true, alignment: "right" },
+    ]
+  ];
+
+  const bBody = [
+    [
+      { text: "Metric", ...headerStyle, alignment: "left" },
+      { text: "Prev Day", ...headerStyle, alignment: "right" },
+      { text: "Current Week", ...headerStyle, alignment: "right" },
+      { text: "Current Month", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  const metricsMap = [
+    { keyPrefix: 'bookings', label: 'bookings' },
+    { keyPrefix: 'driver_assigned', label: 'Driver Assigned' },
+    { keyPrefix: 'trip_started', label: 'Trip Started' },
+    { keyPrefix: 'trip_completed', label: 'Trip Completed' },
+    { keyPrefix: 'cancelled_before_60', label: 'Trips Cancelled Before 60 Min' },
+    { keyPrefix: 'cancelled_within_60', label: 'Trips Cancelled After 60 Min' }
+  ];
+
+  metricsMap.forEach((mm) => {
+    const p = metrics.find(m => m.metricKey === `${mm.keyPrefix}_prev`);
+    const w = metrics.find(m => m.metricKey === `${mm.keyPrefix}_week`);
+    const mo = metrics.find(m => m.metricKey === `${mm.keyPrefix}_month`);
+    
+    bBody.push([
+      { text: mm.label, ...cellStyle },
+      { text: num(p ? p.value : 0), ...cellStyle, alignment: "right" },
+      { text: num(w ? w.value : 0), ...cellStyle, alignment: "right" },
+      { text: num(mo ? mo.value : 0), ...cellStyle, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 15],
+      },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: bBody,
         },
         layout: {
           hLineWidth: (i) => (i === 1 ? 1.2 : 0),
