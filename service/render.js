@@ -1596,7 +1596,7 @@ function buildDoc({ metrics, series }, reportDate) {
       { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" }
     ],
     [
-      { text: "Prev Day Metrics, Current Month Progress & Current Year Progress", color: INK, fontSize: 10, bold: true },
+      { text: "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]
