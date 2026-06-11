@@ -330,6 +330,11 @@ const SECTIONS = [
     title: "Guaranteed Booking Routes",
     color: "#0d9488",
   },
+  {
+    name: "app_usage",
+    title: "App Usage",
+    color: "#4f46e5",
+  },
 ];
 
 // Stacked-composition band colours, applied in component order (brand palette + tints).
@@ -828,6 +833,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   } else if (sec.name === "profit") {
     const headOrder = ["total_profit", "profit_revenue", "profit_total_expense"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+  } else if (sec.name === "revenue") {
+    const breakOrder = ["rev_subscription_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "trips") {
     const headOrder = ["trips_created", "trips_confirmed", "lead_cost", "trip_cost"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
@@ -887,7 +895,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "app_usage") {
     return block;
   }
 
@@ -1627,7 +1635,7 @@ function buildDoc({ metrics, series }, reportDate) {
   );
 
   content.push(
-    ...pageHeading("KEY METRICS", "Prev Day Metrics, Current Month Progress & Current Year Progress", prettyDate(reportDate), "pb-key-metrics"),
+    ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
     {
       text: "*Note: All revenue figures are GST-excluded.",
       fontSize: 8,
@@ -1722,6 +1730,9 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "guaranteed_booking_routes") {
       content.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
+    if (sec.name === "app_usage") {
+      content.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
+    }
   }
 
 
@@ -1784,7 +1795,7 @@ function buildDoc({ metrics, series }, reportDate) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2102,6 +2113,66 @@ function guaranteedBookingRoutesSection(metrics, color) {
     margin: [0, 10, 0, 0]
   };
 }
+function appUsageSection(metrics, color) {
+  const byFeature = {};
+  metrics.forEach(m => {
+    if (!byFeature[m.metricLabel]) {
+      byFeature[m.metricLabel] = { feature: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_count") byFeature[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_count") byFeature[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_count") byFeature[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byFeature);
+  data.sort((a, b) => a.rank - b.rank); // Sort by original rank (which is this_month_count DESC)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "FEATURE NAME", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY COUNT", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.feature, ...cellStyle },
+      { text: num(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+
 
 function guaranteedTripsSection(metrics, color) {
   let total = 0, today = 0, tomorrow = 0, future = 0;
@@ -2148,12 +2219,13 @@ function guaranteedTripsSection(metrics, color) {
   ];
 
   const metricsMap = [
-    { keyPrefix: 'bookings', label: 'bookings' },
+    { keyPrefix: 'bookings', label: 'Bookings' },
+    { keyPrefix: 'pending', label: 'Pending' },
+    { keyPrefix: 'paid', label: 'Paid' },
     { keyPrefix: 'driver_assigned', label: 'Driver Assigned' },
     { keyPrefix: 'trip_started', label: 'Trip Started' },
     { keyPrefix: 'trip_completed', label: 'Trip Completed' },
-    { keyPrefix: 'cancelled_before_60', label: 'Trips Cancelled Before 60 Min' },
-    { keyPrefix: 'cancelled_within_60', label: 'Trips Cancelled After 60 Min' }
+    { keyPrefix: 'cancelled_trips', label: 'Cancelled Trips' }
   ];
 
   metricsMap.forEach((mm) => {

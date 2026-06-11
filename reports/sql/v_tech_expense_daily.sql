@@ -3,34 +3,66 @@
 -- Google Cloud, Interakt, OTPless, and Cashfree are monthly-averaged and displayed daily: sum(month) / mtd.
 -- All other columns are monthly-averaged and displayed daily: sum(month) / days_in_month.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_tech_expense_daily` AS
-WITH monthly_calc AS (
+WITH raw_daily AS (
   SELECT
     Date_ AS istDate,
-    SUM(IFNULL(Google_cloud, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH) ORDER BY Date_ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_google_cloud,
-    SUM(IFNULL(customer_Interakt_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH) ORDER BY Date_ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_customer_interakt,
-    SUM(IFNULL(Partner_Interakt_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH) ORDER BY Date_ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_partner_interakt,
-    SUM(IFNULL(OTP_Less, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH) ORDER BY Date_ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_otp_less,
-    SUM(IFNULL(Invinsible_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_invincible,
-    SUM(IFNULL(Cashfree, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH) ORDER BY Date_ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_cashfree,
-    SUM(IFNULL(Digital_ocean_, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_digital_ocean,
-    SUM(IFNULL(Claude, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_claude,
-    SUM(IFNULL(ChatGPT, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_chatgpt,
-    SUM(IFNULL(__Slack, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_slack,
-    SUM(IFNULL(___Gemini, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_gemini,
-    SUM(IFNULL(___Whatsapp_tool, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_whatsapp_tool,
-    SUM(IFNULL(___leegality, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_legality,
-    SUM(IFNULL(__Godaddy, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_godaddy,
+    SUM(IFNULL(Google_cloud, 0)) AS google_cloud,
+    SUM(IFNULL(customer_Interakt_, 0)) AS customer_interakt,
+    SUM(IFNULL(Partner_Interakt_, 0)) AS partner_interakt,
+    SUM(IFNULL(OTP_Less, 0)) AS otp_less,
+    SUM(IFNULL(Invinsible_, 0)) AS invincible,
+    SUM(IFNULL(Cashfree, 0)) AS cashfree,
+    SUM(IFNULL(Digital_ocean_, 0)) AS digital_ocean,
+    SUM(IFNULL(Claude, 0)) AS claude,
+    SUM(IFNULL(ChatGPT, 0)) AS chatgpt,
+    SUM(IFNULL(__Slack, 0)) AS slack,
+    SUM(IFNULL(___Gemini, 0)) AS gemini,
+    SUM(IFNULL(___Whatsapp_tool, 0)) AS whatsapp_tool,
+    SUM(IFNULL(___leegality, 0)) AS legality,
+    SUM(IFNULL(__Godaddy, 0)) AS godaddy,
+    SUM(IFNULL(__Superfone, 0)) AS superfone,
+    SUM(IFNULL(__Hiring_Portals, 0)) AS hiring_portals,
+    SUM(IFNULL(__Canva, 0)) AS canva,
+    SUM(IFNULL(kalakar_io, 0)) AS kalakar_io
+  FROM `bwi-cabswalle.expenses.techExp`
+  GROUP BY istDate
+),
+calendar AS (
+  SELECT d AS istDate
+  FROM UNNEST(GENERATE_DATE_ARRAY(
+    (SELECT MIN(Date_) FROM `bwi-cabswalle.expenses.techExp`), 
+    CURRENT_DATE('Asia/Kolkata')
+  )) AS d
+),
+monthly_calc AS (
+  SELECT
+    c.istDate,
+    SUM(IFNULL(r.google_cloud, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH) ORDER BY c.istDate ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_google_cloud,
+    SUM(IFNULL(r.customer_interakt, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH) ORDER BY c.istDate ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_customer_interakt,
+    SUM(IFNULL(r.partner_interakt, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH) ORDER BY c.istDate ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_partner_interakt,
+    SUM(IFNULL(r.otp_less, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH) ORDER BY c.istDate ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_otp_less,
+    SUM(IFNULL(r.invincible, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_invincible,
+    SUM(IFNULL(r.cashfree, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH) ORDER BY c.istDate ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS month_cashfree,
+    SUM(IFNULL(r.digital_ocean, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_digital_ocean,
+    SUM(IFNULL(r.claude, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_claude,
+    SUM(IFNULL(r.chatgpt, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_chatgpt,
+    SUM(IFNULL(r.slack, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_slack,
+    SUM(IFNULL(r.gemini, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_gemini,
+    SUM(IFNULL(r.whatsapp_tool, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_whatsapp_tool,
+    SUM(IFNULL(r.legality, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_legality,
+    SUM(IFNULL(r.godaddy, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_godaddy,
     (
       SELECT SUM(IFNULL(t.__Superfone, 0))
       FROM `bwi-cabswalle.expenses.techExp` t
-      WHERE t.Date_ BETWEEN DATE_SUB(Date_, INTERVAL 365 DAY) AND Date_
+      WHERE t.Date_ BETWEEN DATE_SUB(c.istDate, INTERVAL 365 DAY) AND c.istDate
     ) AS active_superfone_sum,
-    SUM(IFNULL(__Hiring_Portals, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_hiring_portals,
-    SUM(IFNULL(__Canva, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_canva,
-    SUM(IFNULL(kalakar_io, 0)) OVER(PARTITION BY DATE_TRUNC(Date_, MONTH)) AS month_kalakar_io,
-    EXTRACT(DAY FROM Date_) AS mtd,
-    EXTRACT(DAY FROM LAST_DAY(Date_, MONTH)) AS month_days
-  FROM `bwi-cabswalle.expenses.techExp`
+    SUM(IFNULL(r.hiring_portals, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_hiring_portals,
+    SUM(IFNULL(r.canva, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_canva,
+    SUM(IFNULL(r.kalakar_io, 0)) OVER(PARTITION BY DATE_TRUNC(c.istDate, MONTH)) AS month_kalakar_io,
+    EXTRACT(DAY FROM c.istDate) AS mtd,
+    EXTRACT(DAY FROM LAST_DAY(c.istDate, MONTH)) AS month_days
+  FROM calendar c
+  LEFT JOIN raw_daily r ON c.istDate = r.istDate
 )
 SELECT
   istDate,

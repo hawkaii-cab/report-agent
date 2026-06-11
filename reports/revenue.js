@@ -13,7 +13,8 @@ async function build(reportDate) {
     '  CAST(s.istDate AS STRING) AS istDate, ' +
     '  s.revenue AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
-    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue ' +
+    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
+    '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
     'LEFT JOIN ( ' +
@@ -21,6 +22,12 @@ async function build(reportDate) {
     '  FROM `bwi-cabswalle.reporting.v_collection_daily` ' +
     "  WHERE category = 'suvidha' GROUP BY istDate " +
     ') su ON s.istDate = su.istDate ' +
+    'LEFT JOIN ( ' +
+    '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(serviceChargeAmount) AS guaranteed_revenue ' +
+    '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    '  WHERE status IN (\'completed\', \'paid\', \'started\', \'driverAssigned\') ' +
+    '  GROUP BY istDate ' +
+    ') gt ON s.istDate = gt.istDate ' +
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d) ' +
     'ORDER BY s.istDate',
     { start: windowStart, d: reportDate }
@@ -31,11 +38,13 @@ async function build(reportDate) {
   const sub = Number(day(reportDate).subscription_revenue || 0) / 1.18;
   const book = Number(day(reportDate).booking_revenue || 0) / 1.18;
   const suv = Number(day(reportDate).suvidha_revenue || 0) / 1.18;
+  const gt = Number(day(reportDate).guaranteed_revenue || 0) / 1.18;
   const total = sub + book + suv;
 
   const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
   const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
   const suvPrior = Number(day(prior).suvidha_revenue || 0) / 1.18;
+  const gtPrior = Number(day(prior).guaranteed_revenue || 0) / 1.18;
   const totalPrior = subPrior + bookPrior + suvPrior;
 
   const mk = (section, key, label, value, priorValue, unit) => ({
@@ -44,10 +53,11 @@ async function build(reportDate) {
   });
 
   const metrics = [
-    mk('headline',  'total_revenue',           'Total Revenue',         total,  totalPrior,  'inr'),
-    mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue', sub,    subPrior,    'inr'),
-    mk('breakdown', 'rev_booking_revenue',      'Booking Revenue',      book,   bookPrior,   'inr'),
-    mk('breakdown', 'rev_suvidha_revenue',      'Suvidha Revenue',      suv,    suvPrior,    'inr'),
+    mk('headline', 'total_revenue', 'Total Revenue', total, totalPrior, 'inr'),
+    mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue', sub, subPrior, 'inr'),
+    mk('breakdown', 'rev_booking_revenue', 'Booking Revenue', book, bookPrior, 'inr'),
+    mk('breakdown', 'rev_suvidha_revenue', 'Suvidha Revenue', suv, suvPrior, 'inr'),
+    mk('breakdown', 'rev_guaranteed_trips_revenue', 'Guaranteed Trips Revenue', gt, gtPrior, 'inr'),
   ];
 
   const series = [];

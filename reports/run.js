@@ -38,6 +38,7 @@ const REPORTS = [
   require('./state-wise-payment-distribution'),
   require('./guaranteed-trips'),
   require('./guaranteed-booking-routes'),
+  require('./app-usage'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';
