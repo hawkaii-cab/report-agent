@@ -4,9 +4,10 @@ SELECT
   COUNT(DISTINCT tripId) AS bookings,
   COUNT(DISTINCT IF(status = 'pending', tripId, NULL)) AS pending,
   COUNT(DISTINCT IF(status = 'paid', tripId, NULL)) AS paid,
-  COUNT(DISTINCT IF(status = 'driverAssigned', tripId, NULL)) AS driver_assigned,
+  COUNT(DISTINCT IF(status in( 'driverAssigned','driverAssigningManually'), tripId, NULL)) AS driver_assigned,
   COUNT(DISTINCT IF(status = 'started', tripId, NULL)) AS trip_started,
   COUNT(DISTINCT IF(status = 'completed', tripId, NULL)) AS trip_completed,
   COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
 FROM `bwi-cabswalle.businessDataset.guaranteedTrips`
 GROUP BY created_at;
+
