@@ -1267,13 +1267,43 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         return; // Handled specially below
       }
 
-      if (sec.name === "active_users" || sec.name === "driver_ltv") {
+      if (sec.name === "active_users") {
         block.push({
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
             blockHeader(cs.label, SERIES_DESC[cs.key]),
             todayOnlyNumbersRow(cs.key, unit),
             { svg: miniTrendChart(daily, { width: 515, height: 135, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+          ],
+          margin: [12, 2, 0, 0],
+          unbreakable: true,
+        });
+      } else if (sec.name === "driver_ltv") {
+        const mo = (CFG._mo && CFG._mo[cs.key]) || [];
+        const isMonthComplete = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
+        const prog = (CFG._progressMap && CFG._progressMap[sec.name + "||" + cs.key]) || {};
+        const mtd = !isMonthComplete && prog.mtd !== undefined ? prog.mtd : (CFG._mtd ? CFG._mtd[cs.key] : undefined);
+        block.push({
+          stack: [
+            // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+            blockHeader(cs.label, SERIES_DESC[cs.key]),
+            todayOnlyNumbersRow(cs.key, unit),
+            {
+              svg: miniTrendChart(mo, {
+                width: 515,
+                height: 135,
+                color: GRAIN_MONTHLY,
+                partialColor: GRAIN_PARTIAL,
+                labelColor: INK,
+                xLabelFormatter: formatMonthLabel,
+                partial: mtd != null ? { value: mtd, label: "now" } : null,
+                gridRight: 46,
+                gridLeft: 6,
+                gridTop: 12,
+                gridBottom: 18
+              }),
+              width: 515
+            },
           ],
           margin: [12, 2, 0, 0],
           unbreakable: true,
