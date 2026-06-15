@@ -39,6 +39,7 @@ const REPORTS = [
   require('./guaranteed-trips'),
   require('./guaranteed-booking-routes'),
   require('./app-usage'),
+  require('./support-tickets'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

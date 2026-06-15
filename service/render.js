@@ -335,6 +335,11 @@ const SECTIONS = [
     title: "App Usage",
     color: "#4f46e5",
   },
+  {
+    name: "support_tickets",
+    title: "Support Tickets",
+    color: "#db2777",
+  },
 ];
 
 // Stacked-composition band colours, applied in component order (brand palette + tints).
@@ -895,7 +900,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "app_usage") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "app_usage" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1763,6 +1768,9 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "app_usage") {
       content.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
     }
+    if (sec.name === "support_tickets") {
+      content.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
+    }
   }
 
 
@@ -1825,7 +1833,7 @@ function buildDoc({ metrics, series }, reportDate) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2191,6 +2199,183 @@ function appUsageSection(metrics, color) {
           vLineWidth: () => 0,
           hLineColor: () => color || INDIGO,
           paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function supportTicketsSection(metrics, color) {
+  const byCategory = {};
+  const totals = { total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0 };
+  
+  metrics.forEach(m => {
+    if (m.section === "headline") {
+      if (m.metricKey === "total_tickets") totals.total = m.value;
+      if (m.metricKey === "total_open") totals.open = m.value;
+      if (m.metricKey === "total_in_progress") totals.inProgress = m.value;
+      if (m.metricKey === "total_hold") totals.hold = m.value;
+      if (m.metricKey === "total_resolved") totals.resolved = m.value;
+      return;
+    }
+    
+    const category = m.metricLabel;
+    if (!byCategory[category]) {
+      byCategory[category] = { category, total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0, rank: m.priorValue };
+    }
+    
+    if (m.metricKey === "category_total_tickets") byCategory[category].total = m.value;
+    if (m.metricKey === "category_open_count") byCategory[category].open = m.value;
+    if (m.metricKey === "category_in_progress_count") byCategory[category].inProgress = m.value;
+    if (m.metricKey === "category_hold_count") byCategory[category].hold = m.value;
+    if (m.metricKey === "category_resolved_count") byCategory[category].resolved = m.value;
+  });
+
+  const data = Object.values(byCategory);
+  data.sort((a, b) => a.rank - b.rank); // Sort by total count descending
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 9, color: INK, margin: [0, 3, 0, 0] };
+
+  // 5 horizontal neobrutalist KPI cards in a single row
+  const kpiColumns = [
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL TICKETS", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.total), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "all-time", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL OPEN", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.open), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: open", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL IN PROGRESS", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.inProgress), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: inProgress", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL HOLD", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.hold), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: hold", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL RESOLVED", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.resolved), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: resolved", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    }
+  ];
+
+  const tableBody = [
+    [
+      { text: "CATEGORY", ...headerStyle, alignment: "left" },
+      { text: "TOTAL TICKETS", ...headerStyle, alignment: "right" },
+      { text: "OPEN", ...headerStyle, alignment: "right" },
+      { text: "IN PROGRESS", ...headerStyle, alignment: "right" },
+      { text: "HOLD", ...headerStyle, alignment: "right" },
+      { text: "RESOLVED", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.category, ...cellStyle },
+      { text: num(r.total), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.open), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.inProgress), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.hold), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.resolved), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        columns: kpiColumns,
+        columnGap: 9,
+        margin: [12, 0, 0, 16]
+      },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 12),
           paddingRight: () => 0,
           paddingTop: () => 4,
           paddingBottom: () => 4,

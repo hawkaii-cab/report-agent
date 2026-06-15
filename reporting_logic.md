@@ -372,3 +372,13 @@ Metrics tracked:
 * **Logic:** Maps feature names to Technical screen names using a CTE (`screen_mapping`), left joins screen count events (`driverAppScreenCountEvents`) and calculates the **distinct count of driver IDs (`COUNT(DISTINCT driverId)`)** for the target day, current week range, and current month range, and displays the counts sorted by month-to-date counts descending.
 * **Layout:** This section is configured to only render the header banner and the feature counts table, explicitly bypassing the default KPI grid and trend charts.
 
+---
+
+## 25. Support Tickets
+* **PDF Section Title:** Support Tickets
+* **Module:** `reports/support-tickets.js`
+* **Domain Meaning:** Displays a complete all-time snapshot of help desk support tickets, showing tickets grouped by category and their current workflow states.
+* **Logic:** Aggregates support tickets from `production.supportTickets` to compute overall counts of tickets and status groups (open, inProgress, hold, resolved) as `headline` metrics, and category-level status splits as `breakdown` metrics.
+* **Layout:** Configured as a standalone page with no trend charts, displaying 5 neobrutalist KPI cards for totals and a detailed category table.
+
+
