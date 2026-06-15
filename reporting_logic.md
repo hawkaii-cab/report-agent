@@ -59,7 +59,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 * **Suvidha Revenue** (`rev_suvidha_revenue`)
   * *Logic:* Net service charge revenue `(amount - suvidhaTax) / 1.18` from Suvidha payments.
 * **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`)
-  * *Logic:* Service charge amount (`serviceChargeAmount`) from guaranteed trips table divided by 1.18. Only includes trips whose status is `completed`, `paid`, `started`, or `driverAssigned`.
+  * *Logic:* Service charge amount (`serviceChargeAmount`) from guaranteed trips table divided by 1.18. Only includes trips whose status is `completed`, `paid`, `started`, `driverAssigned`, or `tripLocked`.
 
 ---
 
@@ -347,11 +347,13 @@ Metrics tracked:
    * *Logic:* `COUNT(DISTINCT IF(status = 'paid', tripId, NULL))`.
 4. **Driver Assigned** (`driver_assigned`)
    * *Logic:* `COUNT(DISTINCT IF(status = 'driverAssigned', tripId, NULL))` (using the unique mutual exclusion status).
-5. **Trip Started** (`trip_started`)
+5. **Trip Locked** (`trip_locked`)
+   * *Logic:* `COUNT(DISTINCT IF(status = 'tripLocked', tripId, NULL))`.
+6. **Trip Started** (`trip_started`)
    * *Logic:* `COUNT(DISTINCT IF(status = 'started', tripId, NULL))`.
-6. **Trip Completed** (`trip_completed`)
+7. **Trip Completed** (`trip_completed`)
    * *Logic:* `COUNT(DISTINCT IF(status = 'completed', tripId, NULL))`.
-7. **Cancelled Trips** (`cancelled_trips`)
+8. **Cancelled Trips** (`cancelled_trips`)
    * *Logic:* `COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL))` (combined cancelled statuses).
 
 ---

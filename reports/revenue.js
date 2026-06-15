@@ -25,7 +25,7 @@ async function build(reportDate) {
     'LEFT JOIN ( ' +
     '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(serviceChargeAmount) AS guaranteed_revenue ' +
     '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
-    '  WHERE status IN (\'completed\', \'paid\', \'started\', \'driverAssigned\') ' +
+    '  WHERE status IN (\'completed\', \'paid\', \'started\', \'driverAssigned\', \'tripLocked\') ' +
     '  GROUP BY istDate ' +
     ') gt ON s.istDate = gt.istDate ' +
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d) ' +

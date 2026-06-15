@@ -5,16 +5,31 @@ const { query } = require('./lib');
 const REPORT_NAME = 'support_tickets';
 
 const q = `
+  WITH categorized AS (
+    SELECT
+      CASE 
+        WHEN LOWER(category) IN ('border tax', 'state tax', 'aitp', 'puc', 'rc change') THEN 'Tax'
+        WHEN LOWER(category) IN ('profile', 'photos/videos', 'photos & videos', 'intro video') THEN 'Profile'
+        WHEN LOWER(category) IN ('language', 'language selection') THEN 'Language'
+        WHEN LOWER(category) IN ('challan', 'suvidha') THEN 'Challan'
+        WHEN LOWER(category) IN ('aadhaar', 'dl') THEN 'KYC / Verification'
+        WHEN LOWER(category) IN ('social links', 'social wall') THEN 'Social'
+        ELSE category
+      END AS merged_category,
+      ticketId,
+      status
+    FROM \`bwi-cabswalle.production.supportTickets\`
+  )
   SELECT
-    category,
+    merged_category AS category,
     COUNT(ticketId) AS total_tickets,
     COUNTIF(status = 'open') AS open_count,
     COUNTIF(status = 'inProgress') AS in_progress_count,
     COUNTIF(status = 'hold') AS hold_count,
     COUNTIF(status = 'resolved') AS resolved_count
-  FROM \`bwi-cabswalle.production.supportTickets\`
+  FROM categorized
   GROUP BY category
-  ORDER BY COUNT(ticketId) DESC
+  ORDER BY total_tickets DESC
 `;
 
 async function build(reportDate) {

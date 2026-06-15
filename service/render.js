@@ -2438,6 +2438,7 @@ function guaranteedTripsSection(metrics, color) {
     { keyPrefix: 'pending', label: 'Pending' },
     { keyPrefix: 'paid', label: 'Paid' },
     { keyPrefix: 'driver_assigned', label: 'Driver Assigned' },
+    { keyPrefix: 'trip_locked', label: 'Trip Locked' },
     { keyPrefix: 'trip_started', label: 'Trip Started' },
     { keyPrefix: 'trip_completed', label: 'Trip Completed' },
     { keyPrefix: 'cancelled_trips', label: 'Cancelled Trips' }

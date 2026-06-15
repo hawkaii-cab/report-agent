@@ -35,6 +35,7 @@ async function build(reportDate) {
         COUNT(DISTINCT IF(status = 'pending', tripId, NULL)) AS pending,
         COUNT(DISTINCT IF(status = 'paid', tripId, NULL)) AS paid,
         COUNT(DISTINCT IF(status = 'driverAssigned', tripId, NULL)) AS driver_assigned,
+        COUNT(DISTINCT IF(status = 'tripLocked', tripId, NULL)) AS trip_locked,
         COUNT(DISTINCT IF(status = 'started', tripId, NULL)) AS trip_started,
         COUNT(DISTINCT IF(status = 'completed', tripId, NULL)) AS trip_completed,
         COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
@@ -47,6 +48,7 @@ async function build(reportDate) {
         COUNT(DISTINCT IF(status = 'pending', tripId, NULL)) AS pending,
         COUNT(DISTINCT IF(status = 'paid', tripId, NULL)) AS paid,
         COUNT(DISTINCT IF(status = 'driverAssigned', tripId, NULL)) AS driver_assigned,
+        COUNT(DISTINCT IF(status = 'tripLocked', tripId, NULL)) AS trip_locked,
         COUNT(DISTINCT IF(status = 'started', tripId, NULL)) AS trip_started,
         COUNT(DISTINCT IF(status = 'completed', tripId, NULL)) AS trip_completed,
         COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
@@ -58,22 +60,25 @@ async function build(reportDate) {
       (SELECT pending FROM prev_day) AS pending_prev,
       (SELECT paid FROM prev_day) AS paid_prev,
       (SELECT driver_assigned FROM prev_day) AS driver_assigned_prev,
+      (SELECT trip_locked FROM prev_day) AS trip_locked_prev,
       (SELECT trip_started FROM prev_day) AS trip_started_prev,
       (SELECT trip_completed FROM prev_day) AS trip_completed_prev,
       (SELECT cancelled_trips FROM prev_day) AS cancelled_trips_prev,
-
+ 
       (SELECT bookings FROM week_range) AS bookings_week,
       (SELECT pending FROM week_range) AS pending_week,
       (SELECT paid FROM week_range) AS paid_week,
       (SELECT driver_assigned FROM week_range) AS driver_assigned_week,
+      (SELECT trip_locked FROM week_range) AS trip_locked_week,
       (SELECT trip_started FROM week_range) AS trip_started_week,
       (SELECT trip_completed FROM week_range) AS trip_completed_week,
       (SELECT cancelled_trips FROM week_range) AS cancelled_trips_week,
-
+ 
       (SELECT bookings FROM month_range) AS bookings_month,
       (SELECT pending FROM month_range) AS pending_month,
       (SELECT paid FROM month_range) AS paid_month,
       (SELECT driver_assigned FROM month_range) AS driver_assigned_month,
+      (SELECT trip_locked FROM month_range) AS trip_locked_month,
       (SELECT trip_started FROM month_range) AS trip_started_month,
       (SELECT trip_completed FROM month_range) AS trip_completed_month,
       (SELECT cancelled_trips FROM month_range) AS cancelled_trips_month
@@ -151,6 +156,7 @@ async function build(reportDate) {
     { keyPrefix: 'pending', label: 'Pending' },
     { keyPrefix: 'paid', label: 'Paid' },
     { keyPrefix: 'driver_assigned', label: 'Driver Assigned' },
+    { keyPrefix: 'trip_locked', label: 'Trip Locked' },
     { keyPrefix: 'trip_started', label: 'Trip Started' },
     { keyPrefix: 'trip_completed', label: 'Trip Completed' },
     { keyPrefix: 'cancelled_trips', label: 'Cancelled Trips' }

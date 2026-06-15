@@ -8,7 +8,7 @@ const q = `
     SELECT 'customer duties', 'customerDutyNew' UNION ALL
     SELECT 'driver duties', 'driverDuties' UNION ALL
     SELECT 'Suvidha', 'toolScreen' UNION ALL
-    SELECT 'challan', 'payChallan' UNION ALL
+    SELECT 'challan', 'challanSuvidhaNew' UNION ALL
     SELECT 'insurance', 'insuranceSuvidha' UNION ALL
     SELECT 'borderTax', 'borderTax' UNION ALL
     SELECT 'stateTax', 'stateTax' UNION ALL
