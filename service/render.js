@@ -435,6 +435,17 @@ function avgRange(valMap, startStr, endStr) {
   return count > 0 ? sum / count : null;
 }
 
+async function getActiveHoldForRange(startDate, endDate) {
+  const res = await query(
+    "SELECT IFNULL(SUM(advanceAmount), 0) AS amount " +
+    "FROM `bwi-cabswalle.businessDataset.guaranteedTrips` " +
+    "WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@end) " +
+    "  AND status IN ('driverAssigned', 'driverAssigningManually', 'tripLocked', 'started')",
+    { start: startDate, end: endDate }
+  );
+  return Number(res[0] && res[0].amount || 0);
+}
+
 // --- data ---
 
 async function fetchData(reportDate) {
@@ -612,7 +623,10 @@ async function fetchData(reportDate) {
 
       // WTD
       let wtdVal, priorWtdVal;
-      if (isDirectTripMetric) {
+      if (metricKey === "guaranteed_hold_amount") {
+        wtdVal = await getActiveHoldForRange(weekStart, reportDate);
+        priorWtdVal = await getActiveHoldForRange(prevWeekStart, prevWeekEnd);
+      } else if (isDirectTripMetric) {
         // Map metric keys (from ReportMetrics) to SQL view column names
         const tripColMap = { trips_created: 'created_trips', trips_confirmed: 'confirmed_trips' };
         const col = tripColMap[metricKey] || metricKey;
@@ -638,7 +652,10 @@ async function fetchData(reportDate) {
 
       // MTD
       let mtdVal, priorMtdVal;
-      if (isDirectTripMetric) {
+      if (metricKey === "guaranteed_hold_amount") {
+        mtdVal = await getActiveHoldForRange(monthStartDay, reportDate);
+        priorMtdVal = await getActiveHoldForRange(prevMonthStartDay, priorMonthMatchingDay);
+      } else if (isDirectTripMetric) {
         const tripColMap = { trips_created: 'created_trips', trips_confirmed: 'confirmed_trips' };
         const col = tripColMap[metricKey] || metricKey;
         const curMoRow = tripMonthlyMap[monthStartDay] || {};
@@ -840,6 +857,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
   } else if (sec.name === "revenue") {
     const breakOrder = ["rev_subscription_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else if (sec.name === "consumption") {
+    const breakOrder = ["booking_consumption", "suvidha_consumption", "guaranteed_hold_amount", "others_consumption"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "trips") {
     const headOrder = ["trips_created", "trips_confirmed", "lead_cost", "trip_cost"];
@@ -2213,7 +2233,7 @@ function appUsageSection(metrics, color) {
 function supportTicketsSection(metrics, color) {
   const byCategory = {};
   const totals = { total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0 };
-  
+
   metrics.forEach(m => {
     if (m.section === "headline") {
       if (m.metricKey === "total_tickets") totals.total = m.value;
@@ -2223,12 +2243,12 @@ function supportTicketsSection(metrics, color) {
       if (m.metricKey === "total_resolved") totals.resolved = m.value;
       return;
     }
-    
+
     const category = m.metricLabel;
     if (!byCategory[category]) {
       byCategory[category] = { category, total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0, rank: m.priorValue };
     }
-    
+
     if (m.metricKey === "category_total_tickets") byCategory[category].total = m.value;
     if (m.metricKey === "category_open_count") byCategory[category].open = m.value;
     if (m.metricKey === "category_in_progress_count") byCategory[category].inProgress = m.value;
@@ -2448,7 +2468,7 @@ function guaranteedTripsSection(metrics, color) {
     const p = metrics.find(m => m.metricKey === `${mm.keyPrefix}_prev`);
     const w = metrics.find(m => m.metricKey === `${mm.keyPrefix}_week`);
     const mo = metrics.find(m => m.metricKey === `${mm.keyPrefix}_month`);
-    
+
     bBody.push([
       { text: mm.label, ...cellStyle },
       { text: num(p ? p.value : 0), ...cellStyle, alignment: "right" },

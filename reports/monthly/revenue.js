@@ -14,7 +14,8 @@ async function build(reportMonthEnd) {
     '  CAST(s.monthStart AS STRING) AS monthStart, ' +
     '  s.revenue AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
-    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue ' +
+    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
+    '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_subscription_monthly` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_monthly` b ON s.monthStart = b.monthStart ' +
     'LEFT JOIN ( ' +
@@ -22,6 +23,12 @@ async function build(reportMonthEnd) {
     '  FROM `bwi-cabswalle.reporting.v_collection_monthly` ' +
     "  WHERE category = 'suvidha' GROUP BY monthStart " +
     ') su ON s.monthStart = su.monthStart ' +
+    'LEFT JOIN ( ' +
+    '  SELECT DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), MONTH) AS monthStart, SUM(advanceAmount) AS guaranteed_revenue ' +
+    '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    '  WHERE status = \'completed\' ' +
+    '  GROUP BY monthStart ' +
+    ') gt ON s.monthStart = gt.monthStart ' +
     'WHERE s.monthStart BETWEEN DATE(@start) AND DATE(@end) ' +
     'ORDER BY s.monthStart',
     { start: months[0], end: cur }
@@ -33,7 +40,8 @@ async function build(reportMonthEnd) {
     const sub = Number(d.subscription_revenue || 0) / 1.18;
     const book = Number(d.booking_revenue || 0) / 1.18;
     const suv = Number(d.suvidha_revenue || 0) / 1.18;
-    return { sub, book, suv, total: sub + book + suv };
+    const gt = Number(d.guaranteed_revenue || 0) / 1.18;
+    return { sub, book, suv, gt, total: sub + book + suv + gt };
   };
 
   const c = parts(cur), p = parts(prior);
@@ -47,6 +55,7 @@ async function build(reportMonthEnd) {
     mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue', c.sub,   p.sub),
     mk('breakdown', 'rev_booking_revenue',      'Booking Revenue',      c.book,  p.book),
     mk('breakdown', 'rev_suvidha_revenue',      'Suvidha Revenue',      c.suv,   p.suv),
+    mk('breakdown', 'rev_guaranteed_trips_revenue', 'Guaranteed Trips Revenue', c.gt, p.gt),
   ];
 
   const series = [];

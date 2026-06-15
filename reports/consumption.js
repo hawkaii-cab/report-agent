@@ -20,7 +20,23 @@ async function build(reportDate) {
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
-  const rows = [...consumptionRows, ...topupRows];
+  const holdRows = await query(
+    'SELECT CAST(DATE(createdAt, \'Asia/Kolkata\') AS STRING) AS istDate, ' +
+    '  SUM(CASE ' +
+    '    WHEN status IN (\'driverAssigned\', \'driverAssigningManually\', \'tripLocked\', \'started\') THEN advanceAmount ' +
+    '    ELSE 0 ' +
+    '  END) AS amount ' +
+    'FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    'WHERE DATE(createdAt, \'Asia/Kolkata\') BETWEEN DATE(@start) AND DATE(@d) ' +
+    'GROUP BY istDate',
+    { start: windowStart, d: reportDate }
+  );
+  const formattedHoldRows = holdRows.map(hr => ({
+    istDate: hr.istDate,
+    category: 'guaranteed_hold',
+    amount: hr.amount
+  }));
+  const rows = [...consumptionRows, ...topupRows, ...formattedHoldRows];
   // cat=null sums the three debit categories — total wallet debits (outflow).
   // walletTopUp lives in the same view but is excluded from that total.
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
@@ -34,6 +50,7 @@ async function build(reportDate) {
     { section: 'headline',  key: 'wallet_topup',        label: 'Wallet Recharge',     cat: 'walletTopUp' },
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking', cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha', cat: 'suvidha' },
+    { section: 'breakdown', key: 'guaranteed_hold_amount', label: 'Hold Amount (Guaranteed Trips)', cat: 'guaranteed_hold' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other',   cat: 'others' },
   ];
 

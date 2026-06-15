@@ -51,7 +51,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ### Subsections & Metrics
 * **Total Revenue** (`total_revenue`)
-  * *Logic:* `(Subscription Revenue + Booking Revenue + Suvidha Revenue) / 1.18` (note: does not include Guaranteed Trips Revenue).
+  * *Logic:* `(Subscription Revenue + Booking Revenue + Suvidha Revenue + Guaranteed Trips Revenue) / 1.18`.
 * **Subscription Revenue** (`rev_subscription_revenue`)
   * *Logic:* Net subscription collections divided by 1.18.
 * **Booking Revenue** (`rev_booking_revenue`)
@@ -59,7 +59,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 * **Suvidha Revenue** (`rev_suvidha_revenue`)
   * *Logic:* Net service charge revenue `(amount - suvidhaTax) / 1.18` from Suvidha payments.
 * **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`)
-  * *Logic:* Service charge amount (`serviceChargeAmount`) from guaranteed trips table divided by 1.18. Only includes trips whose status is `completed`, `paid`, `started`, `driverAssigned`, or `tripLocked`.
+  * *Logic:* Advance amount (`advanceAmount`) from guaranteed trips table divided by 1.18. Only includes trips whose status is `completed`.
 
 ---
 
@@ -73,7 +73,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 * **Total Profit** (`total_profit`)
   * *Logic:* `Net Revenue - (Marketing Expenses + Tech Expenses + Other Expenses)`.
 * **Total Revenue** (`profit_revenue`)
-  * *Logic:* Composited Net Revenue (same as `total_revenue` in the Revenue section).
+  * *Logic:* Composited Net Revenue (same as `total_revenue` in the Revenue section, including Completed Guaranteed Trips Revenue).
 * **Total Expense** (`profit_total_expense`)
   * *Logic:* The sum of all Marketing, Tech, and Other expenses.
 
@@ -94,6 +94,11 @@ This document provides a detailed reference of the SQL queries, source tables, c
   * *Logic:* Wallet debits where `category = 'booking'`.
 * **Suvidha** (`suvidha_consumption`)
   * *Logic:* Wallet debits where `category = 'suvidha'`.
+* **Hold Amount (Guaranteed Trips)** (`guaranteed_hold_amount`)
+  * *Logic:* Sum of `advanceAmount` from `guaranteedTrips` that are currently in active hold status (`status IN ('driverAssigned', 'driverAssigningManually', 'tripLocked', 'started')`), grouped by the trip's creation date (`createdAt`). Excluded from total Wallet Consumption.
+    * *Daily:* Sums `advanceAmount` of active holds created on the report date.
+    * *Weekly:* Sums `advanceAmount` of active holds created during the ISO-week of the report date.
+    * *Monthly / Progress:* Sums `advanceAmount` of active holds created during the calendar month of the report date (or year-to-date for YTD).
 * **Other** (`others_consumption`)
   * *Logic:* Wallet debits where `category = 'others'`.
 

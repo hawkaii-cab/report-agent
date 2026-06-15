@@ -21,7 +21,23 @@ async function build(reportMonthEnd) {
     'WHERE monthStart BETWEEN DATE(@start) AND DATE(@end)',
     { start: months[0], end: cur }
   );
-  const rows = [...consumptionRows, ...topupRows];
+  const holdRows = await query(
+    'SELECT CAST(DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), MONTH) AS STRING) AS monthStart, ' +
+    '  SUM(CASE ' +
+    '    WHEN status IN (\'driverAssigned\', \'driverAssigningManually\', \'tripLocked\', \'started\') THEN advanceAmount ' +
+    '    ELSE 0 ' +
+    '  END) AS amount ' +
+    'FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    'WHERE DATE(createdAt, \'Asia/Kolkata\') BETWEEN DATE(@start) AND DATE(@end) ' +
+    'GROUP BY monthStart',
+    { start: months[0], end: reportMonthEnd }
+  );
+  const formattedHoldRows = holdRows.map(hr => ({
+    monthStart: hr.monthStart,
+    category: 'guaranteed_hold',
+    amount: hr.amount
+  }));
+  const rows = [...consumptionRows, ...topupRows, ...formattedHoldRows];
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
   const sumFor = (ms, cat) => rows
     .filter((r) => r.monthStart === ms && (cat === null ? DEBIT_CATS.includes(r.category) : r.category === cat))
@@ -32,6 +48,7 @@ async function build(reportMonthEnd) {
     { section: 'headline',  key: 'wallet_topup',        label: 'Wallet Recharge',    cat: 'walletTopUp' },
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking',            cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha',            cat: 'suvidha' },
+    { section: 'breakdown', key: 'guaranteed_hold_amount', label: 'Hold Amount (Guaranteed Trips)', cat: 'guaranteed_hold' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other',              cat: 'others' },
   ];
 

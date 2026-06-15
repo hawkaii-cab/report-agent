@@ -23,9 +23,9 @@ async function build(reportDate) {
     "  WHERE category = 'suvidha' GROUP BY istDate " +
     ') su ON s.istDate = su.istDate ' +
     'LEFT JOIN ( ' +
-    '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(serviceChargeAmount) AS guaranteed_revenue ' +
+    '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(advanceAmount) AS guaranteed_revenue ' +
     '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
-    '  WHERE status IN (\'completed\', \'paid\', \'started\', \'driverAssigned\', \'tripLocked\') ' +
+    '  WHERE status = \'completed\' ' +
     '  GROUP BY istDate ' +
     ') gt ON s.istDate = gt.istDate ' +
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d) ' +
@@ -39,13 +39,13 @@ async function build(reportDate) {
   const book = Number(day(reportDate).booking_revenue || 0) / 1.18;
   const suv = Number(day(reportDate).suvidha_revenue || 0) / 1.18;
   const gt = Number(day(reportDate).guaranteed_revenue || 0) / 1.18;
-  const total = sub + book + suv;
+  const total = sub + book + suv + gt;
 
   const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
   const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
   const suvPrior = Number(day(prior).suvidha_revenue || 0) / 1.18;
   const gtPrior = Number(day(prior).guaranteed_revenue || 0) / 1.18;
-  const totalPrior = subPrior + bookPrior + suvPrior;
+  const totalPrior = subPrior + bookPrior + suvPrior + gtPrior;
 
   const mk = (section, key, label, value, priorValue, unit) => ({
     reportName: REPORT_NAME, section, metricKey: key, metricLabel: label,
@@ -67,7 +67,8 @@ async function build(reportDate) {
     const s = Number(d.subscription_revenue || 0) / 1.18;
     const b = Number(d.booking_revenue || 0) / 1.18;
     const sv = Number(d.suvidha_revenue || 0) / 1.18;
-    series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv });
+    const g = Number(d.guaranteed_revenue || 0) / 1.18;
+    series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv + g });
   }
 
   return { metrics, series };

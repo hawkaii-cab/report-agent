@@ -15,6 +15,7 @@ const LABELS = {
   rev_subscription_revenue: 'Subscription Revenue',
   rev_booking_revenue: 'Booking Revenue',
   suvidha_total_revenue: 'Suvidha Revenue',
+  rev_guaranteed_trips_revenue: 'Guaranteed Trips Revenue',
   total_profit: 'Total Profit',
   profit_total_expense: 'Total Expense',
   total_expense: 'Marketing Expense',
@@ -42,15 +43,23 @@ async function build(reportDate) {
     'FROM `bwi-cabswalle.reporting.v_collection_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
+  // Revenue — mirrors revenue.js ((subscription + booking + suvidha-net + guaranteed) / 1.18).
   const [rev] = await query(
     'SELECT SUM(s.revenue) / 1.18 AS rev_subscription_revenue, ' +
     'SUM(IFNULL(b.booking_revenue, 0)) / 1.18 AS rev_booking_revenue, ' +
-    '(SUM(s.revenue) + SUM(IFNULL(b.booking_revenue, 0)) + SUM(IFNULL(su.net_revenue, 0))) / 1.18 AS total_revenue ' +
+    'SUM(IFNULL(gt.guaranteed_revenue, 0)) / 1.18 AS rev_guaranteed_trips_revenue, ' +
+    '(SUM(s.revenue) + SUM(IFNULL(b.booking_revenue, 0)) + SUM(IFNULL(su.net_revenue, 0)) + SUM(IFNULL(gt.guaranteed_revenue, 0))) / 1.18 AS total_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
     "LEFT JOIN (SELECT istDate, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue " +
     "  FROM `bwi-cabswalle.reporting.v_collection_daily` WHERE category = 'suvidha' GROUP BY istDate) su " +
     '  ON s.istDate = su.istDate ' +
+    'LEFT JOIN ( ' +
+    '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(advanceAmount) AS guaranteed_revenue ' +
+    '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    '  WHERE status = \'completed\' ' +
+    '  GROUP BY istDate ' +
+    ') gt ON s.istDate = gt.istDate ' +
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
