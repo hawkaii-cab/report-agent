@@ -2068,6 +2068,18 @@ function stateWisePaymentDistributionSection(metrics, color) {
     finalData = [...top20, othersRow];
   }
 
+  // Find maximum values for each column, excluding the "Others" row
+  let maxPlans = 0;
+  let maxSuvidha = 0;
+  let maxBooking = 0;
+  finalData.forEach(r => {
+    if (r.state !== "Others") {
+      if (r.plans > maxPlans) maxPlans = r.plans;
+      if (r.suvidha > maxSuvidha) maxSuvidha = r.suvidha;
+      if (r.booking > maxBooking) maxBooking = r.booking;
+    }
+  });
+
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
 
@@ -2081,11 +2093,15 @@ function stateWisePaymentDistributionSection(metrics, color) {
   ];
 
   finalData.forEach((r) => {
+    const isPlansMax = r.plans === maxPlans && maxPlans > 0 && r.state !== "Others";
+    const isSuvidhaMax = r.suvidha === maxSuvidha && maxSuvidha > 0 && r.state !== "Others";
+    const isBookingMax = r.booking === maxBooking && maxBooking > 0 && r.state !== "Others";
+
     tableBody.push([
       { text: r.state, ...cellStyle },
-      { text: num(r.plans), ...cellStyle, bold: true, alignment: "right" },
-      { text: num(r.suvidha), ...cellStyle, bold: true, alignment: "right" },
-      { text: num(r.booking), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.plans), ...cellStyle, bold: true, alignment: "right", ...(isPlansMax ? { fillColor: "#dcfce7" } : {}) },
+      { text: num(r.suvidha), ...cellStyle, bold: true, alignment: "right", ...(isSuvidhaMax ? { fillColor: "#dcfce7" } : {}) },
+      { text: num(r.booking), ...cellStyle, bold: true, alignment: "right", ...(isBookingMax ? { fillColor: "#dcfce7" } : {}) },
     ]);
   });
 

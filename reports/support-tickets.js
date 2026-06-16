@@ -22,11 +22,11 @@ const q = `
   )
   SELECT
     merged_category AS category,
-    COUNT(ticketId) AS total_tickets,
-    COUNTIF(status = 'open') AS open_count,
-    COUNTIF(status = 'inProgress') AS in_progress_count,
-    COUNTIF(status = 'hold') AS hold_count,
-    COUNTIF(status = 'resolved') AS resolved_count
+    COUNT(DISTINCT ticketId) AS total_tickets,
+    COUNT(DISTINCT IF(status = 'open', ticketId, NULL)) AS open_count,
+    COUNT(DISTINCT IF(status = 'inProgress', ticketId, NULL)) AS in_progress_count,
+    COUNT(DISTINCT IF(status = 'hold', ticketId, NULL)) AS hold_count,
+    COUNT(DISTINCT IF(status = 'resolved', ticketId, NULL)) AS resolved_count
   FROM categorized
   GROUP BY category
   ORDER BY total_tickets DESC
