@@ -40,7 +40,11 @@ functions.http("runDailyReport", async (req, res) => {
       }
       // Render the latest day that actually has rolled-up data so the smoke test always
       // produces a real report regardless of when the deploy lands relative to the daily cron.
-      const rows = await query("SELECT MAX(reportDate) AS d FROM reporting.ReportMetrics");
+      // Filter out partial backfills (like a single metric inserted for the next day) by ensuring count > 10.
+      const rows = await query(
+        "SELECT reportDate AS d FROM `bwi-cabswalle.reporting.ReportMetrics` " +
+        "GROUP BY reportDate HAVING COUNT(*) > 10 ORDER BY reportDate DESC LIMIT 1"
+      );
       const reportDate = dateArg || rows?.[0]?.d?.value || yesterdayIST();
       let t = Date.now();
       await renderPdf(reportDate, OUT_DIR, MERGED_CFG);
