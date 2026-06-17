@@ -37,6 +37,7 @@ async function build(reportDate) {
     amount: hr.amount
   }));
   const rows = [...consumptionRows, ...topupRows, ...formattedHoldRows];
+  
   // cat=null sums the three debit categories — total wallet debits (outflow).
   // walletTopUp lives in the same view but is excluded from that total.
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
@@ -65,7 +66,8 @@ async function build(reportDate) {
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     for (const d of defs) {
-      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: sumFor(ds, d.cat) });
+      const val = sumFor(ds, d.cat);
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: val });
     }
   }
   return { metrics, series };

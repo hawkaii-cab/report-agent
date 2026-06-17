@@ -24,6 +24,7 @@ const REPORTS = [
   require('./users'),
   require('./active-users'),
   require('./consumption'),
+  require('./driver-wallet-balance'),
   require('./driver-ltv'),
   require('./daily-arpu'),
   require('./trips'),
@@ -79,6 +80,28 @@ async function runRollup(reportDate) {
   console.log(`report-agent rollup — reportDate ${reportDate} (IST)${AI_ON ? '' : '  [AI off]'}\n`);
 
   await applyViews();
+
+  console.log("  syncing daily driver wallet balance...");
+  try {
+    await query(`
+      MERGE \`bwi-cabswalle.reporting.t_current_driver_balance_daily\` T
+      USING (
+        SELECT
+          DATE(syncedAt, 'Asia/Kolkata') AS syncedAt,
+          SUM(balance) AS total_balance
+        FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
+        WHERE DATE(syncedAt, 'Asia/Kolkata') = DATE_SUB(CURRENT_DATE('Asia/Kolkata'), INTERVAL 0 DAY)
+        GROUP BY 1
+      ) S
+      ON T.syncedAt = S.syncedAt
+      WHEN MATCHED THEN
+        UPDATE SET total_balance = S.total_balance
+      WHEN NOT MATCHED THEN
+        INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
+    `);
+  } catch (err) {
+    console.warn("  WARNING: Could not sync driver wallet balance:", err.message);
+  }
 
   // AI.FORECAST projection + expected-range grounding for every headline series.
   let fc = { grounding: {}, forecast: {} };

@@ -31,6 +31,7 @@ const LABELS = {
   suvidha_taxes_revenue: 'Taxes Revenue',
   suvidha_challan_revenue: 'Challan Revenue',
   suvidha_total_collection: 'Suvidha Total Collection',
+  driver_wallet_balance: 'Driver Wallet Balance',
 };
 
 async function build(reportDate) {
@@ -106,9 +107,21 @@ async function build(reportDate) {
     "SELECT IFNULL(SUM(amount), 0) AS suvidha_total_collection " +
     "FROM `bwi-cabswalle.reporting.v_suvidha_daily` " +
     "WHERE istDate BETWEEN DATE(@start) AND DATE(@d)",
-    p);
+    p
+  );
 
-  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc };
+  let driver_wallet_balance = 0;
+  try {
+    const [balRow] = await query(
+      'SELECT total_balance FROM `bwi-cabswalle.reporting.t_current_driver_balance_daily` WHERE syncedAt = DATE(@d)',
+      p
+    );
+    driver_wallet_balance = balRow ? Number(balRow.total_balance) || 0 : 0;
+  } catch (err) {
+    console.warn("  WARNING: Could not fetch YTD driver wallet balance:", err.message);
+  }
+
+  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, driver_wallet_balance };
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'ytd', metricKey: k, metricLabel: LABELS[k],

@@ -97,6 +97,7 @@ const SERIES_DESC = {
 const STOCK_KEYS = new Set([
   "premium_users", "premium_users_daily", "active_membership",
   "active_users_daily", "active_users_7d", "active_users_30d",
+  "driver_wallet_balance",
 ]);
 
 // --- cover palette ---
@@ -189,6 +190,13 @@ const SECTIONS = [
       { series: "booking_consumption", title: "Booking" },
       { series: "suvidha_consumption", title: "Suvidha" },
     ],
+  },
+  {
+    name: "driver_wallet_balance",
+    title: "Driver Wallet Balance",
+    series: "driver_wallet_balance",
+    color: "#4f46e5",
+    chartType: "area-basic",
   },
   {
     name: "driver_ltv",
@@ -840,7 +848,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     }
     return m;
   });
-  const rows = metrics.filter((m) => m.reportName === sec.name);
+  const rows = metrics.filter((m) => m.reportName === sec.name && !(sec.name === "consumption" && m.metricKey === "driver_wallet_balance"));
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
   const headline = rows.filter((m) => m.section === "headline");
@@ -1042,9 +1050,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             margin: [12, 0, 0, 8],
           });
         } else {
-          const isSubscription = sec.name === "subscription";
-          const widths = isSubscription ? ["*", "auto"] : ["*", "auto", "auto", "auto"];
-          const headers = isSubscription
+          const isDailyTable = sec.name === "subscription" || sec.name === "driver_wallet_balance";
+          const widths = isDailyTable ? ["*", "auto"] : ["*", "auto", "auto", "auto"];
+          const headers = isDailyTable
             ? [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right")]
             : [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")];
 
@@ -1059,7 +1067,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
                     { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
                     valCell(m.value, m.unit, m.pctDelta),
                   ];
-                  if (!isSubscription) {
+                  if (!isDailyTable) {
                     row.push(valCell(prog.wtd, m.unit, prog.wtdDelta));
                     row.push(valCell(prog.mtd, m.unit, prog.mtdDelta));
                   }
@@ -1292,7 +1300,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         return; // Handled specially below
       }
 
-      if (sec.name === "active_users") {
+      if (sec.name === "active_users" || sec.name === "driver_wallet_balance") {
         block.push({
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
@@ -1547,6 +1555,7 @@ const COVER_KPIS = [
       { key: "wallet_consumption", label: "Wallet Consumption" },
       { key: "booking_consumption", label: "Wallet Booking Consumption" },
       { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { key: "driver_wallet_balance", label: "Driver Wallet Balance" },
     ]
   },
   {
@@ -1707,7 +1716,7 @@ function buildDoc({ metrics, series }, reportDate) {
       unbreakable: true,
       stack: [
         groupHeading(group),
-        kpiGrid(group.items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
+        kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => ({ ...resolveKpi(d), accent: group.color }))),
       ],
     });
   }
@@ -1733,7 +1742,7 @@ function buildDoc({ metrics, series }, reportDate) {
         unbreakable: true,
         stack: [
           groupHeading(group),
-          kpiGrid(group.items.map((d) => monthCard(d, group.color))),
+          kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
         ],
       });
     }

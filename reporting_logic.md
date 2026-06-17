@@ -104,7 +104,44 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 6. Driver LTV
+## 6. Driver Wallet Balance
+* **PDF Section Title:** Driver Wallet Balance
+* **Module:** `reports/driver-wallet-balance.js`
+* **Source Table:** `reporting.t_current_driver_balance_daily` (synced daily from `businessDataset.currentDriverBalance`)
+* **Domain Meaning:** Measures the daily snapshot of the total wallet balance across all drivers.
+
+### Data Sync Logic (Incremental Update)
+During the daily rollup execution (`reports/run.js`), a `MERGE` statement synchronizes the total driver balance for the current date from the raw table `bwi-cabswalle.businessDataset.currentDriverBalance` to the history table `bwi-cabswalle.reporting.t_current_driver_balance_daily`. This is done incrementally to avoid full-table overwrites:
+```sql
+MERGE `bwi-cabswalle.reporting.t_current_driver_balance_daily` T
+USING (
+  SELECT
+    DATE(syncedAt, 'Asia/Kolkata') AS syncedAt,
+    SUM(balance) AS total_balance
+  FROM `bwi-cabswalle.businessDataset.currentDriverBalance`
+  WHERE DATE(syncedAt, 'Asia/Kolkata') = DATE_SUB(CURRENT_DATE('Asia/Kolkata'), INTERVAL 0 DAY)
+  GROUP BY 1
+) S
+ON T.syncedAt = S.syncedAt
+WHEN MATCHED THEN
+  UPDATE SET total_balance = S.total_balance
+WHEN NOT MATCHED THEN
+  INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
+```
+
+### Rollup & Metric Logic
+* **Metric Calculation:** Fetches the daily sum of driver balances for the last 7 days (`reportDate - 6` to `reportDate`) from `reporting.t_current_driver_balance_daily`.
+* **Prior Comparison:** Computes the percentage change (`pctDelta`) compared to the prior day (`reportDate - 1`).
+* **Date Cutoff Logic:** The timeseries only adds points for dates that exist in the database (i.e. `balanceMap[date] !== undefined`). This prevents charts from displaying zero values or empty fields for dates prior to when the tracking table was initialized.
+
+### PDF Presentation Layout (Daily-Only)
+* **Isolated Section:** Positioned as a standalone section on Page 14, completely separated from the flow-based Wallet Consumption bifurcation.
+* **Layout Constraints:** Handled in `service/render.js` by checking if the report section is `driver_wallet_balance`.
+  * `isDailyTable`: True. Suppresses the "THIS WEEK" and "THIS MONTH" WTD/MTD columns, rendering a single-value KPI table showing the daily metric and prior-day comparison.
+  * `isDailyChart`: True. Restricts the trend chart to a single daily value timeline, omitting the weekly/monthly grain selector tabs.
+
+---
+## 7. Driver LTV
 * **PDF Section Title:** Driver LTV
 * **Module:** `reports/driver-ltv.js`
 * **L3 View:** `reports/sql/v_driver_ltv_daily.sql`
@@ -120,7 +157,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 7. Daily ARPU
+## 8. Daily ARPU
 * **PDF Section Title:** Daily ARPU
 * **Module:** `reports/daily-arpu.js`
 * **L3 View:** `reports/sql/v_driver_ltv_daily.sql`
@@ -136,7 +173,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 8. Subscription Revenue
+## 9. Subscription Revenue
 * **PDF Section Title:** Subscription Analytics
 * **Module:** `reports/subscription.js`
 * **L3 Views:** `reports/sql/v_subscription_daily.sql` and `reports/sql/v_membership_daily.sql`
@@ -153,7 +190,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 9. Booking Revenue
+## 10. Booking Revenue
 * **PDF Section Title:** Booking Analytics
 * **Module:** `reports/booking.js`
 * **L3 View:** `reports/sql/v_booking_daily.sql`
@@ -166,7 +203,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 10. Suvidha Revenue
+## 11. Suvidha Revenue
 * **PDF Section Title:** Suvidha Analytics
 * **Module:** `reports/suvidha.js`
 * **L3 View:** `reports/sql/v_suvidha_daily.sql`
@@ -190,7 +227,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 11. Marketing Expenses
+## 12. Marketing Expenses
 * **PDF Section Title:** Marketing Expense Breakdown
 * **Module:** `reports/expense.js`
 * **L3 View:** `reports/sql/v_expense_daily.sql`
@@ -206,7 +243,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 12. Tech Expenses
+## 13. Tech Expenses
 * **PDF Section Title:** Tech Expense Breakdown
 * **Module:** `reports/tech-expense.js`
 * **L3 View:** `reports/sql/v_tech_expense_daily.sql`
@@ -219,7 +256,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 13. Other Expenses
+## 14. Other Expenses
 * **PDF Section Title:** Other Expense Breakdown
 * **Module:** `reports/other-expense.js`
 * **L3 View:** `reports/sql/v_other_expense_daily.sql`
@@ -236,7 +273,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 14. Users
+## 15. Users
 * **PDF Section Title:** Onboarded Premium Users
 * **Module:** `reports/users.js`
 * **L3 View:** `reports/sql/v_users_daily.sql`
@@ -249,7 +286,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 15. Active Users
+## 16. Active Users
 * **PDF Section Title:** Active Users Analytics
 * **Module:** `reports/active-users.js`
 * **L3 View:** `reports/sql/v_active_users_daily.sql`
@@ -264,7 +301,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 16. Trips Analytics
+## 17. Trips Analytics
 * **PDF Section Title:** Trips Analytics
 * **Module:** `reports/trips.js`
 * **L3 View:** `reports/sql/v_trips_daily.sql`
@@ -285,28 +322,28 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 17. Top 25 Routes
+## 18. Top 25 Routes
 * **PDF Section Title:** Top 25 Routes
 * **Module:** `reports/routes.js`
 * **L3 Views:** `reports/sql/v_customer_routes_daily.sql` (customer booking calls) and `reports/sql/v_driver_routes.sql` (driver search routes)
 
 ---
 
-## 18. Month-to-Date Progress
+## 19. Month-to-Date Progress
 * **PDF Section Title:** Month-to-Date Progress
 * **Module:** `reports/month-progress.js`
 * **Domain Meaning:** Aggregates money-based metrics from the start of the current month up to the report date.
 
 ---
 
-## 19. Year-to-Date Progress
+## 20. Year-to-Date Progress
 * **PDF Section Title:** Year-to-Date Progress (Cover Page Subtitle / Appendix)
 * **Module:** `reports/year-progress.js`
 * **Domain Meaning:** Aggregates money-based metrics from the start of the current calendar year up to the report date.
 
 ---
 
-## 20. Payment Distribution
+## 21. Payment Distribution
 * **PDF Section Title:** Payment Distribution
 * **Module:** `reports/payment-distribution.js`
 * **L3 View:** `reports/sql/v_payment_distribution_daily.sql`
@@ -314,7 +351,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 21. State Wise Payment Distribution
+## 22. State Wise Payment Distribution
 * **PDF Section Title:** State Wise Payment Distribution
 * **Module:** `reports/state-wise-payment-distribution.js`
 * **L3 Views:** `v_state_wise_booking.sql`, `v_state_wise_subscription.sql`, and `v_state_wise_suvidha`
@@ -322,7 +359,7 @@ This document provides a detailed reference of the SQL queries, source tables, c
 
 ---
 
-## 22. Guaranteed Trips Analytics
+## 23. Guaranteed Trips Analytics
 * **PDF Section Title:** Guaranteed Trips Analytics
 * **Module:** `reports/guaranteed-trips.js`
 * **L3 View:** `reports/sql/v_guaranteed_trips.sql` (Bifurcation) and `reports/sql/v_guaranteed_bookings_combined.sql` (Daily view for bookings)
@@ -363,7 +400,7 @@ Metrics tracked:
 
 ---
 
-## 23. Guaranteed Booking Routes
+## 24. Guaranteed Booking Routes
 * **PDF Section Title:** Guaranteed Booking Routes
 * **Module:** `reports/guaranteed-booking-routes.js`
 * **L3 View:** `reports/sql/v_guaranteed_booking_routes_combined.sql`
@@ -372,7 +409,7 @@ Metrics tracked:
 
 ---
 
-## 24. App Usage
+## 25. App Usage
 * **PDF Section Title:** App Usage
 * **Module:** `reports/app-usage.js`
 * **Domain Meaning:** Tracks the number of distinct drivers using each application feature across Prev Day, Current Week, and Current Month.
@@ -381,7 +418,7 @@ Metrics tracked:
 
 ---
 
-## 25. Support Tickets
+## 26. Support Tickets
 * **PDF Section Title:** Support Tickets
 * **Module:** `reports/support-tickets.js`
 * **Domain Meaning:** Displays a complete all-time snapshot of help desk support tickets, showing tickets grouped by category and their current workflow states.
