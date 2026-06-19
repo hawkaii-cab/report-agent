@@ -1,0 +1,896 @@
+// Suvidha-only PDF report — reads the same reporting.* tables as the merged report,
+// but filters to Suvidha-related metrics only. Produces a focused report with:
+//   Cover → Prev Day KPIs → MTD KPIs → YTD KPIs → Suvidha Revenue (3-grain charts)
+//   → Per-Service Breakdown → Wallet Suvidha Consumption → Unique Suvidha Drivers → Disclaimer
+//
+//   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
+// Output: ./out/suvidha-report-<date>.pdf
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, "..", ".env"), quiet: true });
+const fs = require("fs");
+const pdfmake = require("pdfmake");
+const {
+  query, yesterdayIST, addDays, addMonths, pctDelta,
+  formatWeekLabel, formatMonthLabel, weekStartMonday, monthStart,
+} = require("../reports/lib");
+const {
+  areaBasicChart, miniTrendChart, fmtShort,
+} = require("./charts");
+
+// --- fonts (same as render.js) ---
+const FONT_DIR = path.join(__dirname, "fonts");
+pdfmake.setFonts({
+  Ubuntu: {
+    normal: path.join(FONT_DIR, "Ubuntu-R.ttf"),
+    bold: path.join(FONT_DIR, "Ubuntu-B.ttf"),
+    italics: path.join(FONT_DIR, "Ubuntu-RI.ttf"),
+    bolditalics: path.join(FONT_DIR, "Ubuntu-BI.ttf"),
+  },
+});
+pdfmake.setLocalAccessPolicy((p) => p.startsWith(FONT_DIR));
+pdfmake.setUrlAccessPolicy(() => false);
+
+// --- brand palette (matches render.js) ---
+const INDIGO = "#1E104E";
+const PLUM = "#452E5A";
+const CORAL = "#FF653F";
+const GOLD = "#FFC85C";
+const INK = INDIGO;
+const MUTED = "#6b7280";
+const UP = "#16a34a";
+const DOWN = "#dc2626";
+const ALERT = CORAL;
+
+const CW_NAVY = INDIGO;
+const CW_YELLOW = GOLD;
+const CW_TAGLINE = "#B9A9D6";
+const CW_WHITE = "#FFFFFF";
+const PAGE_W_PT = 595.28;
+
+// Grain colours
+const GRAIN_DAILY = CORAL;
+const GRAIN_WEEKLY = INDIGO;
+const GRAIN_MONTHLY = "#E0A21A";
+const GRAIN_PARTIAL = PLUM;
+
+const SUVIDHA_ACCENT = "#ea580c";  // orange — matches the suvidha section in render.js
+
+// --- formatting ---
+const num = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
+const fmtValue = (v, unit) => {
+  if (unit === "months") return (Number(v) || 0).toFixed(1) + " mo";
+  return (unit === "inr" ? "₹" : "") + num(v);
+};
+
+function deltaText(pct) {
+  if (pct == null) return { text: "— ", color: MUTED };
+  const p = Number(pct);
+  return {
+    text: `${p >= 0 ? "+" : ""}${p.toFixed(1)}%`,
+    color: p >= 0 ? UP : DOWN,
+  };
+}
+
+function prettyDate(dateStr) {
+  return new Date(dateStr + "T00:00:00Z").toLocaleDateString("en-GB", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+  });
+}
+
+function getPriorMonthMatchingDay(dateStr) {
+  const d = new Date(dateStr + "T00:00:00Z");
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const prevDate = new Date(Date.UTC(year, month - 1, 1));
+  const prevYear = prevDate.getUTCFullYear();
+  const prevMonth = prevDate.getUTCMonth();
+  const lastDayOfPrevMonth = new Date(Date.UTC(prevYear, prevMonth + 1, 0)).getUTCDate();
+  const targetDay = Math.min(day, lastDayOfPrevMonth);
+  return `${prevYear}-${String(prevMonth + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+function sumRange(valMap, startStr, endStr) {
+  let sum = 0;
+  let cur = startStr;
+  while (cur <= endStr) {
+    if (valMap[cur] !== undefined) sum += valMap[cur];
+    cur = addDays(cur, 1);
+  }
+  return sum;
+}
+
+// --- KPI card building blocks (mirrors render.js) ---
+
+const NB_CARD_LAYOUT = {
+  hLineWidth: (i, node) => (i === node.table.body.length ? 2.6 : 1.3),
+  vLineWidth: (i, node) => (i === node.table.widths.length ? 2.6 : 1.3),
+  hLineColor: () => "#0a0a0a",
+  vLineColor: () => "#0a0a0a",
+  paddingLeft: () => 8, paddingTop: () => 7,
+  paddingRight: () => 8, paddingBottom: () => 7,
+};
+
+function kpiCard(m) {
+  if (m.metricKey === null) return null;
+  const third = m.subtitle != null
+    ? { text: m.subtitle, fontSize: 8, color: MUTED, italics: true }
+    : (() => {
+      const d = deltaText(m.pctDelta);
+      return { text: d.text, fontSize: 8, color: d.color };
+    })();
+  return {
+    stack: [
+      {
+        text: m.metricLabel.toUpperCase(), fontSize: 7, bold: true,
+        color: m.accent || SUVIDHA_ACCENT, characterSpacing: 0.4,
+      },
+      {
+        text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
+        fontSize: 15, bold: true, color: INK, margin: [0, 3, 0, 1],
+      },
+      third,
+    ],
+    fillColor: "#FFFFFF",
+  };
+}
+
+function kpiGrid(cards) {
+  const emptyCard = { metricKey: null };
+  const rows = [];
+  for (let i = 0; i < cards.length; i += 4) {
+    const slice = cards.slice(i, i + 4).map(kpiCard);
+    while (slice.length < 4) slice.push(null);
+    const cols = slice.map((c) =>
+      c == null
+        ? { width: "*", text: "" }
+        : { width: "*", table: { widths: ["*"], heights: [48], body: [[c]] }, layout: NB_CARD_LAYOUT },
+    );
+    rows.push({ columns: cols, columnGap: 9, margin: [0, 0, 0, 9] });
+  }
+  return { stack: rows };
+}
+
+function pageHeading(kicker, title, subtitle, id) {
+  return [
+    { id, text: kicker, fontSize: 9, bold: true, color: CORAL, characterSpacing: 2, margin: [0, 0, 0, 3] },
+    {
+      columns: [
+        { width: "*", text: title, fontSize: 22, bold: true, color: INDIGO },
+        { width: "auto", text: subtitle, fontSize: 11, color: PLUM, alignment: "right", margin: [0, 11, 0, 0] },
+      ],
+      margin: [0, 0, 0, 6],
+    },
+    {
+      canvas: [
+        { type: "rect", x: 0, y: 0, w: 110, h: 5, color: INDIGO },
+        { type: "rect", x: 114, y: 0, w: 70, h: 5, color: PLUM },
+        { type: "rect", x: 188, y: 0, w: 46, h: 5, color: CORAL },
+        { type: "rect", x: 238, y: 0, w: 26, h: 5, color: GOLD },
+      ],
+      margin: [0, 0, 0, 8],
+    },
+  ];
+}
+
+function groupHeading(title, color) {
+  return {
+    columns: [
+      { width: 13, canvas: [{ type: "rect", x: 0, y: 1, w: 9, h: 9, color: color || SUVIDHA_ACCENT }] },
+      { width: "*", text: title.toUpperCase(), fontSize: 10, bold: true, color: color || SUVIDHA_ACCENT, characterSpacing: 0.6 },
+    ],
+    margin: [0, 8, 0, 5],
+  };
+}
+
+// --- Suvidha KPI definitions ---
+
+// The KPIs to show on the Prev Day / MTD / YTD pages.
+// These map to metricKeys across multiple report modules.
+const SUVIDHA_KPIS = [
+  // Group 1: Suvidha Revenue
+  {
+    title: "Suvidha Revenue", items: [
+      { reportName: "suvidha", key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
+      { reportName: "suvidha", key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+      { reportName: "suvidha", key: "suvidha_challan_revenue", label: "Challan Revenue" },
+      { reportName: "suvidha", key: "suvidha_total_collection", label: "Total Collection" },
+      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
+      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
+    ],
+  },
+  // Group 2: Suvidha Details
+  {
+    title: "Suvidha Details", items: [
+      { reportName: "suvidha", key: "suvidha_total_gross", label: "Total (incl. GST)" },
+      { reportName: "suvidha", key: "suvidha_taxes_gross", label: "Taxes (incl. GST)" },
+      { reportName: "suvidha", key: "suvidha_challan_gross", label: "Challan (incl. GST)" },
+      { reportName: "consumption", key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+    ],
+  },
+  // Group 3: Drivers
+  {
+    title: "Suvidha Drivers", items: [
+      { reportName: "value_drivers", key: "unique_suvidha_drivers", label: "Unique Suvidha Drivers" },
+    ],
+  },
+];
+
+// Keys for MTD page (from month_progress report)
+const MTD_KEYS = [
+  { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
+  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+  { key: "suvidha_total_collection", label: "Total Collection" },
+  { key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
+  { key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
+  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+];
+
+// Keys for YTD page (from year_progress report)
+const YTD_KEYS = [
+  { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
+  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+  { key: "suvidha_total_collection", label: "Total Collection" },
+  { key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
+  { key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
+  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+];
+
+// Chart sections (primary metrics with multi-grain trends)
+const CHART_SECTIONS = [
+  {
+    reportName: "suvidha",
+    title: "Suvidha Revenue",
+    color: SUVIDHA_ACCENT,
+    charts: [
+      { key: "suvidha_total_revenue", label: "Total Suvidha Revenue", desc: "Suvidha service-charge revenue — taxes + challan" },
+      { key: "suvidha_taxes_revenue", label: "Taxes Revenue", desc: "Non-challan services (AITP, Border Tax, PUC, etc.)" },
+      { key: "suvidha_challan_revenue", label: "Challan Revenue", desc: "Challan Requests + Challan Check" },
+      { key: "suvidha_total_collection", label: "Total Collection", desc: "Full transaction amount (govt fees + service charge)" },
+    ],
+  },
+  {
+    reportName: "consumption",
+    title: "Wallet Suvidha Consumption",
+    color: "#4f46e5",
+    charts: [
+      { key: "suvidha_consumption", label: "Suvidha Wallet Consumption", desc: "Wallet debits for Suvidha services" },
+    ],
+  },
+];
+
+// --- Data fetching ---
+
+async function fetchSuvidhaData(reportDate) {
+  // All daily metrics for Suvidha-related reports
+  const relevantReports = ["suvidha", "suvidha_per_service", "consumption", "value_drivers", "month_progress", "year_progress"];
+  const reportFilter = relevantReports.map((r) => `'${r}'`).join(",");
+
+  const metrics = await query(
+    "SELECT reportName, section, metricKey, metricLabel, value, priorValue, pctDelta, " +
+    "unit, insightText, expectedLow, expectedHigh, inRange " +
+    "FROM `bwi-cabswalle.reporting.ReportMetrics` WHERE reportDate = DATE(@d) " +
+    `AND reportName IN (${reportFilter}) ` +
+    "ORDER BY reportName, section, metricKey",
+    { d: reportDate },
+  );
+
+  const series = await query(
+    "SELECT reportName, seriesKey, CAST(pointDate AS STRING) AS pointDate, value, kind " +
+    "FROM `bwi-cabswalle.reporting.ReportTimeseries` WHERE reportDate = DATE(@d) " +
+    `AND reportName IN (${reportFilter}) ORDER BY pointDate`,
+    { d: reportDate },
+  );
+
+  // Weekly and monthly trends (latest complete period)
+  const horizon = (table) => query(
+    "SELECT seriesKey, CAST(pointDate AS STRING) AS pointDate, value FROM `bwi-cabswalle.reporting." + table +
+    "` WHERE reportDate = (SELECT MAX(reportDate) FROM `bwi-cabswalle.reporting." + table + "`) " +
+    "AND reportName = 'suvidha' ORDER BY pointDate");
+
+  const [wk, mo] = await Promise.all([
+    horizon("ReportTimeseriesWeekly"),
+    horizon("ReportTimeseriesMonthly"),
+  ]);
+
+  const group = (rows) => rows.reduce((m, r) => {
+    (m[r.seriesKey] = m[r.seriesKey] || []).push({ pointDate: r.pointDate, value: Number(r.value) || 0 });
+    return m;
+  }, {});
+  const wkIdx = group(wk);
+  const moIdx = group(mo);
+
+  // WTD / MTD partials (from daily timeseries)
+  const partials = series.filter((s) => s.kind === "wtd" || s.kind === "mtd");
+  const wtdMap = {};
+  const mtdMap = {};
+  for (const r of partials) {
+    (r.kind === "wtd" ? wtdMap : mtdMap)[r.seriesKey] = Number(r.value) || 0;
+  }
+
+  // Compute progressMap (WTD/MTD) for breakdown table — same pattern as render.js
+  const monthStartDay = monthStart(reportDate);
+  const weekStart = weekStartMonday(reportDate);
+  const prevWeekStart = addDays(weekStart, -7);
+  const prevWeekEnd = addDays(reportDate, -7);
+  const priorMonthMatchingDay = getPriorMonthMatchingDay(reportDate);
+  const prevMonthStartDay = monthStart(addMonths(reportDate, -1));
+  const historyStart = prevMonthStartDay;
+
+  const history = await query(
+    "SELECT reportName, metricKey, CAST(reportDate AS STRING) AS rDate, value " +
+    "FROM `bwi-cabswalle.reporting.ReportMetrics` " +
+    "WHERE reportDate BETWEEN DATE(@start) AND DATE(@d) " +
+    `AND reportName IN (${reportFilter})`,
+    { start: historyStart, d: reportDate }
+  );
+
+  const historyMap = {};
+  for (const row of history) {
+    const ck = row.reportName + "||" + row.metricKey;
+    if (!historyMap[ck]) historyMap[ck] = [];
+    historyMap[ck].push({ rDate: row.rDate, value: Number(row.value) || 0 });
+  }
+
+  const progressMap = {};
+  for (const ck of Object.keys(historyMap)) {
+    const valMap = {};
+    for (const pt of historyMap[ck]) valMap[pt.rDate] = pt.value;
+    const wtdVal = sumRange(valMap, weekStart, reportDate);
+    const priorWtdVal = sumRange(valMap, prevWeekStart, prevWeekEnd);
+    const mtdVal = sumRange(valMap, monthStartDay, reportDate);
+    const priorMtdVal = sumRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
+    progressMap[ck] = {
+      wtd: wtdVal,
+      wtdDelta: pctDelta(wtdVal, priorWtdVal),
+      mtd: mtdVal,
+      mtdDelta: pctDelta(mtdVal, priorMtdVal),
+    };
+  }
+
+  return { metrics, series, wkIdx, moIdx, wtdMap, mtdMap, progressMap };
+}
+
+// --- Document builder ---
+
+function buildDoc(data, reportDate) {
+  const { metrics, series, wkIdx, moIdx, wtdMap, mtdMap, progressMap } = data;
+
+  const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
+
+  // Find a metric by reportName + metricKey
+  const findMetric = (rn, key) => metrics.find((m) => m.reportName === rn && m.metricKey === key);
+
+  // --- Cover page ---
+  const content = [
+    {
+      absolutePosition: { x: 0, y: 0 },
+      canvas: [
+        { type: "rect", x: 0, y: 0, w: PAGE_W_PT, h: 842, color: CW_NAVY },
+        { type: "rect", x: 0, y: 836, w: PAGE_W_PT, h: 6, color: CW_YELLOW },
+        { type: "rect", x: 50, y: 480, w: 120, h: 3, color: CW_YELLOW },
+      ],
+    },
+    {
+      absolutePosition: { x: 50, y: 120 },
+      text: [
+        { text: "Cabs", color: CW_YELLOW, fontSize: 56, bold: true },
+        { text: "Wale", color: CW_WHITE, fontSize: 56, bold: true },
+      ],
+    },
+    {
+      absolutePosition: { x: 52, y: 180 },
+      text: "Outstation Travel, Reimagined.",
+      fontSize: 11, color: CW_TAGLINE, italics: true,
+    },
+    {
+      absolutePosition: { x: 50, y: 420 },
+      text: "SUVIDHA REPORT",
+      fontSize: 48, bold: true, color: CW_WHITE,
+    },
+    {
+      absolutePosition: { x: 50, y: 510 },
+      text: prettyDate(reportDate),
+      fontSize: 16, color: CW_TAGLINE,
+    },
+    { text: "", pageBreak: "after" },
+  ];
+
+  // --- Index page ---
+  const indexBody = [
+    [
+      { text: "SECTION", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4 },
+      { text: "", fontSize: 9, bold: true },
+      { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" },
+    ],
+    [
+      { text: "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Month-to-Date Progress", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-month", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Year-to-Date", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-year", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Suvidha Revenue Charts", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-suvidha-revenue", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Per-Service Breakdown", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-per-service", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Wallet Suvidha Consumption", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-wallet-consumption", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+  ];
+
+  content.push(
+    ...pageHeading("INDEX", "Report Directory", prettyDate(reportDate)),
+    { text: "", margin: [0, 10, 0, 10] },
+    {
+      table: {
+        widths: ["auto", "*", 30],
+        body: indexBody,
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+        vLineWidth: () => 0,
+        hLineColor: () => INK,
+        paddingLeft: () => 0, paddingRight: () => 0,
+        paddingTop: () => 6, paddingBottom: () => 6,
+      },
+      margin: [12, 10, 12, 10],
+    },
+    { text: "", pageBreak: "after" },
+  );
+
+  // --- Prev Day KPIs page ---
+  content.push(
+    ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
+    { text: "*Note: All revenue figures are GST-excluded.", fontSize: 8, color: MUTED, italics: true, margin: [0, 0, 0, 10] },
+  );
+
+  for (const group of SUVIDHA_KPIS) {
+    const cards = group.items.map((def) => {
+      const found = findMetric(def.reportName, def.key);
+      return found
+        ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT }
+        : emptyCard;
+    });
+    content.push({
+      unbreakable: true,
+      stack: [groupHeading(group.title, SUVIDHA_ACCENT), kpiGrid(cards)],
+    });
+  }
+
+  // --- Month-to-Date page ---
+  const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+    month: "long", year: "numeric", timeZone: "UTC",
+  });
+  content.push(
+    ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
+  );
+  const mtdCards = MTD_KEYS.map((def) => {
+    const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
+    return found
+      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle: "month-to-date", compact: true }
+      : emptyCard;
+  });
+  content.push({
+    unbreakable: true,
+    stack: [groupHeading("Suvidha Month-to-Date", SUVIDHA_ACCENT), kpiGrid(mtdCards)],
+  });
+
+  // --- Year-to-Date page ---
+  const yd = new Date(reportDate + "T00:00:00Z");
+  const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
+  const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
+  content.push(
+    ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
+  );
+  const ytdCards = YTD_KEYS.map((def) => {
+    const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
+    return found
+      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle: "year-to-date", compact: true }
+      : emptyCard;
+  });
+  content.push({
+    unbreakable: true,
+    stack: [groupHeading("Suvidha Year-to-Date", SUVIDHA_ACCENT), kpiGrid(ytdCards)],
+  });
+
+  // --- Helper: styled sub-section header ---
+  const blockHeader = (label, desc, color) => ({
+    columns: [
+      { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: color || SUVIDHA_ACCENT }] },
+      {
+        width: "*", margin: [9, 0, 0, 0], stack: [
+          { text: label, fontSize: 12.5, bold: true, color: INK },
+          { text: desc ? desc : "", fontSize: 7.5, color: MUTED, margin: [0, 1, 0, 0] },
+        ],
+      },
+    ],
+    margin: [0, 5, 0, 3],
+  });
+
+  const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+
+  const cell = (v, unit) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+
+  // Numbers row: PREV DAY / THIS WEEK / THIS MONTH
+  const numbersRow = (reportName, key, unit) => {
+    const m = findMetric(reportName, key) || {};
+    const prog = progressMap[reportName + "||" + key] || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
+    const kpi = (l, v, pct) => {
+      const d = deltaText(pct);
+      return {
+        width: "*", stack: [
+          { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+          { text: cell(v, unit), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+          { text: d.text, fontSize: 7.5, color: d.color },
+        ],
+      };
+    };
+    return {
+      columns: [
+        kpi("PREV DAY", m.value, m.pctDelta),
+        kpi("THIS WEEK", prog.wtd, prog.wtdDelta),
+        kpi("THIS MONTH", prog.mtd, prog.mtdDelta),
+      ], columnGap: 16, margin: [14, 1, 0, 3],
+    };
+  };
+
+  // --- Suvidha Revenue charts section ---
+  content.push({
+    table: {
+      widths: ["*"], body: [[{
+        id: "pb-sec-suvidha-revenue",
+        text: "SUVIDHA REVENUE", color: "#FFFFFF", bold: true, fontSize: 13,
+        fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+      }]],
+    },
+    layout: "noBorders",
+    id: "pb-band-suvidha-revenue",
+    margin: [0, 0, 0, 8],
+  });
+
+  // Headline metrics for suvidha section
+  const suvHeadOrder = ["suvidha_total_collection", "suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
+  const suvHeadline = suvHeadOrder.map((k) => findMetric("suvidha", k)).filter(Boolean);
+  if (suvHeadline.length) {
+    const byKey = {};
+    metrics.filter((m) => m.reportName === "suvidha").forEach((m) => { byKey[m.metricKey] = m; });
+    content.push({
+      columns: suvHeadline.map((m) => {
+        const d = deltaText(m.pctDelta);
+        const lines = [
+          { text: m.metricLabel, fontSize: 10, bold: true, color: INK },
+        ];
+        const gross = byKey[m.metricKey.replace("_revenue", "_gross")];
+        if (gross && gross.metricKey !== m.metricKey) {
+          lines.push({
+            text: `including GST: ${fmtValue(gross.value, gross.unit)}`,
+            fontSize: 7, color: MUTED, margin: [0, 1, 0, 0],
+          });
+        }
+        lines.push(
+          { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
+          { text: d.text + " vs prev day", fontSize: 9, color: d.color },
+        );
+        return { stack: lines };
+      }),
+      columnGap: 24,
+      margin: [12, 0, 0, 8],
+    });
+  }
+
+  // Suvidha revenue charts (multi-grain: weekly hero + daily/monthly pair)
+  for (const cs of CHART_SECTIONS[0].charts) {
+    const daily = series
+      .filter((s) => s.reportName === "suvidha" && s.seriesKey === cs.key && (s.kind == null || s.kind === "actual"))
+      .map((s) => ({ pointDate: s.pointDate, value: s.value }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+
+    const wk = wkIdx[cs.key] || [];
+    const mo = moIdx[cs.key] || [];
+
+    const isWeekComplete = new Date(reportDate + "T00:00:00Z").getUTCDay() === 0;
+    const isMonthComplete = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
+
+    const prog = progressMap["suvidha||" + cs.key] || {};
+    const wtd = !isWeekComplete && prog.wtd !== undefined ? prog.wtd : (wtdMap[cs.key] != null ? wtdMap[cs.key] : undefined);
+    const mtd = !isMonthComplete && prog.mtd !== undefined ? prog.mtd : (mtdMap[cs.key] != null ? mtdMap[cs.key] : undefined);
+
+    content.push({
+      stack: [
+        blockHeader(cs.label, cs.desc, SUVIDHA_ACCENT),
+        numbersRow("suvidha", cs.key, "inr"),
+        ...(cs.key === 'suvidha_total_collection' ? [{
+          text: [
+            { text: "Wallet Paid (Border Tax): ", color: MUTED },
+            { text: cell(findMetric("suvidha_per_service", "svc_border_tax_wallet_collection")?.value, "inr"), color: INK, bold: true },
+            { text: "  |  Wallet Paid (Challan Check): ", color: MUTED },
+            { text: cell(findMetric("suvidha_per_service", "svc_challan_check_wallet_collection")?.value, "inr"), color: INK, bold: true },
+          ],
+          fontSize: 8,
+          margin: [14, 0, 0, 8]
+        }] : []),
+        lab("WEEKLY · last 7 weeks"),
+        {
+          svg: miniTrendChart(wk, {
+            width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatWeekLabel,
+            partial: wtd != null ? { value: wtd, label: "now" } : null,
+          }), width: 515,
+        },
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+        {
+          columns: [
+            {
+              width: 247, stack: [lab("DAILY · last 7 days"),
+              { svg: miniTrendChart(daily, { width: 247, height: 120, color: GRAIN_DAILY, labelColor: INK, gridRight: 18, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 }],
+            },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            {
+              width: 247, stack: [lab("MONTHLY · last 7 months"),
+              {
+                svg: miniTrendChart(mo, {
+                  width: 247, height: 120, color: GRAIN_MONTHLY, partialColor: GRAIN_PARTIAL, labelColor: INK, xLabelFormatter: formatMonthLabel,
+                  partial: mtd != null ? { value: mtd, label: "now" } : null, denseX: true, gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16,
+                }), width: 247,
+              }],
+            },
+          ], columnGap: 9, margin: [0, 0, 0, 0],
+        },
+      ],
+      margin: [12, 2, 0, 0],
+      unbreakable: true,
+    });
+  }
+
+  // --- Per-Service Breakdown section ---
+  content.push({
+    table: {
+      widths: ["*"], body: [[{
+        id: "pb-sec-per-service",
+        text: "PER-SERVICE BREAKDOWN", color: "#FFFFFF", bold: true, fontSize: 13,
+        fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+      }]],
+    },
+    layout: "noBorders",
+    id: "pb-band-per-service",
+    margin: [0, 0, 0, 8],
+  });
+
+  // Per-service table: PREV DAY / THIS WEEK / THIS MONTH
+  const perServiceMetrics = metrics.filter((m) => m.reportName === "suvidha_per_service" && m.section === "headline");
+  if (perServiceMetrics.length) {
+    const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+    const valCell = (v, unit, pct) => {
+      const d = deltaText(pct);
+      return {
+        stack: [
+          { text: cell(v, unit), fontSize: 10, bold: true, color: INK, alignment: "right" },
+          { text: d.text, fontSize: 6.5, color: d.color, alignment: "right" },
+        ],
+      };
+    };
+
+    const getProgress = (key) => progressMap["suvidha_per_service||" + key] || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
+
+    content.push({
+      table: {
+        widths: ["*", "auto", "auto", "auto"],
+        body: [
+          [hdr("SERVICE", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+          ...perServiceMetrics
+            .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+            .map((m) => {
+              const prog = getProgress(m.metricKey);
+              return [
+                { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+                valCell(m.value, m.unit, m.pctDelta),
+                valCell(prog.wtd, m.unit, prog.wtdDelta),
+                valCell(prog.mtd, m.unit, prog.mtdDelta),
+              ];
+            }),
+        ],
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => SUVIDHA_ACCENT,
+        paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+      },
+      margin: [12, 0, 0, 3],
+    });
+    content.push({
+      text: [
+        { text: "How to read.  ", bold: true, color: INK },
+        { text: "PREV DAY", bold: true, color: INK }, " is the latest single day.  ",
+        { text: "THIS WEEK", bold: true, color: INK }, " and ",
+        { text: "THIS MONTH", bold: true, color: INK }, " are running totals so far — week- and month-to-date.  The small ",
+        { text: "%", bold: true, color: INK }, " beneath each figure is its change versus the previous day, week or month.",
+      ],
+      fontSize: 7, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 8],
+    });
+  }
+
+  // Per-service trend charts (daily mini charts)
+  const { SERVICES, SERVICE_LABELS } = require("../reports/suvidha-per-service");
+  const perServiceSeries = series.filter((s) => s.reportName === "suvidha_per_service" && (s.kind == null || s.kind === "actual"));
+
+  for (const svc of SERVICES) {
+    const key = `svc_${svc}_revenue`;
+    const pts = perServiceSeries
+      .filter((s) => s.seriesKey === key)
+      .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+
+    if (pts.length) {
+      const m = findMetric("suvidha_per_service", key) || {};
+      content.push({
+        stack: [
+          blockHeader(SERVICE_LABELS[svc], `Revenue trend (pre-GST) — ${SERVICE_LABELS[svc]}`, SUVIDHA_ACCENT),
+          {
+            columns: [
+              {
+                width: "*", stack: [
+                  { text: "PREV DAY", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+                  { text: cell(m.value, "inr"), fontSize: 13, bold: true, color: INK, margin: [0, 1, 0, 0] },
+                  { text: deltaText(m.pctDelta).text, fontSize: 7.5, color: deltaText(m.pctDelta).color },
+                ],
+              },
+            ], margin: [14, 1, 0, 3],
+          },
+          { svg: miniTrendChart(pts, { width: 515, height: 110, color: SUVIDHA_ACCENT, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 16 }), width: 515 },
+        ],
+        margin: [12, 2, 0, 0],
+        unbreakable: true,
+      });
+    }
+  }
+
+  // --- Wallet Suvidha Consumption section ---
+  content.push({
+    table: {
+      widths: ["*"], body: [[{
+        id: "pb-sec-wallet-consumption",
+        text: "WALLET SUVIDHA CONSUMPTION", color: "#FFFFFF", bold: true, fontSize: 13,
+        fillColor: "#4f46e5", margin: [10, 6, 10, 6], characterSpacing: 0.5,
+      }]],
+    },
+    layout: "noBorders",
+    id: "pb-band-wallet-consumption",
+    margin: [0, 0, 0, 8],
+  });
+
+  const consumptionDaily = series
+    .filter((s) => s.reportName === "consumption" && s.seriesKey === "suvidha_consumption" && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+
+  if (consumptionDaily.length) {
+    content.push({
+      stack: [
+        blockHeader("Suvidha Wallet Consumption", "Wallet debits for Suvidha services", "#4f46e5"),
+        numbersRow("consumption", "suvidha_consumption", "inr"),
+        { svg: miniTrendChart(consumptionDaily, { width: 515, height: 150, color: "#4f46e5", labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+      ],
+      margin: [12, 2, 0, 0],
+      unbreakable: true,
+    });
+  }
+
+  // --- Unique Suvidha Drivers ---
+  const driverDaily = series
+    .filter((s) => s.reportName === "value_drivers" && s.seriesKey === "unique_suvidha_drivers" && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+
+  if (driverDaily.length) {
+    content.push({
+      table: {
+        widths: ["*"], body: [[{
+          text: "UNIQUE SUVIDHA DRIVERS", color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: "#0d9488", margin: [10, 6, 10, 6], characterSpacing: 0.5,
+        }]],
+      },
+      layout: "noBorders",
+      margin: [0, 0, 0, 8],
+    });
+
+    content.push({
+      stack: [
+        blockHeader("Unique Suvidha Drivers", "Distinct drivers who used any Suvidha service", "#0d9488"),
+        numbersRow("value_drivers", "unique_suvidha_drivers", null),
+        { svg: miniTrendChart(driverDaily, { width: 515, height: 150, color: "#0d9488", labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+      ],
+      margin: [12, 2, 0, 0],
+      unbreakable: true,
+    });
+  }
+
+  // --- Disclaimer page ---
+  content.push(
+    {
+      id: "pb-closing",
+      canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: ALERT }],
+      margin: [0, 180, 0, 16],
+    },
+    { text: "Work in Progress", fontSize: 22, bold: true, color: INK },
+    {
+      text: "This report is under active development.",
+      fontSize: 12, color: INK, margin: [0, 16, 0, 6],
+    },
+    {
+      text: "Numbers have not been fully validated end-to-end — treat figures as indicative, not authoritative.",
+      fontSize: 11, color: MUTED, margin: [0, 0, 0, 16],
+    },
+    {
+      text: "Further charts and sections will be added in upcoming releases.",
+      fontSize: 11, color: MUTED,
+    },
+  );
+
+  return {
+    pageSize: "A4",
+    pageMargins: [40, 44, 40, 48],
+    pageBreakBefore: (currentNode) => {
+      if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
+      const ratio = currentNode.startPosition ? currentNode.startPosition.verticalRatio : 1;
+      return ratio > 0.1;
+    },
+    defaultStyle: { font: "Ubuntu", fontSize: 10, color: INK },
+    footer: (page, count) => ({
+      columns: [
+        { text: "cabswale — suvidha report · confidential", fontSize: 7, color: MUTED },
+        { text: `${page} / ${count}`, fontSize: 7, color: MUTED, alignment: "right" },
+      ],
+      margin: [40, 0, 40, 0],
+    }),
+    content,
+  };
+}
+
+// --- Main ---
+
+async function renderSuvidhaPdf(reportDate, outDir) {
+  outDir = outDir || path.join(__dirname, "..", "out");
+  console.log(`render-suvidha — reportDate ${reportDate} (IST)`);
+
+  const data = await fetchSuvidhaData(reportDate);
+  if (!data.metrics.length) {
+    throw new Error(`no Suvidha metrics in reporting.ReportMetrics for ${reportDate} — run the rollup first`);
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const outFile = path.join(outDir, `suvidha-report-${reportDate}.pdf`);
+  await pdfmake.createPdf(buildDoc(data, reportDate)).write(outFile);
+  console.log(`wrote ${outFile}`);
+}
+
+async function cliMain() {
+  const reportDate = process.env.REPORT_DATE || yesterdayIST();
+  try {
+    await renderSuvidhaPdf(reportDate);
+  } catch (e) {
+    console.error("FATAL:", e.message || e);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) cliMain();
+module.exports = { renderSuvidhaPdf };

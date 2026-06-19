@@ -21,6 +21,7 @@ const REPORTS = [
   require('./subscription'),
   require('./booking'),
   require('./suvidha'),
+  require('./suvidha-per-service'),
   require('./users'),
   require('./active-users'),
   require('./consumption'),
@@ -87,10 +88,10 @@ async function runRollup(reportDate) {
       MERGE \`bwi-cabswalle.reporting.t_current_driver_balance_daily\` T
       USING (
         SELECT
-          DATE(syncedAt, 'Asia/Kolkata') AS syncedAt,
+          DATE(syncedAt) AS syncedAt,
           SUM(balance) AS total_balance
         FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
-        WHERE DATE(syncedAt, 'Asia/Kolkata') = DATE_SUB(CURRENT_DATE('Asia/Kolkata'), INTERVAL 0 DAY)
+        WHERE DATE(syncedAt) = DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY)
         GROUP BY 1
       ) S
       ON T.syncedAt = S.syncedAt

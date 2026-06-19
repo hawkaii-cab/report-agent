@@ -11,4 +11,3 @@ SELECT
   COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
 FROM `bwi-cabswalle.businessDataset.guaranteedTrips`
 GROUP BY created_at;
-
