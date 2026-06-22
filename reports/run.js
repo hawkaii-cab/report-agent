@@ -88,18 +88,16 @@ async function runRollup(reportDate) {
       MERGE \`bwi-cabswalle.reporting.t_current_driver_balance_daily\` T
       USING (
         SELECT
-          DATE(syncedAt) AS syncedAt,
+          DATE(@d) AS syncedAt,
           SUM(balance) AS total_balance
         FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
-        WHERE DATE(syncedAt) = DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY)
-        GROUP BY 1
       ) S
       ON T.syncedAt = S.syncedAt
       WHEN MATCHED THEN
         UPDATE SET total_balance = S.total_balance
       WHEN NOT MATCHED THEN
         INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
-    `);
+    `, { d: reportDate });
   } catch (err) {
     console.warn("  WARNING: Could not sync driver wallet balance:", err.message);
   }
