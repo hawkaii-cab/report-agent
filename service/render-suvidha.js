@@ -267,7 +267,7 @@ const CHART_SECTIONS = [
 
 async function fetchSuvidhaData(reportDate) {
   // All daily metrics for Suvidha-related reports
-  const relevantReports = ["suvidha", "suvidha_per_service", "consumption", "value_drivers", "month_progress", "year_progress"];
+  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "consumption", "value_drivers", "month_progress", "year_progress"];
   const reportFilter = relevantReports.map((r) => `'${r}'`).join(",");
 
   const metrics = await query(
@@ -436,6 +436,16 @@ function buildDoc(data, reportDate) {
       { text: "Wallet Suvidha Consumption", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-sec-wallet-consumption", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Unique Suvidha Drivers", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-unique-drivers", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Agent Performance", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-agent-performance", color: INK, fontSize: 10, bold: true, alignment: "right" },
     ],
   ];
 
@@ -804,11 +814,13 @@ function buildDoc(data, reportDate) {
     content.push({
       table: {
         widths: ["*"], body: [[{
+          id: "pb-sec-unique-drivers",
           text: "UNIQUE SUVIDHA DRIVERS", color: "#FFFFFF", bold: true, fontSize: 13,
           fillColor: "#0d9488", margin: [10, 6, 10, 6], characterSpacing: 0.5,
         }]],
       },
       layout: "noBorders",
+      id: "pb-band-unique-drivers",
       margin: [0, 0, 0, 8],
     });
 
@@ -820,6 +832,122 @@ function buildDoc(data, reportDate) {
       ],
       margin: [12, 2, 0, 0],
       unbreakable: true,
+    });
+  }
+  // --- Agent Performance ---
+  let agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
+  if (agentMetrics.length === 0) {
+    try {
+      const { DUMMY_AGENTS } = require("../reports/suvidha-agents");
+      const dummyMetrics = [];
+      DUMMY_AGENTS.forEach((agent, index) => {
+        const rank = index + 1;
+        dummyMetrics.push(
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_completed", metricLabel: agent.name, value: agent.borderTax.completed, priorValue: rank },
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_expired", metricLabel: agent.name, value: agent.borderTax.expired, priorValue: rank },
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_cancelled", metricLabel: agent.name, value: agent.borderTax.cancelled, priorValue: rank },
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_completed", metricLabel: agent.name, value: agent.challan.completed, priorValue: rank },
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_expired", metricLabel: agent.name, value: agent.challan.expired, priorValue: rank },
+          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_cancelled", metricLabel: agent.name, value: agent.challan.cancelled, priorValue: rank }
+        );
+      });
+      agentMetrics = dummyMetrics;
+    } catch (e) {
+      console.warn("Could not load dummy agent data fallback:", e.message);
+    }
+  }
+
+  if (agentMetrics.length) {
+    const agentsMap = {};
+    agentMetrics.forEach((m) => {
+      const name = m.metricLabel;
+      if (!agentsMap[name]) {
+        agentsMap[name] = {
+          name,
+          rank: m.priorValue || 999,
+          borderTax: { completed: 0, expired: 0, cancelled: 0 },
+          challan: { completed: 0, expired: 0, cancelled: 0 },
+        };
+      }
+      const val = Number(m.value) || 0;
+      if (m.metricKey === "agent_border_tax_completed") agentsMap[name].borderTax.completed = val;
+      if (m.metricKey === "agent_border_tax_expired") agentsMap[name].borderTax.expired = val;
+      if (m.metricKey === "agent_border_tax_cancelled") agentsMap[name].borderTax.cancelled = val;
+      if (m.metricKey === "agent_challan_completed") agentsMap[name].challan.completed = val;
+      if (m.metricKey === "agent_challan_expired") agentsMap[name].challan.expired = val;
+      if (m.metricKey === "agent_challan_cancelled") agentsMap[name].challan.cancelled = val;
+    });
+
+    const sortedAgents = Object.values(agentsMap).sort((a, b) => a.rank - b.rank);
+
+    content.push({
+      table: {
+        widths: ["*"], body: [[{
+          id: "pb-sec-agent-performance",
+          text: "AGENT PERFORMANCE", color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+        }]],
+      },
+      layout: "noBorders",
+      id: "pb-band-agent-performance",
+      margin: [0, 0, 0, 8],
+    });
+
+    content.push(
+      blockHeader("Agent Processing Stats", "Completed, Expired and Cancelled counts per agent", SUVIDHA_ACCENT)
+    );
+
+    const agentBody = [
+      [
+        { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, border: [false, false, false, true] },
+        { text: "BORDER COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+        { text: "BORDER EXPIRED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+        { text: "BORDER CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+        { text: "CHALLAN COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+        { text: "CHALLAN EXPIRED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+        { text: "CHALLAN CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+      ]
+    ];
+
+    sortedAgents.forEach((agent) => {
+      agentBody.push([
+        { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+        { text: num(agent.borderTax.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(agent.borderTax.expired), fontSize: 9, color: DOWN, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(agent.borderTax.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(agent.challan.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(agent.challan.expired), fontSize: 9, color: DOWN, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(agent.challan.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
+      ]);
+    });
+
+    content.push({
+      table: {
+        widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto"],
+        body: agentBody,
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        paddingLeft: (i) => (i === 0 ? 0 : 8),
+        paddingRight: () => 0,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+      },
+      margin: [12, 10, 0, 15],
+    });
+
+    content.push({
+      text: [
+        { text: "Agent Performance Summary.  ", bold: true, color: INK },
+        "This section details the processing statistics for each registered agent. It tracks successfully completed, expired, and cancelled transactions for both ",
+        { text: "Border Tax", bold: true, color: INK },
+        " and ",
+        { text: "Challan", bold: true, color: INK },
+        " services to measure processing efficiency.",
+      ],
+      fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });
   }
 

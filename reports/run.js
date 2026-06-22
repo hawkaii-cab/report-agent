@@ -22,6 +22,7 @@ const REPORTS = [
   require('./booking'),
   require('./suvidha'),
   require('./suvidha-per-service'),
+  require('./suvidha-agents'),
   require('./users'),
   require('./active-users'),
   require('./consumption'),
