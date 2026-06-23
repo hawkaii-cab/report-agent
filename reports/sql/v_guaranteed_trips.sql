@@ -18,5 +18,7 @@ SELECT
 
 FROM `bwi-cabswalle.businessDataset.guaranteedTrips`
 
+WHERE isTest IS NOT TRUE
+
 GROUP BY created_at
 ORDER BY created_at DESC;

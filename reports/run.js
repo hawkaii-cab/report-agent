@@ -23,6 +23,7 @@ const REPORTS = [
   require('./suvidha'),
   require('./suvidha-per-service'),
   require('./suvidha-agents'),
+  require('./border-tax-requests'),
   require('./users'),
   require('./active-users'),
   require('./consumption'),

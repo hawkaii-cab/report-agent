@@ -29,7 +29,7 @@ function revenueSql(grain) {
   return `SELECT (SUM(s.revenue) + SUM(IFNULL(b.booking_revenue,0)) + SUM(IFNULL(su.net,0)) + SUM(IFNULL(gt.guaranteed_revenue,0)))/1.18 AS v
     FROM ${DS}v_subscription_${grain}\` s
     LEFT JOIN ${DS}v_booking_${grain}\` b ON s.${col}=b.${col}
-    LEFT JOIN (SELECT ${col}, SUM(amount-IFNULL(suvidhaTax,0)) AS net FROM ${DS}v_collection_${grain}\`
+    LEFT JOIN (SELECT ${col}, SUM(amount-IFNULL(suvidhaTaxPayments,0)) AS net FROM ${DS}v_collection_${grain}\`
                WHERE category='suvidha' GROUP BY ${col}) su ON s.${col}=su.${col}
     LEFT JOIN (
       SELECT ${gtTrunc} AS ${col}, SUM(advanceAmount) AS guaranteed_revenue

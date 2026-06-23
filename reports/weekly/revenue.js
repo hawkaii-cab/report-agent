@@ -19,7 +19,7 @@ async function build(reportWeekEnd) {
     'FROM `bwi-cabswalle.reporting.v_subscription_weekly` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_weekly` b ON s.weekStart = b.weekStart ' +
     'LEFT JOIN ( ' +
-    '  SELECT weekStart, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue ' +
+    '  SELECT weekStart, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue ' +
     '  FROM `bwi-cabswalle.reporting.v_collection_weekly` ' +
     "  WHERE category = 'suvidha' GROUP BY weekStart " +
     ') su ON s.weekStart = su.weekStart ' +

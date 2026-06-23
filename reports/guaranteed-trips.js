@@ -41,6 +41,7 @@ async function build(reportDate) {
         COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
       FROM \`bwi-cabswalle.businessDataset.guaranteedTrips\`
       WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN @wStart AND @wEnd
+        AND isTest IS NOT TRUE
     ),
     month_range AS (
       SELECT
@@ -54,6 +55,7 @@ async function build(reportDate) {
         COUNT(DISTINCT IF(status IN ('cancelled', 'cancelledByDriver', 'cancelledByCustomer'), tripId, NULL)) AS cancelled_trips
       FROM \`bwi-cabswalle.businessDataset.guaranteedTrips\`
       WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN @mStart AND @mEnd
+        AND isTest IS NOT TRUE
     )
     SELECT 
       (SELECT bookings FROM prev_day) AS bookings_prev,

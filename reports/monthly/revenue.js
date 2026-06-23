@@ -19,7 +19,7 @@ async function build(reportMonthEnd) {
     'FROM `bwi-cabswalle.reporting.v_subscription_monthly` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_monthly` b ON s.monthStart = b.monthStart ' +
     'LEFT JOIN ( ' +
-    '  SELECT monthStart, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue ' +
+    '  SELECT monthStart, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue ' +
     '  FROM `bwi-cabswalle.reporting.v_collection_monthly` ' +
     "  WHERE category = 'suvidha' GROUP BY monthStart " +
     ') su ON s.monthStart = su.monthStart ' +

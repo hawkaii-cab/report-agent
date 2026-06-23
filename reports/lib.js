@@ -137,6 +137,7 @@ async function query(sql, params) {
   if (!sql) {
     console.error("UNDEFINED SQL DETECTED!", new Error().stack);
   }
+  // console.log("EXECUTING QUERY:\n", sql);
   const [rows] = await bq.query({ query: sql, params, location: LOCATION });
   return rows;
 }

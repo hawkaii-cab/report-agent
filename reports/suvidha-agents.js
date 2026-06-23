@@ -1,99 +1,73 @@
+const { query } = require('./lib');
+
 const REPORT_NAME = 'suvidha_agents';
 
-const DUMMY_AGENTS = [
-  { name: 'Ramesh Kumar', borderTax: { completed: 45, expired: 3, cancelled: 8 }, challan: { completed: 30, expired: 1, cancelled: 4 } },
-  { name: 'Suresh Singh', borderTax: { completed: 38, expired: 5, cancelled: 12 }, challan: { completed: 25, expired: 2, cancelled: 6 } },
-  { name: 'Amit Sharma', borderTax: { completed: 52, expired: 2, cancelled: 5 }, challan: { completed: 42, expired: 0, cancelled: 3 } },
-  { name: 'Vikram Patel', borderTax: { completed: 29, expired: 6, cancelled: 15 }, challan: { completed: 18, expired: 4, cancelled: 9 } },
-  { name: 'Neha Gupta', borderTax: { completed: 41, expired: 1, cancelled: 7 }, challan: { completed: 35, expired: 1, cancelled: 5 } },
-];
+// Only these agents are reported, in this display order.
+const AGENTS = ['Nirali Shingadiya CWP', 'Aakash CWP', 'Jyoti CWP', 'AI Agent'];
+
+// Per-agent completed / cancelled counts for one service table.
+async function agentCounts(table, reportDate) {
+  const sql = `
+    SELECT
+      assignedPartnerName AS agent_name,
+      COUNTIF(status = 'completed') AS completed_requests,
+      COUNTIF(status IN ('refunded', 'cancelled')) AS cancelled_requests
+    FROM \`bwi-cabswalle.production.${table}\`
+    WHERE DATE(updatedAt, 'Asia/Kolkata') = @reportDate
+      AND status IN ('completed', 'refunded', 'cancelled')
+      AND assignedPartnerName IN UNNEST(@agents)
+    GROUP BY agent_name`;
+  const rows = await query(sql, { reportDate, agents: AGENTS });
+  const map = {};
+  rows.forEach((r) => {
+    map[r.agent_name] = {
+      completed: Number(r.completed_requests || 0),
+      cancelled: Number(r.cancelled_requests || 0),
+    };
+  });
+  return map;
+}
 
 async function build(reportDate) {
   const metrics = [];
 
-  DUMMY_AGENTS.forEach((agent, index) => {
+  let borderMap = {};
+  let challanMap = {};
+  try {
+    [borderMap, challanMap] = await Promise.all([
+      agentCounts('borderTaxRequests', reportDate),
+      agentCounts('challanRequestsRaw', reportDate),
+    ]);
+  } catch (e) {
+    console.error(`  suvidha_agents — query failed: ${e.message}`);
+  }
+
+  AGENTS.forEach((name, index) => {
     const rank = index + 1;
-    
-    // Border Tax Completed
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_border_tax_completed',
-      metricLabel: agent.name,
-      value: agent.borderTax.completed,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
+    const border = borderMap[name] || { completed: 0, cancelled: 0 };
+    const challan = challanMap[name] || { completed: 0, cancelled: 0 };
 
-    // Border Tax Expired
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_border_tax_expired',
-      metricLabel: agent.name,
-      value: agent.borderTax.expired,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
+    const push = (metricKey, value) => {
+      metrics.push({
+        reportName: REPORT_NAME,
+        section: 'breakdown',
+        metricKey,
+        metricLabel: name,
+        value,
+        priorValue: rank,
+        pctDelta: null,
+        unit: 'count',
+        insightText: null,
+      });
+    };
 
-    // Border Tax Cancelled
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_border_tax_cancelled',
-      metricLabel: agent.name,
-      value: agent.borderTax.cancelled,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
-
-    // Challan Completed
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_challan_completed',
-      metricLabel: agent.name,
-      value: agent.challan.completed,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
-
-    // Challan Expired
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_challan_expired',
-      metricLabel: agent.name,
-      value: agent.challan.expired,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
-
-    // Challan Cancelled
-    metrics.push({
-      reportName: REPORT_NAME,
-      section: 'breakdown',
-      metricKey: 'agent_challan_cancelled',
-      metricLabel: agent.name,
-      value: agent.challan.cancelled,
-      priorValue: rank,
-      pctDelta: null,
-      unit: 'count',
-      insightText: null,
-    });
+    push('agent_border_tax_completed', border.completed);
+    push('agent_border_tax_cancelled', border.cancelled);
+    push('agent_challan_completed', challan.completed);
+    push('agent_challan_cancelled', challan.cancelled);
   });
 
   return { metrics, series: [] };
 }
 
-module.exports = { REPORT_NAME, build, DUMMY_AGENTS };
+module.exports = { REPORT_NAME, build };

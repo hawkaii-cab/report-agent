@@ -57,7 +57,7 @@ async function build(reportDate) {
     '(SUM(s.revenue) + SUM(IFNULL(b.booking_revenue, 0)) + SUM(IFNULL(su.net_revenue, 0)) + SUM(IFNULL(gt.guaranteed_revenue, 0))) / 1.18 AS total_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
-    "LEFT JOIN (SELECT istDate, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue " +
+    "LEFT JOIN (SELECT istDate, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue " +
     "  FROM `bwi-cabswalle.reporting.v_collection_daily` WHERE category = 'suvidha' GROUP BY istDate) su " +
     '  ON s.istDate = su.istDate ' +
     'LEFT JOIN ( ' +

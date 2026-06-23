@@ -267,7 +267,7 @@ const CHART_SECTIONS = [
 
 async function fetchSuvidhaData(reportDate) {
   // All daily metrics for Suvidha-related reports
-  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "consumption", "value_drivers", "month_progress", "year_progress"];
+  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "border_tax_requests", "consumption", "value_drivers", "month_progress", "year_progress"];
   const reportFilter = relevantReports.map((r) => `'${r}'`).join(",");
 
   const metrics = await query(
@@ -834,28 +834,90 @@ function buildDoc(data, reportDate) {
       unbreakable: true,
     });
   }
-  // --- Agent Performance ---
-  let agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
-  if (agentMetrics.length === 0) {
-    try {
-      const { DUMMY_AGENTS } = require("../reports/suvidha-agents");
-      const dummyMetrics = [];
-      DUMMY_AGENTS.forEach((agent, index) => {
-        const rank = index + 1;
-        dummyMetrics.push(
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_completed", metricLabel: agent.name, value: agent.borderTax.completed, priorValue: rank },
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_expired", metricLabel: agent.name, value: agent.borderTax.expired, priorValue: rank },
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_border_tax_cancelled", metricLabel: agent.name, value: agent.borderTax.cancelled, priorValue: rank },
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_completed", metricLabel: agent.name, value: agent.challan.completed, priorValue: rank },
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_expired", metricLabel: agent.name, value: agent.challan.expired, priorValue: rank },
-          { reportName: "suvidha_agents", section: "breakdown", metricKey: "agent_challan_cancelled", metricLabel: agent.name, value: agent.challan.cancelled, priorValue: rank }
-        );
-      });
-      agentMetrics = dummyMetrics;
-    } catch (e) {
-      console.warn("Could not load dummy agent data fallback:", e.message);
-    }
+  // --- Border Tax Requests ---
+  const borderTaxMetrics = metrics.filter((m) => m.reportName === "border_tax_requests");
+
+  if (borderTaxMetrics.length) {
+    const btVal = (key) => {
+      const m = borderTaxMetrics.find((x) => x.metricKey === key);
+      return Number(m ? m.value : 0) || 0;
+    };
+    const total = btVal("bt_total_requests");
+
+    content.push({
+      table: {
+        widths: ["*"], body: [[{
+          id: "pb-sec-border-tax-requests",
+          text: "BORDER TAX REQUESTS", color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+        }]],
+      },
+      layout: "noBorders",
+      id: "pb-band-border-tax-requests",
+      margin: [0, 0, 0, 8],
+    });
+
+    content.push(
+      blockHeader("Completed Request Classification", "Completed border-tax requests split by payment type and membership", SUVIDHA_ACCENT)
+    );
+
+    const btBody = [
+      [
+        { text: "CLASSIFICATION", fontSize: 8, bold: true, color: INK, border: [false, false, false, true] },
+        { text: "REQUESTS", fontSize: 8, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
+      ],
+      [
+        { text: "Total Requests", fontSize: 9, bold: true, color: INK, margin: [0, 3, 0, 3] },
+        { text: num(total), fontSize: 9, bold: true, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+      ],
+    ];
+
+    [
+      { key: "bt_credit_requests", label: "Credit Request" },
+      { key: "bt_normal_requests", label: "Normal Request" },
+      { key: "bt_non_member_requests", label: "Non-Member Request" },
+      { key: "bt_other_requests", label: "Other / Unclassified" },
+    ].forEach((row) => {
+      btBody.push([
+        { text: row.label, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+        { text: num(btVal(row.key)), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+      ]);
+    });
+
+    content.push({
+      table: {
+        widths: ["*", "auto"],
+        body: btBody,
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        paddingLeft: (i) => (i === 0 ? 0 : 8),
+        paddingRight: () => 0,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+      },
+      margin: [12, 10, 0, 15],
+    });
+
+    content.push({
+      text: [
+        { text: "Border Tax Request Breakdown.  ", bold: true, color: INK },
+        "Total completed border-tax requests for the day, classified as ",
+        { text: "Credit", bold: true, color: INK },
+        " (paid via credit), ",
+        { text: "Normal", bold: true, color: INK },
+        " (paid by a member driver), and ",
+        { text: "Non-Member", bold: true, color: INK },
+        " (paid by a driver with no membership history). Other / Unclassified covers requests with no payment-split value.",
+      ],
+      fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
+    });
   }
+
+  // --- Agent Performance ---
+  const agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
 
   if (agentMetrics.length) {
     const agentsMap = {};
@@ -865,16 +927,14 @@ function buildDoc(data, reportDate) {
         agentsMap[name] = {
           name,
           rank: m.priorValue || 999,
-          borderTax: { completed: 0, expired: 0, cancelled: 0 },
-          challan: { completed: 0, expired: 0, cancelled: 0 },
+          borderTax: { completed: 0, cancelled: 0 },
+          challan: { completed: 0, cancelled: 0 },
         };
       }
       const val = Number(m.value) || 0;
       if (m.metricKey === "agent_border_tax_completed") agentsMap[name].borderTax.completed = val;
-      if (m.metricKey === "agent_border_tax_expired") agentsMap[name].borderTax.expired = val;
       if (m.metricKey === "agent_border_tax_cancelled") agentsMap[name].borderTax.cancelled = val;
       if (m.metricKey === "agent_challan_completed") agentsMap[name].challan.completed = val;
-      if (m.metricKey === "agent_challan_expired") agentsMap[name].challan.expired = val;
       if (m.metricKey === "agent_challan_cancelled") agentsMap[name].challan.cancelled = val;
     });
 
@@ -894,17 +954,15 @@ function buildDoc(data, reportDate) {
     });
 
     content.push(
-      blockHeader("Agent Processing Stats", "Completed, Expired and Cancelled counts per agent", SUVIDHA_ACCENT)
+      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent", SUVIDHA_ACCENT)
     );
 
     const agentBody = [
       [
         { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, border: [false, false, false, true] },
         { text: "BORDER COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-        { text: "BORDER EXPIRED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
         { text: "BORDER CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
         { text: "CHALLAN COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-        { text: "CHALLAN EXPIRED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
         { text: "CHALLAN CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
       ]
     ];
@@ -913,17 +971,15 @@ function buildDoc(data, reportDate) {
       agentBody.push([
         { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
         { text: num(agent.borderTax.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
-        { text: num(agent.borderTax.expired), fontSize: 9, color: DOWN, alignment: "right", margin: [0, 3, 0, 3] },
         { text: num(agent.borderTax.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
         { text: num(agent.challan.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
-        { text: num(agent.challan.expired), fontSize: 9, color: DOWN, alignment: "right", margin: [0, 3, 0, 3] },
         { text: num(agent.challan.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
       ]);
     });
 
     content.push({
       table: {
-        widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto"],
+        widths: ["*", "auto", "auto", "auto", "auto"],
         body: agentBody,
       },
       layout: {
@@ -941,7 +997,7 @@ function buildDoc(data, reportDate) {
     content.push({
       text: [
         { text: "Agent Performance Summary.  ", bold: true, color: INK },
-        "This section details the processing statistics for each registered agent. It tracks successfully completed, expired, and cancelled transactions for both ",
+        "This section details the processing statistics for each registered agent. It tracks successfully completed and cancelled transactions for both ",
         { text: "Border Tax", bold: true, color: INK },
         " and ",
         { text: "Challan", bold: true, color: INK },
