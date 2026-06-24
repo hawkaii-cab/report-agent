@@ -11,26 +11,35 @@ const SERIES_UNION = `
   SELECT 'total_collection' sid, istDate dt, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_collection_daily\` GROUP BY istDate
   UNION ALL SELECT 'total_revenue', s.istDate,
-    (s.revenue + IFNULL(b.booking_revenue, 0) + IFNULL(su.net_revenue, 0)) / 1.18
+    s.revenue / 1.18 + IFNULL(b.booking_revenue, 0) / 1.18 + IFNULL(su.net_revenue, 0) + IFNULL(gt.guaranteed_revenue, 0) / 1.18
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\` s
     LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\` b ON s.istDate = b.istDate
     LEFT JOIN (
-      SELECT istDate, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue
-      FROM \`bwi-cabswalle.reporting.v_collection_daily\`
-      WHERE category = 'suvidha' GROUP BY istDate
+      SELECT istDate, SUM(net_revenue) AS net_revenue
+      FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
     ) su ON s.istDate = su.istDate
+    LEFT JOIN (
+      SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, SUM(advanceAmount) AS guaranteed_revenue
+      FROM \`bwi-cabswalle.businessDataset.guaranteedTrips\`
+      WHERE status = 'completed'
+      GROUP BY istDate
+    ) gt ON s.istDate = gt.istDate
   UNION ALL SELECT 'subscription_revenue', istDate, revenue
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
   UNION ALL SELECT 'booking_revenue', istDate, booking_revenue / 1.18
     FROM \`bwi-cabswalle.reporting.v_booking_daily\`
-  UNION ALL SELECT 'suvidha_total_revenue', istDate, SUM(serviceCharge / 1.18) v
+  UNION ALL SELECT 'suvidha_total_revenue', istDate, SUM(net_revenue) v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
-  UNION ALL SELECT 'suvidha_taxes_revenue', istDate, serviceCharge / 1.18 v
+  UNION ALL SELECT 'suvidha_taxes_revenue', istDate, net_revenue v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'non_challan'
-  UNION ALL SELECT 'suvidha_challan_revenue', istDate, serviceCharge / 1.18 v
+  UNION ALL SELECT 'suvidha_challan_revenue', istDate, net_revenue v
     FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` WHERE grp = 'challan'
   UNION ALL SELECT 'suvidha_total_collection', istDate, SUM(amount) v
-    FROM \`bwi-cabswalle.reporting.v_suvidha_daily\` GROUP BY istDate
+    FROM (
+      SELECT istDate, amount FROM \`bwi-cabswalle.reporting.v_collection_daily\` WHERE category = 'suvidha'
+      UNION ALL
+      SELECT istDate, amount FROM \`bwi-cabswalle.reporting.v_consumption_daily\` WHERE category = 'suvidha'
+    ) GROUP BY istDate
   UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
     FROM \`bwi-cabswalle.reporting.v_users_daily\`
   UNION ALL SELECT 'premium_users_daily', snapshotDate, premiumDrivers

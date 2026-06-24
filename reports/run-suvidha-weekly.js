@@ -1,0 +1,94 @@
+// Standalone Suvidha WEEKLY rollup entry point — ISO-week (Mon–Sun), last 7 complete weeks.
+// Computes weekly Suvidha metrics + 7-week trend series and writes them to
+// reporting.ReportMetricsWeekly / reporting.ReportTimeseriesWeekly.
+// No AI forecast, no AI insights (weekly is a deterministic comparison report).
+//
+// Focused substitute for the Suvidha portion of the merged weekly run (reports/run-weekly.js);
+// emits identical metricKeys/seriesKeys so the renderer works unchanged.
+//   REPORT_DATE=YYYY-MM-DD   any date; the headline week is the latest complete ISO week <= it
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+const fs = require('fs');
+const {
+  query, yesterdayIST, lastCompleteWeekEnd,
+  writeReportMetricsWeekly, writeReportTimeseriesWeekly,
+} = require('./lib');
+
+const REPORTS = [
+  require('./weekly/suvidha'),
+];
+
+// Apply weekly L3 views from reports/sql/weekly/ (CREATE OR REPLACE VIEW — idempotent).
+async function applyViewsWeekly() {
+  const dir = path.join(__dirname, 'sql', 'weekly');
+  if (!fs.existsSync(dir)) return;
+  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql'));
+  
+  const failed = [];
+  for (const f of files) {
+    const sql = fs.readFileSync(path.join(dir, f), 'utf8');
+    try {
+      await query(sql);
+    } catch (err) {
+      failed.push({ file: f, sql, err });
+    }
+  }
+
+  const stillFailed = [];
+  for (const item of failed) {
+    try {
+      await query(item.sql);
+    } catch (err) {
+      stillFailed.push({ file: item.file, err });
+    }
+  }
+
+  if (stillFailed.length > 0) {
+    throw new Error(`Failed to apply weekly views:\n` + stillFailed.map(x => `  - ${x.file}: ${x.err.message || x.err}`).join('\n'));
+  }
+  console.log(`  ${files.length} weekly view(s) applied`);
+}
+
+function fmtDelta(p) {
+  if (p == null) return '   — ';
+  return `${p >= 0 ? '+' : ''}${p.toFixed(1)}%`;
+}
+
+async function runSuvidhaWeeklyRollup(reportWeekEnd) {
+  console.log(`report-agent SUVIDHA WEEKLY rollup — week ending ${reportWeekEnd} (Sun, IST)\n`);
+  await applyViewsWeekly();
+
+  let ok = 0, failed = 0;
+  for (const mod of REPORTS) {
+    try {
+      const { metrics, series } = await mod.build(reportWeekEnd);
+      await writeReportMetricsWeekly(reportWeekEnd, mod.REPORT_NAME, metrics);
+      await writeReportTimeseriesWeekly(reportWeekEnd, mod.REPORT_NAME, series);
+      console.log(`\n  ${mod.REPORT_NAME} — ${metrics.length} metrics, ${series.length} weekly points:`);
+      for (const m of metrics) {
+        if (m.metricKey === 'ai_insight') continue;
+        console.log(`    ${m.metricKey.padEnd(28)} ${String(Math.round(m.value)).padStart(11)}  ${fmtDelta(m.pctDelta)}`);
+      }
+      ok++;
+    } catch (e) {
+      failed++;
+      console.error(`\n  ${mod.REPORT_NAME} — FAILED: ${e.message || e}`);
+    }
+  }
+
+  console.log(`\ndone — ${ok} ok, ${failed} failed.`);
+  if (failed) process.exit(1);
+}
+
+async function cliMain() {
+  const reportWeekEnd = lastCompleteWeekEnd(process.env.REPORT_DATE || yesterdayIST());
+  try {
+    await runSuvidhaWeeklyRollup(reportWeekEnd);
+  } catch (e) {
+    console.error('FATAL:', e.message || e);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) cliMain();
+module.exports = { runSuvidhaWeeklyRollup };

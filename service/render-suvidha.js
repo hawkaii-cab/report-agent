@@ -185,59 +185,75 @@ function groupHeading(title, color) {
 
 // --- Suvidha KPI definitions ---
 
-// The KPIs to show on the Prev Day / MTD / YTD pages.
-// These map to metricKeys across multiple report modules.
+// The Prev Day / MTD / YTD pages share one structure: four subsections — Collection,
+// Revenue, Request Count, Unique Drivers — each rendered under its own group header.
+//
+// Request-count metrics (suvidha_*_requests) are emitted by reports/suvidha.js as 'count'-unit
+// breakdown rows; the request-count subsection below reads them by key.
+const REQUEST_COUNT_ITEMS = [
+  { key: "suvidha_total_requests", label: "Total Requests" },
+  { key: "suvidha_taxes_requests", label: "Taxes Requests" },
+  { key: "suvidha_challan_check_requests", label: "Challan Check" },
+  { key: "suvidha_state_tax_check_requests", label: "State Tax Check" },
+  { key: "suvidha_challan_payment_requests", label: "Challan Payment" },
+  { key: "suvidha_state_tax_payment_requests", label: "State Tax Payment" },
+];
+
+// Prev Day subsections — items carry their own reportName (metrics span several modules).
 const SUVIDHA_KPIS = [
-  // Group 1: Suvidha Revenue
   {
-    title: "Suvidha Revenue", items: [
-      { reportName: "suvidha", key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
-      { reportName: "suvidha", key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
-      { reportName: "suvidha", key: "suvidha_challan_revenue", label: "Challan Revenue" },
+    title: "Collection", items: [
       { reportName: "suvidha", key: "suvidha_total_collection", label: "Total Collection" },
-      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
-      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
-    ],
-  },
-  // Group 2: Suvidha Details
-  {
-    title: "Suvidha Details", items: [
       { reportName: "suvidha", key: "suvidha_total_gross", label: "Total (incl. GST)" },
       { reportName: "suvidha", key: "suvidha_taxes_gross", label: "Taxes (incl. GST)" },
       { reportName: "suvidha", key: "suvidha_challan_gross", label: "Challan (incl. GST)" },
       { reportName: "consumption", key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
+      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
     ],
   },
-  // Group 3: Drivers
   {
-    title: "Suvidha Drivers", items: [
+    title: "Revenue", items: [
+      { reportName: "suvidha", key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
+      { reportName: "suvidha", key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+      { reportName: "suvidha", key: "suvidha_challan_revenue", label: "Challan Revenue" },
+    ],
+  },
+  {
+    title: "Suvidha Request Count",
+    items: REQUEST_COUNT_ITEMS.map((it) => ({ reportName: "suvidha", ...it })),
+  },
+  {
+    title: "Unique Drivers", items: [
       { reportName: "value_drivers", key: "unique_suvidha_drivers", label: "Unique Suvidha Drivers" },
     ],
   },
 ];
 
-// Keys for MTD page (from month_progress report)
-const MTD_KEYS = [
-  { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
-  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
-  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
-  { key: "suvidha_total_collection", label: "Total Collection" },
-  { key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
-  { key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
-  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
-];
-
-// Keys for YTD page (from year_progress report)
-const YTD_KEYS = [
-  { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
-  { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
-  { key: "suvidha_challan_revenue", label: "Challan Revenue" },
-  { key: "suvidha_total_collection", label: "Total Collection" },
-  { key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
-  { key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
-  { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-  { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+// MTD / YTD subsections — same four groups, but every metric comes from a single
+// progress report (month_progress / year_progress). Only keys those reports actually emit.
+const PROGRESS_SECTIONS = [
+  {
+    title: "Collection", items: [
+      { key: "suvidha_total_collection", label: "Total Collection" },
+      { key: "suvidha_collected", label: "Direct Collection" },
+      { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+    ],
+  },
+  {
+    title: "Revenue", items: [
+      { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
+      { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
+      { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+    ],
+  },
+  { title: "Suvidha Request Count", items: REQUEST_COUNT_ITEMS },
+  {
+    title: "Unique Drivers", items: [
+      { key: "unique_suvidha_drivers", label: "Unique Suvidha Drivers" },
+    ],
+  },
 ];
 
 // Chart sections (primary metrics with multi-grain trends)
@@ -495,16 +511,20 @@ function buildDoc(data, reportDate) {
   content.push(
     ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
   );
-  const mtdCards = MTD_KEYS.map((def) => {
-    const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
+  // Build the four progress subsections (Collection / Revenue / Request Count / Unique Drivers)
+  // from a single progress report. Money cards show compact ₹; count cards show exact integers.
+  const progressCards = (items, reportName, subtitle) => items.map((def) => {
+    const found = metrics.find((m) => m.reportName === reportName && m.metricKey === def.key);
     return found
-      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle: "month-to-date", compact: true }
+      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle, compact: found.unit === "inr" }
       : emptyCard;
   });
-  content.push({
-    unbreakable: true,
-    stack: [groupHeading("Suvidha Month-to-Date", SUVIDHA_ACCENT), kpiGrid(mtdCards)],
-  });
+  for (const sec of PROGRESS_SECTIONS) {
+    content.push({
+      unbreakable: true,
+      stack: [groupHeading(sec.title, SUVIDHA_ACCENT), kpiGrid(progressCards(sec.items, "month_progress", "month-to-date"))],
+    });
+  }
 
   // --- Year-to-Date page ---
   const yd = new Date(reportDate + "T00:00:00Z");
@@ -513,16 +533,12 @@ function buildDoc(data, reportDate) {
   content.push(
     ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
   );
-  const ytdCards = YTD_KEYS.map((def) => {
-    const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
-    return found
-      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle: "year-to-date", compact: true }
-      : emptyCard;
-  });
-  content.push({
-    unbreakable: true,
-    stack: [groupHeading("Suvidha Year-to-Date", SUVIDHA_ACCENT), kpiGrid(ytdCards)],
-  });
+  for (const sec of PROGRESS_SECTIONS) {
+    content.push({
+      unbreakable: true,
+      stack: [groupHeading(sec.title, SUVIDHA_ACCENT), kpiGrid(progressCards(sec.items, "year_progress", "year-to-date"))],
+    });
+  }
 
   // --- Helper: styled sub-section header ---
   const blockHeader = (label, desc, color) => ({
@@ -921,21 +937,24 @@ function buildDoc(data, reportDate) {
 
   if (agentMetrics.length) {
     const agentsMap = {};
+    const blank = () => ({ daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } });
     agentMetrics.forEach((m) => {
       const name = m.metricLabel;
       if (!agentsMap[name]) {
-        agentsMap[name] = {
-          name,
-          rank: m.priorValue || 999,
-          borderTax: { completed: 0, cancelled: 0 },
-          challan: { completed: 0, cancelled: 0 },
-        };
+        agentsMap[name] = { name, rank: m.priorValue || 999, borderTax: blank(), challan: blank() };
       }
       const val = Number(m.value) || 0;
-      if (m.metricKey === "agent_border_tax_completed") agentsMap[name].borderTax.completed = val;
-      if (m.metricKey === "agent_border_tax_cancelled") agentsMap[name].borderTax.cancelled = val;
-      if (m.metricKey === "agent_challan_completed") agentsMap[name].challan.completed = val;
-      if (m.metricKey === "agent_challan_cancelled") agentsMap[name].challan.cancelled = val;
+      const a = agentsMap[name];
+      switch (m.metricKey) {
+        case "agent_border_tax_completed_daily": a.borderTax.daily.completed = val; break;
+        case "agent_border_tax_cancelled_daily": a.borderTax.daily.cancelled = val; break;
+        case "agent_border_tax_completed_overall": a.borderTax.overall.completed = val; break;
+        case "agent_border_tax_cancelled_overall": a.borderTax.overall.cancelled = val; break;
+        case "agent_challan_completed_daily": a.challan.daily.completed = val; break;
+        case "agent_challan_cancelled_daily": a.challan.daily.cancelled = val; break;
+        case "agent_challan_completed_overall": a.challan.overall.completed = val; break;
+        case "agent_challan_cancelled_overall": a.challan.overall.cancelled = val; break;
+      }
     });
 
     const sortedAgents = Object.values(agentsMap).sort((a, b) => a.rank - b.rank);
@@ -954,40 +973,55 @@ function buildDoc(data, reportDate) {
     });
 
     content.push(
-      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent", SUVIDHA_ACCENT)
+      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent — prev day vs all-time", SUVIDHA_ACCENT)
     );
+
+    // 9-column grid: agent name + 4 DAILY columns + 4 OVERALL columns, under a two-row header.
+    const grpHdr = (t) => ({ text: t, fontSize: 7.5, bold: true, color: SUVIDHA_ACCENT, colSpan: 4, alignment: "center", characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    const colHdr = (t) => ({ text: t, fontSize: 6.5, bold: true, color: INK, alignment: "right" });
+    const numCell = (v, muted) => ({ text: num(v), fontSize: 8.5, color: muted ? MUTED : INK, alignment: "right", margin: [0, 3, 0, 3] });
 
     const agentBody = [
       [
-        { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, border: [false, false, false, true] },
-        { text: "BORDER COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-        { text: "BORDER CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-        { text: "CHALLAN COMPLETED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-        { text: "CHALLAN CANCELLED", fontSize: 7.5, bold: true, color: INK, alignment: "right", border: [false, false, false, true] },
-      ]
+        { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, rowSpan: 2, margin: [0, 6, 0, 0] },
+        grpHdr("DAILY (PREV DAY)"), {}, {}, {},
+        grpHdr("OVERALL (ALL-TIME)"), {}, {}, {},
+      ],
+      [
+        {},
+        colHdr("BORDER COMPL"), colHdr("BORDER CANC"), colHdr("CHALLAN COMPL"), colHdr("CHALLAN CANC"),
+        colHdr("BORDER COMPL"), colHdr("BORDER CANC"), colHdr("CHALLAN COMPL"), colHdr("CHALLAN CANC"),
+      ],
     ];
 
     sortedAgents.forEach((agent) => {
       agentBody.push([
         { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
-        { text: num(agent.borderTax.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
-        { text: num(agent.borderTax.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
-        { text: num(agent.challan.completed), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
-        { text: num(agent.challan.cancelled), fontSize: 9, color: MUTED, alignment: "right", margin: [0, 3, 0, 3] },
+        numCell(agent.borderTax.daily.completed, false),
+        numCell(agent.borderTax.daily.cancelled, true),
+        numCell(agent.challan.daily.completed, false),
+        numCell(agent.challan.daily.cancelled, true),
+        numCell(agent.borderTax.overall.completed, false),
+        numCell(agent.borderTax.overall.cancelled, true),
+        numCell(agent.challan.overall.completed, false),
+        numCell(agent.challan.overall.cancelled, true),
       ]);
     });
 
     content.push({
       table: {
-        widths: ["*", "auto", "auto", "auto", "auto"],
+        widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto", "auto", "auto"],
         body: agentBody,
       },
       layout: {
-        hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
-        vLineWidth: () => 0,
-        hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
-        paddingLeft: (i) => (i === 0 ? 0 : 8),
-        paddingRight: () => 0,
+        // underline beneath the two-row header (i===2); thin separators between data rows.
+        hLineWidth: (i) => (i === 2 ? 1.2 : i > 2 ? 0.5 : 0),
+        // vertical rule dividing the DAILY group (cols 1–4) from the OVERALL group (cols 5–8).
+        vLineWidth: (i) => (i === 5 ? 1 : 0),
+        hLineColor: (i) => (i === 2 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        vLineColor: () => "#e5e7eb",
+        paddingLeft: (i) => (i === 0 ? 0 : 6),
+        paddingRight: () => 6,
         paddingTop: () => 2,
         paddingBottom: () => 2,
       },
@@ -997,11 +1031,15 @@ function buildDoc(data, reportDate) {
     content.push({
       text: [
         { text: "Agent Performance Summary.  ", bold: true, color: INK },
-        "This section details the processing statistics for each registered agent. It tracks successfully completed and cancelled transactions for both ",
+        "This section details the processing statistics for each registered agent, for ",
         { text: "Border Tax", bold: true, color: INK },
         " and ",
         { text: "Challan", bold: true, color: INK },
-        " services to measure processing efficiency.",
+        " services. The ",
+        { text: "DAILY (PREV DAY)", bold: true, color: INK },
+        " columns count completed and cancelled requests on the report day; the ",
+        { text: "OVERALL (ALL-TIME)", bold: true, color: INK },
+        " columns are cumulative totals across the agent's full history.",
       ],
       fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });

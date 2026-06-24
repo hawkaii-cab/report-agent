@@ -265,9 +265,9 @@ Note: `subscription_collection` and `subscription_revenue` (from revenue.js) are
 | `suvidha_total_gross` | Total (including GST) | breakdown | SUM(serviceCharge), all groups (no /1.18) |
 | `suvidha_taxes_gross` | Taxes (including GST) | breakdown | SUM(serviceCharge), non-challan only |
 | `suvidha_challan_gross` | Challan (including GST) | breakdown | SUM(serviceCharge), challan only |
-| `suvidha_total_collection` | Suvidha Total Collection | headline | SUM(amount) from `v_suvidha_daily` — gross full transaction amount (govt fees + service charge) |
+| `suvidha_total_collection` | Suvidha Total Collection | headline | SUM(amount) from `v_collection_daily` (suvidha) + SUM(amount) from `v_consumption_daily` (suvidha) — direct collection + wallet consumption |
 
-Revenue = `serviceCharge / 1.18` (18% GST removed). Gross = `serviceCharge` raw. The `amount` column from the source tables (govt fees + service charge combined) is used only for `suvidha_total_collection`.
+Revenue = `net_revenue` from the Suvidha views (where for challan requests, the GST is already handled and net equals gross serviceCharge; for all other services, `net_revenue` is `serviceCharge / 1.18`). Gross = `serviceCharge` raw. The `amount` columns from `v_collection_daily` and `v_consumption_daily` are used to calculate `suvidha_total_collection`.
 
 ### 7. `users.js` — Users
 **Section:** 2 metrics (1 headline + 1 breakdown), 2 trend series

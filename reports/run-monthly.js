@@ -38,7 +38,29 @@ async function applyViewsMonthly() {
   const dir = path.join(__dirname, 'sql', 'monthly');
   if (!fs.existsSync(dir)) return;
   const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql'));
-  for (const f of files) await query(fs.readFileSync(path.join(dir, f), 'utf8'));
+  
+  const failed = [];
+  for (const f of files) {
+    const sql = fs.readFileSync(path.join(dir, f), 'utf8');
+    try {
+      await query(sql);
+    } catch (err) {
+      failed.push({ file: f, sql, err });
+    }
+  }
+
+  const stillFailed = [];
+  for (const item of failed) {
+    try {
+      await query(item.sql);
+    } catch (err) {
+      stillFailed.push({ file: item.file, err });
+    }
+  }
+
+  if (stillFailed.length > 0) {
+    throw new Error(`Failed to apply monthly views:\n` + stillFailed.map(x => `  - ${x.file}: ${x.err.message || x.err}`).join('\n'));
+  }
   console.log(`  ${files.length} monthly view(s) applied`);
 }
 

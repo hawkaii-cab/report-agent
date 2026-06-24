@@ -7,6 +7,9 @@ const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, add
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
+const { runSuvidhaRollup } = require("./reports/run-suvidha");
+const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
+const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
 const { renderPdf, MERGED_CFG } = require("./service/render");
 const { notify } = require("./service/notify");
 
@@ -20,6 +23,9 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 //   POST /?date=2026-05-19  → backfill the merged report for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
+//   POST /?type=suvidha          → Suvidha-only daily rollup (no PDF, no WhatsApp)
+//   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
+//   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
 //   POST /?test=true        → post-deploy smoke test: render the latest rolled-up day (NO
 //                             rollup) and WhatsApp it ONLY to WHATSAPP_TEST_RECIPIENTS. Never
 //                             the exec list. Fired automatically by deploy.sh after deploy.
@@ -63,6 +69,21 @@ functions.http("runDailyReport", async (req, res) => {
     if (type === "monthly") {
       const monthEnd = lastCompleteMonthEnd(dateArg || yesterdayIST());
       await runMonthlyRollup(monthEnd);
+      return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha") {
+      const reportDate = dateArg || yesterdayIST();
+      await runSuvidhaRollup(reportDate);
+      return res.status(200).json({ ok: true, type, reportDate, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha-weekly") {
+      const weekEnd = lastCompleteWeekEnd(dateArg || yesterdayIST());
+      await runSuvidhaWeeklyRollup(weekEnd);
+      return res.status(200).json({ ok: true, type, reportDate: weekEnd, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha-monthly") {
+      const monthEnd = lastCompleteMonthEnd(dateArg || yesterdayIST());
+      await runSuvidhaMonthlyRollup(monthEnd);
       return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
     }
 

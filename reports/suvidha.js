@@ -5,25 +5,63 @@ const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'suvidha';
 
+// Completed-request count buckets, keyed off the per-service `service` tag. `services: null`
+// means "all services" (grand total). Emitted as breakdown metrics (unit 'count') so the
+// merged report — which only renders suvidha *headline* cards — ignores them, while the
+// Suvidha-only PDF reads them by key for its "Request Count" subsection.
+const REQ_DEFS = [
+  { key: 'suvidha_total_requests', label: 'Total Requests', services: null },
+  { key: 'suvidha_taxes_requests', label: 'Taxes Requests', services: ['aitp', 'border_tax', 'puc'] },
+  { key: 'suvidha_challan_check_requests', label: 'Challan Check Requests', services: ['challan_check'] },
+  { key: 'suvidha_state_tax_check_requests', label: 'State Tax Check Requests', services: ['state_tax_check'] },
+  { key: 'suvidha_challan_payment_requests', label: 'Challan Payment Requests', services: ['challan_requests'] },
+  { key: 'suvidha_state_tax_payment_requests', label: 'State Tax Payment Requests', services: ['state_tax'] },
+];
+
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
 
   const rows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, grp, amount, serviceCharge ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, grp, amount, serviceCharge, net_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_suvidha_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
+  );
+
+  const collRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, SUM(amount) AS amount ' +
+    'FROM ( ' +
+    "  SELECT istDate, amount FROM `bwi-cabswalle.reporting.v_collection_daily` WHERE category = 'suvidha' " +
+    '  UNION ALL ' +
+    "  SELECT istDate, amount FROM `bwi-cabswalle.reporting.v_consumption_daily` WHERE category = 'suvidha' " +
+    ') ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d) ' +
+    'GROUP BY 1',
+    { start: windowStart, d: reportDate }
+  );
+
+  // Per-service completed-request counts (one row per service per day) — grouped into the
+  // report's count buckets for the "Suvidha Request Count" subsection.
+  const reqRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, service, request_count ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_per_service_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
 
   const sumFor = (ds, grp, fn) => rows
     .filter((r) => r.istDate === ds && (grp === null || r.grp === grp))
-    .reduce((s, r) => s + Number(r.serviceCharge || 0) / (fn === 'gross' ? 1 : 1.18), 0);
+    .reduce((s, r) => s + Number(fn === 'gross' ? r.serviceCharge || 0 : r.net_revenue || 0), 0);
 
-  // Total Collection = full transaction amount (govt fees + service charge), both groups.
-  const totalCollFor = (ds) => rows
+  // Total Collection = direct collection + wallet suvidha consumption
+  const totalCollFor = (ds) => collRows
     .filter((r) => r.istDate === ds)
     .reduce((s, r) => s + Number(r.amount || 0), 0);
+
+  const reqFor = (ds, services) => reqRows
+    .filter((r) => r.istDate === ds && (services === null || services.includes(r.service)))
+    .reduce((s, r) => s + Number(r.request_count || 0), 0);
 
   const defs = [
     { section: 'headline', key: 'suvidha_total_revenue', label: 'Total Suvidha Revenue', grp: null, fn: 'revenue' },
@@ -51,6 +89,16 @@ async function build(reportDate) {
     value: totalCollValue, priorValue: totalCollPrior,
     pctDelta: pctDelta(totalCollValue, totalCollPrior), unit: 'inr', insightText: null,
   });
+
+  // Request-count metrics (breakdown / unit 'count') — not charted, not in the merged report.
+  for (const r of REQ_DEFS) {
+    const value = reqFor(reportDate, r.services);
+    const priorValue = reqFor(prior, r.services);
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: r.key, metricLabel: r.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'count', insightText: null,
+    });
+  }
 
   const series = [];
   for (let i = 6; i >= 0; i--) {

@@ -19,9 +19,8 @@ async function build(reportMonthEnd) {
     'FROM `bwi-cabswalle.reporting.v_subscription_monthly` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_monthly` b ON s.monthStart = b.monthStart ' +
     'LEFT JOIN ( ' +
-    '  SELECT monthStart, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue ' +
-    '  FROM `bwi-cabswalle.reporting.v_collection_monthly` ' +
-    "  WHERE category = 'suvidha' GROUP BY monthStart " +
+    '  SELECT monthStart, SUM(net_revenue) AS net_revenue ' +
+    '  FROM `bwi-cabswalle.reporting.v_suvidha_monthly` GROUP BY monthStart ' +
     ') su ON s.monthStart = su.monthStart ' +
     'LEFT JOIN ( ' +
     '  SELECT DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), MONTH) AS monthStart, SUM(advanceAmount) AS guaranteed_revenue ' +
@@ -39,7 +38,7 @@ async function build(reportMonthEnd) {
     const d = day(ms);
     const sub = Number(d.subscription_revenue || 0) / 1.18;
     const book = Number(d.booking_revenue || 0) / 1.18;
-    const suv = Number(d.suvidha_revenue || 0) / 1.18;
+    const suv = Number(d.suvidha_revenue || 0);
     const gt = Number(d.guaranteed_revenue || 0) / 1.18;
     return { sub, book, suv, gt, total: sub + book + suv + gt };
   };

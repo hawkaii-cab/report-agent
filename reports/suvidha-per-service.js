@@ -23,7 +23,7 @@ async function build(reportDate) {
   const windowStart = addDays(reportDate, -6);
 
   const rows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, service, amount, serviceCharge, walletAmount ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, service, amount, serviceCharge, net_revenue, walletAmount ' +
     'FROM `bwi-cabswalle.reporting.v_suvidha_per_service_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
@@ -31,7 +31,7 @@ async function build(reportDate) {
 
   const sumFor = (ds, svc, fn) => rows
     .filter((r) => r.istDate === ds && r.service === svc)
-    .reduce((s, r) => s + Number(r.serviceCharge || 0) / (fn === 'gross' ? 1 : 1.18), 0);
+    .reduce((s, r) => s + Number(fn === 'gross' ? r.serviceCharge || 0 : r.net_revenue || 0), 0);
 
   const collFor = (ds, svc) => rows
     .filter((r) => r.istDate === ds && r.service === svc)

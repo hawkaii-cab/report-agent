@@ -211,11 +211,11 @@ WHEN NOT MATCHED THEN
 
 ### Subsections & Metrics
 * **Total Suvidha Revenue** (`suvidha_total_revenue`)
-  * *Logic:* Net service charge `serviceCharge / 1.18` summed across all Suvidha services.
+  * *Logic:* Net revenue (`net_revenue`) summed across all Suvidha services. For challan requests, net equals gross serviceCharge; for all other services, net is `serviceCharge / 1.18`.
 * **Taxes Revenue** (`suvidha_taxes_revenue`)
-  * *Logic:* Service charges for non-challan services (state tax, PUC, etc.) divided by 1.18.
+  * *Logic:* Net revenue for non-challan services (state tax, PUC, etc.), which is `serviceCharge / 1.18`.
 * **Challan Revenue** (`suvidha_challan_revenue`)
-  * *Logic:* Service charges for challan check and requests divided by 1.18.
+  * *Logic:* Net revenue for challan check (`serviceCharge / 1.18`) and challan requests (no division by 1.18).
 * **Total (including GST)** (`suvidha_total_gross`)
   * *Logic:* Gross service charges (including GST).
 * **Taxes (including GST)** (`suvidha_taxes_gross`)
@@ -223,7 +223,7 @@ WHEN NOT MATCHED THEN
 * **Challan (including GST)** (`suvidha_challan_gross`)
   * *Logic:* Gross service charges for challan services.
 * **Suvidha Total Collection** (`suvidha_total_collection`)
-  * *Logic:* Gross transaction amounts (service fee + government fees) processed.
+  * *Logic:* Sum of Suvidha Direct Collection and Wallet Suvidha Consumption.
 
 ---
 

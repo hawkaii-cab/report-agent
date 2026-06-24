@@ -5,28 +5,39 @@ const REPORT_NAME = 'suvidha_agents';
 // Only these agents are reported, in this display order.
 const AGENTS = ['Nirali Shingadiya CWP', 'Aakash CWP', 'Jyoti CWP', 'AI Agent'];
 
-// Per-agent completed / cancelled counts for one service table.
+// Per-agent completed / cancelled counts for one service table — both for the report day
+// (daily) and across the table's full history (overall / all-time). The date predicate lives
+// inside each COUNTIF so a single scan yields both horizons.
 async function agentCounts(table, reportDate) {
   const sql = `
     SELECT
       assignedPartnerName AS agent_name,
-      COUNTIF(status = 'completed') AS completed_requests,
-      COUNTIF(status IN ('refunded', 'cancelled')) AS cancelled_requests
+      COUNTIF(DATE(updatedAt, 'Asia/Kolkata') = @reportDate AND status = 'completed') AS completed_requests_daily,
+      COUNTIF(DATE(updatedAt, 'Asia/Kolkata') = @reportDate AND status IN ('refunded', 'cancelled')) AS cancelled_requests_daily,
+      COUNTIF(status = 'completed') AS completed_requests_overall,
+      COUNTIF(status IN ('refunded', 'cancelled')) AS cancelled_requests_overall
     FROM \`bwi-cabswalle.production.${table}\`
-    WHERE DATE(updatedAt, 'Asia/Kolkata') = @reportDate
-      AND status IN ('completed', 'refunded', 'cancelled')
+    WHERE status IN ('completed', 'refunded', 'cancelled')
       AND assignedPartnerName IN UNNEST(@agents)
     GROUP BY agent_name`;
   const rows = await query(sql, { reportDate, agents: AGENTS });
   const map = {};
   rows.forEach((r) => {
     map[r.agent_name] = {
-      completed: Number(r.completed_requests || 0),
-      cancelled: Number(r.cancelled_requests || 0),
+      daily: {
+        completed: Number(r.completed_requests_daily || 0),
+        cancelled: Number(r.cancelled_requests_daily || 0),
+      },
+      overall: {
+        completed: Number(r.completed_requests_overall || 0),
+        cancelled: Number(r.cancelled_requests_overall || 0),
+      },
     };
   });
   return map;
 }
+
+const EMPTY_COUNTS = { daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } };
 
 async function build(reportDate) {
   const metrics = [];
@@ -44,8 +55,8 @@ async function build(reportDate) {
 
   AGENTS.forEach((name, index) => {
     const rank = index + 1;
-    const border = borderMap[name] || { completed: 0, cancelled: 0 };
-    const challan = challanMap[name] || { completed: 0, cancelled: 0 };
+    const border = borderMap[name] || EMPTY_COUNTS;
+    const challan = challanMap[name] || EMPTY_COUNTS;
 
     const push = (metricKey, value) => {
       metrics.push({
@@ -61,10 +72,14 @@ async function build(reportDate) {
       });
     };
 
-    push('agent_border_tax_completed', border.completed);
-    push('agent_border_tax_cancelled', border.cancelled);
-    push('agent_challan_completed', challan.completed);
-    push('agent_challan_cancelled', challan.cancelled);
+    push('agent_border_tax_completed_daily', border.daily.completed);
+    push('agent_border_tax_cancelled_daily', border.daily.cancelled);
+    push('agent_border_tax_completed_overall', border.overall.completed);
+    push('agent_border_tax_cancelled_overall', border.overall.cancelled);
+    push('agent_challan_completed_daily', challan.daily.completed);
+    push('agent_challan_cancelled_daily', challan.daily.cancelled);
+    push('agent_challan_completed_overall', challan.overall.completed);
+    push('agent_challan_cancelled_overall', challan.overall.cancelled);
   });
 
   return { metrics, series: [] };

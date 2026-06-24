@@ -16,6 +16,9 @@
     "report:weekly:pdf": "node service/render-weekly.js",
     "report:monthly:run": "node reports/run-monthly.js",
     "report:merged:pdf": "cross-env MERGED=true node service/render.js",
+    "report:suvidha:run": "node reports/run-suvidha.js",
+    "report:suvidha:weekly:run": "node reports/run-suvidha-weekly.js",
+    "report:suvidha:monthly:run": "node reports/run-suvidha-monthly.js",
     "report:suvidha:pdf": "node service/render-suvidha.js",
     "deploy": "node deploy.js"
   },

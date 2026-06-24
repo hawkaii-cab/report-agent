@@ -8,13 +8,12 @@ CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_profit_daily` AS
 WITH rev AS (
   SELECT
     s.istDate,
-    (s.revenue + IFNULL(b.booking_revenue, 0) + IFNULL(su.net_revenue, 0) + IFNULL(gt.guaranteed_revenue, 0)) / 1.18 AS revenue
+    s.revenue / 1.18 + IFNULL(b.booking_revenue, 0) / 1.18 + IFNULL(su.net_revenue, 0) + IFNULL(gt.guaranteed_revenue, 0) / 1.18 AS revenue
   FROM `bwi-cabswalle.reporting.v_subscription_daily` s
   LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate
   LEFT JOIN (
-    SELECT istDate, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue
-    FROM `bwi-cabswalle.reporting.v_collection_daily`
-    WHERE category = 'suvidha' GROUP BY istDate
+    SELECT istDate, SUM(net_revenue) AS net_revenue
+    FROM `bwi-cabswalle.reporting.v_suvidha_daily` GROUP BY istDate
   ) su ON s.istDate = su.istDate
   LEFT JOIN (
     SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, SUM(advanceAmount) AS guaranteed_revenue

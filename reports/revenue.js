@@ -18,9 +18,8 @@ async function build(reportDate) {
     'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
     'LEFT JOIN ( ' +
-    '  SELECT istDate, SUM(amount - IFNULL(suvidhaTaxPayments, 0)) AS net_revenue ' +
-    '  FROM `bwi-cabswalle.reporting.v_collection_daily` ' +
-    "  WHERE category = 'suvidha' GROUP BY istDate " +
+    '  SELECT istDate, SUM(net_revenue) AS net_revenue ' +
+    '  FROM `bwi-cabswalle.reporting.v_suvidha_daily` GROUP BY istDate ' +
     ') su ON s.istDate = su.istDate ' +
     'LEFT JOIN ( ' +
     '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(advanceAmount) AS guaranteed_revenue ' +
@@ -37,13 +36,13 @@ async function build(reportDate) {
 
   const sub = Number(day(reportDate).subscription_revenue || 0) / 1.18;
   const book = Number(day(reportDate).booking_revenue || 0) / 1.18;
-  const suv = Number(day(reportDate).suvidha_revenue || 0) / 1.18;
+  const suv = Number(day(reportDate).suvidha_revenue || 0);
   const gt = Number(day(reportDate).guaranteed_revenue || 0) / 1.18;
   const total = sub + book + suv + gt;
 
   const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
   const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
-  const suvPrior = Number(day(prior).suvidha_revenue || 0) / 1.18;
+  const suvPrior = Number(day(prior).suvidha_revenue || 0);
   const gtPrior = Number(day(prior).guaranteed_revenue || 0) / 1.18;
   const totalPrior = subPrior + bookPrior + suvPrior + gtPrior;
 
@@ -66,7 +65,7 @@ async function build(reportDate) {
     const d = day(ds);
     const s = Number(d.subscription_revenue || 0) / 1.18;
     const b = Number(d.booking_revenue || 0) / 1.18;
-    const sv = Number(d.suvidha_revenue || 0) / 1.18;
+    const sv = Number(d.suvidha_revenue || 0);
     const g = Number(d.guaranteed_revenue || 0) / 1.18;
     series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv + g });
   }

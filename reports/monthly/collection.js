@@ -31,9 +31,23 @@ async function build(reportMonthEnd) {
     { start: months[0], end: cur }
   );
 
-  const sumFor = (ms, m) => rows
-    .filter((r) => r.monthStart === ms && (m.cat === null || r.category === m.cat))
-    .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  const taxRows = await query(
+    'SELECT CAST(monthStart AS STRING) AS monthStart, SUM(tax) AS tax ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_monthly` ' +
+    'WHERE monthStart BETWEEN DATE(@start) AND DATE(@end) ' +
+    'GROUP BY 1',
+    { start: months[0], end: cur }
+  );
+
+  const sumFor = (ms, m) => {
+    if (m.key === 'suvidha_tax') {
+      const r = taxRows.find((x) => x.monthStart === ms);
+      return r ? Number(r.tax || 0) : 0;
+    }
+    return rows
+      .filter((r) => r.monthStart === ms && (m.cat === null || r.category === m.cat))
+      .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  };
 
   const metrics = METRICS.map((m) => {
     const value = sumFor(cur, m);
