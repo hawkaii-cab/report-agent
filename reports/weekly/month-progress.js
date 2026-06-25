@@ -26,6 +26,7 @@ const LABELS = {
   booking_consumption: 'Wallet Booking Consumption',
   suvidha_consumption: 'Wallet Suvidha Consumption',
   suvidha_border_tax_wallet: 'Border Tax Wallet',
+  suvidha_state_tax_check_wallet: 'State Tax Check Wallet',
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   suvidha_tax: 'Suvidha Govt Amount',
   suvidha_taxes_revenue: 'Taxes Revenue',
@@ -162,11 +163,12 @@ async function build(reportDate) {
     suvidha_direct_challan_check: pay.direct_challan_check,
   };
 
-  // Per-service wallet payments (MTD as of week-ending Sunday) — walletAmount per service.
+  // Suvidha wallet spend by subcategory (MTD as of week-ending Sunday) — v_suvidha_wallet_daily.
   const [wsvc] = await query(
-    "SELECT SUM(IF(service='border_tax', walletAmount, 0)) AS suvidha_border_tax_wallet, " +
-    "SUM(IF(service='challan_check', walletAmount, 0)) AS suvidha_challan_check_wallet " +
-    'FROM `bwi-cabswalle.reporting.v_suvidha_per_service_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    "SELECT SUM(IF(subcategory='borderTaxRequests', amount, 0)) AS suvidha_border_tax_wallet, " +
+    "SUM(IF(subcategory='stateTaxRequests', amount, 0)) AS suvidha_state_tax_check_wallet, " +
+    "SUM(IF(subcategory='challanRequests', amount, 0)) AS suvidha_challan_check_wallet " +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
   const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc };

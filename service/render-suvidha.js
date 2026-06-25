@@ -214,8 +214,9 @@ const SUVIDHA_KPIS = [
   {
     title: "Wallet", items: [
       { reportName: "consumption", key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax Wallet" },
-      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check Wallet" },
+      { reportName: "consumption", key: "suvidha_border_tax_wallet", label: "Border Tax Wallet" },
+      { reportName: "consumption", key: "suvidha_state_tax_check_wallet", label: "State Tax Check Wallet" },
+      { reportName: "consumption", key: "suvidha_challan_check_wallet", label: "Challan Check Wallet" },
     ],
   },
   {
@@ -254,6 +255,7 @@ const PROGRESS_SECTIONS = [
     title: "Wallet", items: [
       { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
       { key: "suvidha_border_tax_wallet", label: "Border Tax Wallet" },
+      { key: "suvidha_state_tax_check_wallet", label: "State Tax Check Wallet" },
       { key: "suvidha_challan_check_wallet", label: "Challan Check Wallet" },
     ],
   },
@@ -665,9 +667,9 @@ function buildDoc(data, reportDate) {
         ...(cs.key === 'suvidha_total_collection' ? [{
           text: [
             { text: "Wallet Paid (Border Tax): ", color: MUTED },
-            { text: cell(findMetric("suvidha_per_service", "svc_border_tax_wallet_collection")?.value, "inr"), color: INK, bold: true },
+            { text: cell(findMetric("consumption", "suvidha_border_tax_wallet")?.value, "inr"), color: INK, bold: true },
             { text: "  |  Wallet Paid (Challan Check): ", color: MUTED },
-            { text: cell(findMetric("suvidha_per_service", "svc_challan_check_wallet_collection")?.value, "inr"), color: INK, bold: true },
+            { text: cell(findMetric("consumption", "suvidha_challan_check_wallet")?.value, "inr"), color: INK, bold: true },
           ],
           fontSize: 8,
           margin: [14, 0, 0, 8]
