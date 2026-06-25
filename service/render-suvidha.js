@@ -16,6 +16,7 @@ const {
 const {
   areaBasicChart, miniTrendChart, fmtShort,
 } = require("./charts");
+const { SERVICES, SERVICE_LABELS } = require("../reports/suvidha-per-service");
 
 // --- fonts (same as render.js) ---
 const FONT_DIR = path.join(__dirname, "fonts");
@@ -204,12 +205,17 @@ const SUVIDHA_KPIS = [
   {
     title: "Collection", items: [
       { reportName: "suvidha", key: "suvidha_total_collection", label: "Total Collection" },
-      { reportName: "suvidha", key: "suvidha_total_gross", label: "Total (incl. GST)" },
-      { reportName: "suvidha", key: "suvidha_taxes_gross", label: "Taxes (incl. GST)" },
-      { reportName: "suvidha", key: "suvidha_challan_gross", label: "Challan (incl. GST)" },
+      { reportName: "suvidha", key: "suvidha_direct_collection", label: "Suvidha Direct Collection" },
+      { reportName: "suvidha", key: "suvidha_direct_taxes", label: "Direct Taxes" },
+      { reportName: "suvidha", key: "suvidha_direct_challan", label: "Direct Challan" },
+      { reportName: "suvidha", key: "suvidha_direct_challan_check", label: "Direct Challan Check" },
+    ],
+  },
+  {
+    title: "Wallet", items: [
       { reportName: "consumption", key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
-      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax (Wallet)" },
-      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check (Wallet)" },
+      { reportName: "suvidha_per_service", key: "svc_border_tax_wallet_collection", label: "Border Tax Wallet" },
+      { reportName: "suvidha_per_service", key: "svc_challan_check_wallet_collection", label: "Challan Check Wallet" },
     ],
   },
   {
@@ -237,8 +243,18 @@ const PROGRESS_SECTIONS = [
     title: "Collection", items: [
       { key: "suvidha_total_collection", label: "Total Collection" },
       { key: "suvidha_collected", label: "Direct Collection" },
-      { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { key: "suvidha_direct_collection", label: "Suvidha Direct Collection" },
+      { key: "suvidha_direct_taxes", label: "Direct Taxes" },
+      { key: "suvidha_direct_challan", label: "Direct Challan" },
+      { key: "suvidha_direct_challan_check", label: "Direct Challan Check" },
       { key: "suvidha_tax", label: "Suvidha Govt Amount" },
+    ],
+  },
+  {
+    title: "Wallet", items: [
+      { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { key: "suvidha_border_tax_wallet", label: "Border Tax Wallet" },
+      { key: "suvidha_challan_check_wallet", label: "Challan Check Wallet" },
     ],
   },
   {
@@ -264,7 +280,7 @@ const CHART_SECTIONS = [
     color: SUVIDHA_ACCENT,
     charts: [
       { key: "suvidha_total_revenue", label: "Total Suvidha Revenue", desc: "Suvidha service-charge revenue — taxes + challan" },
-      { key: "suvidha_taxes_revenue", label: "Taxes Revenue", desc: "Non-challan services (AITP, Border Tax, PUC, etc.)" },
+      { key: "suvidha_taxes_revenue", label: "Taxes Revenue", desc: "Non-challan services (Border Tax, PUC, etc.)" },
       { key: "suvidha_challan_revenue", label: "Challan Revenue", desc: "Challan Requests + Challan Check" },
       { key: "suvidha_total_collection", label: "Total Collection", desc: "Full transaction amount (govt fees + service charge)" },
     ],
@@ -703,7 +719,11 @@ function buildDoc(data, reportDate) {
   });
 
   // Per-service table: PREV DAY / THIS WEEK / THIS MONTH
-  const perServiceMetrics = metrics.filter((m) => m.reportName === "suvidha_per_service" && m.section === "headline");
+  const perServiceMetrics = metrics.filter((m) => 
+    m.reportName === "suvidha_per_service" && 
+    m.section === "headline" && 
+    SERVICES.some((svc) => m.metricKey === `svc_${svc}_revenue`)
+  );
   if (perServiceMetrics.length) {
     const hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
     const valCell = (v, unit, pct) => {
@@ -755,7 +775,6 @@ function buildDoc(data, reportDate) {
   }
 
   // Per-service trend charts (daily mini charts)
-  const { SERVICES, SERVICE_LABELS } = require("../reports/suvidha-per-service");
   const perServiceSeries = series.filter((s) => s.reportName === "suvidha_per_service" && (s.kind == null || s.kind === "actual"));
 
   for (const svc of SERVICES) {
@@ -889,14 +908,12 @@ function buildDoc(data, reportDate) {
     ];
 
     [
-      { key: "bt_credit_requests", label: "Credit Request" },
-      { key: "bt_normal_requests", label: "Normal Request" },
-      { key: "bt_non_member_requests", label: "Non-Member Request" },
-      { key: "bt_other_requests", label: "Other / Unclassified" },
+      { label: "Zero Service Charge", value: btVal("bt_credit_requests") },
+      { label: "Service Charge Request", value: btVal("bt_normal_requests") + btVal("bt_non_member_requests") + btVal("bt_other_requests") },
     ].forEach((row) => {
       btBody.push([
         { text: row.label, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
-        { text: num(btVal(row.key)), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+        { text: num(row.value), fontSize: 9, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
       ]);
     });
 
@@ -921,12 +938,10 @@ function buildDoc(data, reportDate) {
       text: [
         { text: "Border Tax Request Breakdown.  ", bold: true, color: INK },
         "Total completed border-tax requests for the day, classified as ",
-        { text: "Credit", bold: true, color: INK },
-        " (paid via credit), ",
-        { text: "Normal", bold: true, color: INK },
-        " (paid by a member driver), and ",
-        { text: "Non-Member", bold: true, color: INK },
-        " (paid by a driver with no membership history). Other / Unclassified covers requests with no payment-split value.",
+        { text: "Zero Service Charge", bold: true, color: INK },
+        " (paid via credit, no service charge applied) and ",
+        { text: "Service Charge Request", bold: true, color: INK },
+        " (a service charge was levied — covering member, non-member and other paid requests).",
       ],
       fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });
@@ -973,10 +988,10 @@ function buildDoc(data, reportDate) {
     });
 
     content.push(
-      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent — prev day vs all-time", SUVIDHA_ACCENT)
+      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent — all-time", SUVIDHA_ACCENT)
     );
 
-    // 9-column grid: agent name + 4 DAILY columns + 4 OVERALL columns, under a two-row header.
+    // 5-column grid: agent name + 4 OVERALL (ALL-TIME) columns, under a two-row header.
     const grpHdr = (t) => ({ text: t, fontSize: 7.5, bold: true, color: SUVIDHA_ACCENT, colSpan: 4, alignment: "center", characterSpacing: 0.3, margin: [0, 0, 0, 2] });
     const colHdr = (t) => ({ text: t, fontSize: 6.5, bold: true, color: INK, alignment: "right" });
     const numCell = (v, muted) => ({ text: num(v), fontSize: 8.5, color: muted ? MUTED : INK, alignment: "right", margin: [0, 3, 0, 3] });
@@ -984,12 +999,10 @@ function buildDoc(data, reportDate) {
     const agentBody = [
       [
         { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, rowSpan: 2, margin: [0, 6, 0, 0] },
-        grpHdr("DAILY (PREV DAY)"), {}, {}, {},
         grpHdr("OVERALL (ALL-TIME)"), {}, {}, {},
       ],
       [
         {},
-        colHdr("BORDER COMPL"), colHdr("BORDER CANC"), colHdr("CHALLAN COMPL"), colHdr("CHALLAN CANC"),
         colHdr("BORDER COMPL"), colHdr("BORDER CANC"), colHdr("CHALLAN COMPL"), colHdr("CHALLAN CANC"),
       ],
     ];
@@ -997,10 +1010,6 @@ function buildDoc(data, reportDate) {
     sortedAgents.forEach((agent) => {
       agentBody.push([
         { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
-        numCell(agent.borderTax.daily.completed, false),
-        numCell(agent.borderTax.daily.cancelled, true),
-        numCell(agent.challan.daily.completed, false),
-        numCell(agent.challan.daily.cancelled, true),
         numCell(agent.borderTax.overall.completed, false),
         numCell(agent.borderTax.overall.cancelled, true),
         numCell(agent.challan.overall.completed, false),
@@ -1010,14 +1019,13 @@ function buildDoc(data, reportDate) {
 
     content.push({
       table: {
-        widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto", "auto", "auto"],
+        widths: ["*", "auto", "auto", "auto", "auto"],
         body: agentBody,
       },
       layout: {
         // underline beneath the two-row header (i===2); thin separators between data rows.
         hLineWidth: (i) => (i === 2 ? 1.2 : i > 2 ? 0.5 : 0),
-        // vertical rule dividing the DAILY group (cols 1–4) from the OVERALL group (cols 5–8).
-        vLineWidth: (i) => (i === 5 ? 1 : 0),
+        vLineWidth: () => 0,
         hLineColor: (i) => (i === 2 ? SUVIDHA_ACCENT : "#e5e7eb"),
         vLineColor: () => "#e5e7eb",
         paddingLeft: (i) => (i === 0 ? 0 : 6),
@@ -1036,10 +1044,8 @@ function buildDoc(data, reportDate) {
         " and ",
         { text: "Challan", bold: true, color: INK },
         " services. The ",
-        { text: "DAILY (PREV DAY)", bold: true, color: INK },
-        " columns count completed and cancelled requests on the report day; the ",
         { text: "OVERALL (ALL-TIME)", bold: true, color: INK },
-        " columns are cumulative totals across the agent's full history.",
+        " columns are cumulative completed and cancelled totals across the agent's full history.",
       ],
       fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });

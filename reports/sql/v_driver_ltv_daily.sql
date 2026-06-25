@@ -36,10 +36,6 @@ WITH revenue_events AS (
              WHERE completedAt IS NOT NULL
   UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
                    serviceCharge / 1.18 AS revenue
-              FROM `bwi-cabswalle.businessDataset.SuvidhaAitp`
-             WHERE completedAt IS NOT NULL
-  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
-                   serviceCharge / 1.18 AS revenue
               FROM `bwi-cabswalle.businessDataset.SuvidhaBorderTax`
              WHERE completedAt IS NOT NULL
   UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,

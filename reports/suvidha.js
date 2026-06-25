@@ -11,12 +11,30 @@ const REPORT_NAME = 'suvidha';
 // Suvidha-only PDF reads them by key for its "Request Count" subsection.
 const REQ_DEFS = [
   { key: 'suvidha_total_requests', label: 'Total Requests', services: null },
-  { key: 'suvidha_taxes_requests', label: 'Taxes Requests', services: ['aitp', 'border_tax', 'puc'] },
+  { key: 'suvidha_taxes_requests', label: 'Taxes Requests', services: ['border_tax', 'puc'] },
   { key: 'suvidha_challan_check_requests', label: 'Challan Check Requests', services: ['challan_check'] },
   { key: 'suvidha_state_tax_check_requests', label: 'State Tax Check Requests', services: ['state_tax_check'] },
   { key: 'suvidha_challan_payment_requests', label: 'Challan Payment Requests', services: ['challan_requests'] },
   { key: 'suvidha_state_tax_payment_requests', label: 'State Tax Payment Requests', services: ['state_tax'] },
 ];
+
+// Direct-payment collection buckets, read straight off businessDataset.Payments (category
+// 'suvidha'). These are GST-inclusive amounts actually paid (no /1.18). `col` is the SUM
+// column the query below emits. Challan vs Challan-Check split on the ₹121 check fee.
+const DIRECT_DEFS = [
+  { key: 'suvidha_direct_collection', label: 'Suvidha Direct Collection', col: 'direct_collection' },
+  { key: 'suvidha_direct_taxes', label: 'Direct Taxes', col: 'direct_taxes' },
+  { key: 'suvidha_direct_challan', label: 'Direct Challan', col: 'direct_challan' },
+  { key: 'suvidha_direct_challan_check', label: 'Direct Challan Check', col: 'direct_challan_check' },
+];
+
+// One SELECT clause shared by daily/weekly/monthly/progress rollups — keep the bucket
+// definitions in a single place so the four direct metrics stay consistent everywhere.
+const DIRECT_SELECT =
+  'SUM(amount) AS direct_collection, ' +
+  "SUM(IF(subcategory IN ('borderTaxRequests','stateTaxRequests','pucRequests','rcMobileUpdateRequests'), amount, 0)) AS direct_taxes, " +
+  "SUM(IF(subcategory = 'challanRequests' AND amount != 121, amount, 0)) AS direct_challan, " +
+  "SUM(IF(subcategory = 'challanRequests' AND amount = 121, amount, 0)) AS direct_challan_check";
 
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
@@ -37,6 +55,15 @@ async function build(reportDate) {
     "  SELECT istDate, amount FROM `bwi-cabswalle.reporting.v_consumption_daily` WHERE category = 'suvidha' " +
     ') ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d) ' +
+    'GROUP BY 1',
+    { start: windowStart, d: reportDate }
+  );
+
+  // Direct collection buckets straight off Payments (category 'suvidha'), one row per IST day.
+  const payRows = await query(
+    "SELECT CAST(DATE(createdAt, 'Asia/Kolkata') AS STRING) AS istDate, " + DIRECT_SELECT + ' ' +
+    'FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "WHERE category = 'suvidha' AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d) " +
     'GROUP BY 1',
     { start: windowStart, d: reportDate }
   );
@@ -63,13 +90,15 @@ async function build(reportDate) {
     .filter((r) => r.istDate === ds && (services === null || services.includes(r.service)))
     .reduce((s, r) => s + Number(r.request_count || 0), 0);
 
+  const payFor = (ds, col) => {
+    const r = payRows.find((x) => x.istDate === ds);
+    return r ? Number(r[col] || 0) : 0;
+  };
+
   const defs = [
     { section: 'headline', key: 'suvidha_total_revenue', label: 'Total Suvidha Revenue', grp: null, fn: 'revenue' },
     { section: 'headline', key: 'suvidha_taxes_revenue', label: 'Taxes Revenue', grp: 'non_challan', fn: 'revenue' },
     { section: 'headline', key: 'suvidha_challan_revenue', label: 'Challan Revenue', grp: 'challan', fn: 'revenue' },
-    { section: 'breakdown', key: 'suvidha_total_gross', label: 'Total (including GST)', grp: null, fn: 'gross' },
-    { section: 'breakdown', key: 'suvidha_taxes_gross', label: 'Taxes (including GST)', grp: 'non_challan', fn: 'gross' },
-    { section: 'breakdown', key: 'suvidha_challan_gross', label: 'Challan (including GST)', grp: 'challan', fn: 'gross' },
   ];
 
   const metrics = defs.map((d) => {
@@ -90,6 +119,17 @@ async function build(reportDate) {
     pctDelta: pctDelta(totalCollValue, totalCollPrior), unit: 'inr', insightText: null,
   });
 
+  // Direct collection metrics (breakdown / unit 'inr') — read by the Suvidha-only PDF; the
+  // merged report skips suvidha breakdowns, so they stay out of it.
+  for (const d of DIRECT_DEFS) {
+    const value = payFor(reportDate, d.col);
+    const priorValue = payFor(prior, d.col);
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null,
+    });
+  }
+
   // Request-count metrics (breakdown / unit 'count') — not charted, not in the merged report.
   for (const r of REQ_DEFS) {
     const value = reqFor(reportDate, r.services);
@@ -106,9 +146,12 @@ async function build(reportDate) {
     for (const d of defs) {
       series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: sumFor(ds, d.grp, d.fn) });
     }
+    for (const d of DIRECT_DEFS) {
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: payFor(ds, d.col) });
+    }
     series.push({ reportName: REPORT_NAME, seriesKey: 'suvidha_total_collection', pointDate: ds, value: totalCollFor(ds) });
   }
   return { metrics, series };
 }
 
-module.exports = { REPORT_NAME, build };
+module.exports = { REPORT_NAME, build, DIRECT_DEFS, DIRECT_SELECT };

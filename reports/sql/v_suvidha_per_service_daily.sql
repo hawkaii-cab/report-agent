@@ -5,8 +5,7 @@
 -- req_count = 1 per source row → SUM gives the completed-request count per IST day per service.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_suvidha_per_service_daily` AS
 WITH all_suvidha AS (
-          SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'aitp'              AS service FROM `bwi-cabswalle.businessDataset.SuvidhaAitp`
-UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, IF(payment_source='wallet', amount, 0) AS walletAmount, 1 AS req_count, 'border_tax' FROM `bwi-cabswalle.businessDataset.SuvidhaBorderTax`
+  SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, IF(payment_source='wallet', amount, 0) AS walletAmount, 1 AS req_count, 'border_tax' AS service FROM `bwi-cabswalle.businessDataset.SuvidhaBorderTax`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'puc'                         FROM `bwi-cabswalle.businessDataset.SuvidhaPuc`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'state_tax'                   FROM `bwi-cabswalle.businessDataset.SuvidhaStateTax`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'state_tax_check'             FROM `bwi-cabswalle.businessDataset.SuvidhaStateTaxCheck`

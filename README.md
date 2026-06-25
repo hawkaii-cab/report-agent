@@ -151,8 +151,8 @@ All 3 are headline metrics — values shown large above each chart. Revenue = `s
 
 | chart | seriesKey | source tables | L3 view | logic |
 |---|---|---|---|---|
-| Total Suvidha Revenue ⏩ | `suvidha_total_revenue` | all 8 (rows below) | `v_suvidha_daily` | `SUM(serviceCharge / 1.18)` across all Suvidha tables, per IST day |
-| Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaAitp` + `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
+| Total Suvidha Revenue ⏩ | `suvidha_total_revenue` | all 7 (rows below) | `v_suvidha_daily` | `SUM(serviceCharge / 1.18)` across all Suvidha tables, per IST day |
+| Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
 | Challan Revenue ⏩ | `suvidha_challan_revenue` | `SuvidhaChallanRequests` + `SuvidhaChallanCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='challan'` |
 
 ### 9 · Users (2 area-basic charts)

@@ -7,7 +7,6 @@ const REPORT_NAME = 'suvidha_per_service';
 
 // Human-readable labels for each service tag (matches the view's `service` column).
 const SERVICE_LABELS = {
-  aitp:             'AITP',
   border_tax:       'Border Tax',
   puc:              'PUC',
   state_tax:        'State Tax',

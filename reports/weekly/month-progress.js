@@ -3,6 +3,7 @@
 // Queries the same daily L3 views; stored under reportName 'month_progress' so
 // render.js's monthCard() finds it in ReportMetricsWeekly.
 const { query } = require('../lib');
+const { DIRECT_SELECT } = require('../suvidha');
 
 const REPORT_NAME = 'month_progress';
 
@@ -24,10 +25,16 @@ const LABELS = {
   wallet_consumption: 'Wallet Consumption',
   booking_consumption: 'Wallet Booking Consumption',
   suvidha_consumption: 'Wallet Suvidha Consumption',
+  suvidha_border_tax_wallet: 'Border Tax Wallet',
+  suvidha_challan_check_wallet: 'Challan Check Wallet',
   suvidha_tax: 'Suvidha Govt Amount',
   suvidha_taxes_revenue: 'Taxes Revenue',
   suvidha_challan_revenue: 'Challan Revenue',
   suvidha_total_collection: 'Suvidha Total Collection',
+  suvidha_direct_collection: 'Suvidha Direct Collection',
+  suvidha_direct_taxes: 'Direct Taxes',
+  suvidha_direct_challan: 'Direct Challan',
+  suvidha_direct_challan_check: 'Direct Challan Check',
   suvidha_total_requests: 'Total Requests',
   suvidha_taxes_requests: 'Taxes Requests',
   suvidha_challan_check_requests: 'Challan Check Requests',
@@ -120,7 +127,7 @@ async function build(reportDate) {
   const [req] = await query(
     'SELECT ' +
     'SUM(request_count) AS suvidha_total_requests, ' +
-    "SUM(IF(service IN ('aitp','border_tax','puc'), request_count, 0)) AS suvidha_taxes_requests, " +
+    "SUM(IF(service IN ('border_tax','puc'), request_count, 0)) AS suvidha_taxes_requests, " +
     "SUM(IF(service = 'challan_check', request_count, 0)) AS suvidha_challan_check_requests, " +
     "SUM(IF(service = 'state_tax_check', request_count, 0)) AS suvidha_state_tax_check_requests, " +
     "SUM(IF(service = 'challan_requests', request_count, 0)) AS suvidha_challan_payment_requests, " +
@@ -142,7 +149,27 @@ async function build(reportDate) {
     ') WHERE DATE(createdAt, \'Asia/Kolkata\') BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
-  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud };
+  // Suvidha direct collection buckets (MTD as of week-ending Sunday) — off Payments.
+  const [pay] = await query(
+    'SELECT ' + DIRECT_SELECT + ' ' +
+    'FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "WHERE category = 'suvidha' AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
+    p);
+  const payV = {
+    suvidha_direct_collection: pay.direct_collection,
+    suvidha_direct_taxes: pay.direct_taxes,
+    suvidha_direct_challan: pay.direct_challan,
+    suvidha_direct_challan_check: pay.direct_challan_check,
+  };
+
+  // Per-service wallet payments (MTD as of week-ending Sunday) — walletAmount per service.
+  const [wsvc] = await query(
+    "SELECT SUM(IF(service='border_tax', walletAmount, 0)) AS suvidha_border_tax_wallet, " +
+    "SUM(IF(service='challan_check', walletAmount, 0)) AS suvidha_challan_check_wallet " +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_per_service_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    p);
+
+  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc };
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'mtd', metricKey: k, metricLabel: LABELS[k],

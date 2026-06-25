@@ -51,7 +51,6 @@ Two layers joined through BigQuery `reporting.*` — rollup and render never sha
 | `B2bCalls` | `createdAt`, `senderId` | value-drivers |
 | `SuvidhaChallanRequests` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaChallanCheck` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
-| `SuvidhaAitp` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha |
 | `SuvidhaBorderTax` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaPuc` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaRcMobileUpdate` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
@@ -111,18 +110,18 @@ FROM businessDataset.TripsConfirmed GROUP BY 1
 
 ### `v_suvidha_daily`
 
-Unions all 8 Suvidha tables, tagged as `challan` (2 tables) or `non_challan` (6 tables). Exposes both `amount` (gross, GST-inclusive) and `serviceCharge` (pre-GST service fee).
+Unions all 7 Suvidha tables, tagged as `challan` (2 tables) or `non_challan` (5 tables). Exposes both `amount` (gross, GST-inclusive) and `serviceCharge` (pre-GST service fee).
 
 | grp | Tables |
 |-----|--------|
 | `challan` | `SuvidhaChallanRequests`, `SuvidhaChallanCheck` |
-| `non_challan` | `SuvidhaAitp`, `SuvidhaBorderTax`, `SuvidhaPuc`, `SuvidhaRcMobileUpdate`, `SuvidhaStateTax`, `SuvidhaStateTaxCheck` |
+| `non_challan` | `SuvidhaBorderTax`, `SuvidhaPuc`, `SuvidhaRcMobileUpdate`, `SuvidhaStateTax`, `SuvidhaStateTaxCheck` |
 
 ### `v_value_provided_daily`
 
 Three separate CTEs that are joined:
 - **B2B**: `COUNT(DISTINCT senderId)` from `B2bCalls`, filtered to `HAVING COUNT(senderId) > 3` (high-volume callers only). Single-call drivers are excluded as noise.
-- **Suvidha**: `COUNT(DISTINCT driverId)` across 7 of the 8 Suvidha tables (excludes SuvidhaAitp).
+- **Suvidha**: `COUNT(DISTINCT driverId)` across the 7 Suvidha tables.
 - **B2C**: `COUNT(DISTINCT partnerId)` from `TripsConfirmed` (unique drivers who paid a booking fee) + `COUNT(DISTINCT phoneNo)` (unique customers who had their phone exchanged).
 - **Total**: `COUNT(DISTINCT driverId)` over the global UNION of B2B + 7 Suvidha + B2C. The B2B HAVING filter does NOT apply here (every sender counts toward the total).
 
