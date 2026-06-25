@@ -950,6 +950,24 @@ function buildDoc(data, reportDate) {
       ],
       fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });
+
+    // Manual requests bifurcation — prev day / this week / this month (NULL processType = manual).
+    content.push(
+      blockHeader("Manual Requests", "Border-tax requests processed manually (excludes AI-auto), by completion date", SUVIDHA_ACCENT)
+    );
+    content.push({
+      columns: [
+        ["PREV DAY", btVal("bt_manual_requests_prev_day")],
+        ["THIS WEEK", btVal("bt_manual_requests_wtd")],
+        ["THIS MONTH", btVal("bt_manual_requests_mtd")],
+      ].map(([l, v]) => ({
+        width: "*", stack: [
+          { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+          { text: num(v), fontSize: 15, bold: true, color: INK, margin: [0, 1, 0, 0] },
+        ],
+      })),
+      columnGap: 16, margin: [14, 1, 0, 12],
+    });
   }
 
   // --- Agent Performance ---

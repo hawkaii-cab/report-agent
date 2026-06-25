@@ -2,25 +2,37 @@ const { query } = require('./lib');
 
 const REPORT_NAME = 'suvidha_agents';
 
+// Human agents matched by assignedPartnerName; 'AI Agent' is a virtual agent.
+const HUMAN_AGENTS = ['Nirali Shingadiya CWP', 'Aakash CWP', 'Jyoti CWP'];
 // Only these agents are reported, in this display order.
-const AGENTS = ['Nirali Shingadiya CWP', 'Aakash CWP', 'Jyoti CWP', 'AI Agent'];
+const AGENTS = [...HUMAN_AGENTS, 'AI Agent'];
 
 // Per-agent completed / cancelled counts for one service table — both for the report day
 // (daily) and across the table's full history (overall / all-time). The date predicate lives
 // inside each COUNTIF so a single scan yields both horizons.
-async function agentCounts(table, reportDate) {
+//
+// When aiByProcessType is true (border tax), auto-processed requests (processType = 'auto',
+// which carry no assignedPartnerName) are attributed to the virtual 'AI Agent'; human agents
+// stay matched by assignedPartnerName. Tables without processType (challan) pass false.
+async function agentCounts(table, reportDate, aiByProcessType) {
+  const agentExpr = aiByProcessType
+    ? "CASE WHEN processType = 'auto' THEN 'AI Agent' ELSE assignedPartnerName END"
+    : 'assignedPartnerName';
+  const matchClause = aiByProcessType
+    ? "(processType = 'auto' OR assignedPartnerName IN UNNEST(@humanAgents))"
+    : 'assignedPartnerName IN UNNEST(@agents)';
   const sql = `
     SELECT
-      assignedPartnerName AS agent_name,
+      ${agentExpr} AS agent_name,
       COUNTIF(DATE(updatedAt, 'Asia/Kolkata') = @reportDate AND status = 'completed') AS completed_requests_daily,
       COUNTIF(DATE(updatedAt, 'Asia/Kolkata') = @reportDate AND status IN ('refunded', 'cancelled')) AS cancelled_requests_daily,
       COUNTIF(status = 'completed') AS completed_requests_overall,
       COUNTIF(status IN ('refunded', 'cancelled')) AS cancelled_requests_overall
     FROM \`bwi-cabswalle.production.${table}\`
     WHERE status IN ('completed', 'refunded', 'cancelled')
-      AND assignedPartnerName IN UNNEST(@agents)
+      AND ${matchClause}
     GROUP BY agent_name`;
-  const rows = await query(sql, { reportDate, agents: AGENTS });
+  const rows = await query(sql, { reportDate, agents: AGENTS, humanAgents: HUMAN_AGENTS });
   const map = {};
   rows.forEach((r) => {
     map[r.agent_name] = {
@@ -46,8 +58,8 @@ async function build(reportDate) {
   let challanMap = {};
   try {
     [borderMap, challanMap] = await Promise.all([
-      agentCounts('borderTaxRequests', reportDate),
-      agentCounts('challanRequestsRaw', reportDate),
+      agentCounts('borderTaxRequests', reportDate, true),
+      agentCounts('challanRequestsRaw', reportDate, false),
     ]);
   } catch (e) {
     console.error(`  suvidha_agents — query failed: ${e.message}`);
