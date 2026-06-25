@@ -41,7 +41,7 @@ async function build(reportDate) {
   const windowStart = addDays(reportDate, -6);
 
   const rows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, grp, amount, serviceCharge, net_revenue ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, grp, amount, serviceCharge, net_revenue, tax ' +
     'FROM `bwi-cabswalle.reporting.v_suvidha_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
@@ -95,6 +95,11 @@ async function build(reportDate) {
     return r ? Number(r[col] || 0) : 0;
   };
 
+  // Suvidha Govt Amount = SUM(tax) across both groups for the day (matches the MTD/YTD metric).
+  const taxFor = (ds) => rows
+    .filter((r) => r.istDate === ds)
+    .reduce((s, r) => s + Number(r.tax || 0), 0);
+
   const defs = [
     { section: 'headline', key: 'suvidha_total_revenue', label: 'Total Suvidha Revenue', grp: null, fn: 'revenue' },
     { section: 'headline', key: 'suvidha_taxes_revenue', label: 'Taxes Revenue', grp: 'non_challan', fn: 'revenue' },
@@ -126,6 +131,16 @@ async function build(reportDate) {
     const priorValue = payFor(prior, d.col);
     metrics.push({
       reportName: REPORT_NAME, section: 'breakdown', metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null,
+    });
+  }
+
+  // Suvidha Govt Amount (breakdown / unit 'inr') — the day's collected govt tax/fees.
+  {
+    const value = taxFor(reportDate);
+    const priorValue = taxFor(prior);
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'suvidha_tax', metricLabel: 'Suvidha Govt Amount',
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null,
     });
   }

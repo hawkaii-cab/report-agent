@@ -209,6 +209,7 @@ const SUVIDHA_KPIS = [
       { reportName: "suvidha", key: "suvidha_direct_taxes", label: "Direct Taxes" },
       { reportName: "suvidha", key: "suvidha_direct_challan", label: "Direct Challan" },
       { reportName: "suvidha", key: "suvidha_direct_challan_check", label: "Direct Challan Check" },
+      { reportName: "suvidha", key: "suvidha_tax", label: "Suvidha Govt Amount" },
     ],
   },
   {
