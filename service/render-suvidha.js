@@ -888,20 +888,24 @@ function buildDoc(data, reportDate) {
       { key: "suvidha_repeat_drivers_lifetime", label: "REPEAT · LIFETIME", color: "#0d9488" },
     ];
     if (driverDaily.length) {
+      const chartCell = (rc) => ({
+        width: "*",
+        stack: [
+          lab(rc.label),
+          { svg: miniTrendChart(repeatPts(rc.key), { width: 247, height: 140, color: rc.color, labelColor: INK, gridRight: 30, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 },
+        ],
+      });
+      // Two charts per row (last row's empty slot keeps the lone chart half-width).
+      const repeatRows = [];
+      for (let i = 0; i < repeatCharts.length; i += 2) {
+        const pair = repeatCharts.slice(i, i + 2).map(chartCell);
+        while (pair.length < 2) pair.push({ width: "*", text: "" });
+        repeatRows.push({ columns: pair, columnGap: 12, margin: [0, 4, 0, 0] });
+      }
       content.push({
         stack: [
           blockHeader("Repeat Suvidha Drivers", "Of each day's unique drivers, how many had used Suvidha before — last 7 days", "#0d9488"),
-          {
-            columns: repeatCharts.map((rc) => ({
-              width: "*",
-              stack: [
-                lab(rc.label),
-                { svg: miniTrendChart(repeatPts(rc.key), { width: 163, height: 135, color: rc.color, labelColor: INK, gridRight: 22, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 163 },
-              ],
-            })),
-            columnGap: 9,
-            margin: [0, 2, 0, 0],
-          },
+          ...repeatRows,
         ],
         margin: [12, 6, 0, 0],
         unbreakable: true,
