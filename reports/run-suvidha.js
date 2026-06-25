@@ -18,11 +18,17 @@ const { generateInsight } = require('./insights');
 const { buildForecast } = require('./forecast');
 
 // Suvidha report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
+// render-suvidha.js also reads consumption (wallet), value_drivers (unique/repeat drivers) and
+// the month/year progress reports, so the focused rollup must emit those too.
 const REPORTS = [
   require('./suvidha'),
   require('./suvidha-per-service'),
   require('./suvidha-agents'),
   require('./border-tax-requests'),
+  require('./consumption'),
+  require('./value-drivers'),
+  require('./month-progress'),
+  require('./year-progress'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';

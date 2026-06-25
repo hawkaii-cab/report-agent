@@ -2,6 +2,41 @@ const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'value_drivers';
 
+// All 7 Suvidha source tables as (driverId, istDate) — matches the suvidha_count CTE in
+// v_value_provided_daily. Used to find returning drivers among a given day's Suvidha users.
+const SUVIDHA_UNION =
+  "SELECT driverId, DATE(createdAt,'Asia/Kolkata') AS d FROM ( " +
+  "  SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaBorderTax` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaStateTaxCheck` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaStateTax` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaRcMobileUpdate` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaPuc` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaChallanCheck` " +
+  "  UNION ALL SELECT driverId, createdAt FROM `bwi-cabswalle.businessDataset.SuvidhaChallanRequests` " +
+  ")";
+
+// Of the drivers who used any Suvidha service on @d, how many had ALSO used Suvidha in the
+// prior 30 days, prior 90 days, or ever before @d (i.e. returning / repeat drivers).
+// Windows exclude @d itself, so a first-time driver counts in none of the three.
+async function repeatDriverCounts(d) {
+  const [r] = await query(
+    'WITH suvidha AS (' + SUVIDHA_UNION + '), ' +
+    '  today AS (SELECT DISTINCT driverId FROM suvidha WHERE d = DATE(@d)) ' +
+    'SELECT ' +
+    '  (SELECT COUNT(DISTINCT t.driverId) FROM today t WHERE EXISTS ' +
+    '     (SELECT 1 FROM suvidha s WHERE s.driverId = t.driverId AND s.d BETWEEN DATE_SUB(DATE(@d), INTERVAL 30 DAY) AND DATE_SUB(DATE(@d), INTERVAL 1 DAY))) AS repeat_30d, ' +
+    '  (SELECT COUNT(DISTINCT t.driverId) FROM today t WHERE EXISTS ' +
+    '     (SELECT 1 FROM suvidha s WHERE s.driverId = t.driverId AND s.d BETWEEN DATE_SUB(DATE(@d), INTERVAL 90 DAY) AND DATE_SUB(DATE(@d), INTERVAL 1 DAY))) AS repeat_90d, ' +
+    '  (SELECT COUNT(DISTINCT t.driverId) FROM today t WHERE EXISTS ' +
+    '     (SELECT 1 FROM suvidha s WHERE s.driverId = t.driverId AND s.d < DATE(@d))) AS repeat_lifetime',
+    { d });
+  return {
+    suvidha_repeat_drivers_30d: Number(r.repeat_30d || 0),
+    suvidha_repeat_drivers_90d: Number(r.repeat_90d || 0),
+    suvidha_repeat_drivers_lifetime: Number(r.repeat_lifetime || 0),
+  };
+}
+
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
@@ -48,6 +83,26 @@ async function build(reportDate) {
       insightText: null
     };
   });
+
+  // Returning-driver KPIs — of today's unique Suvidha drivers, how many are repeat users
+  // (prior 30d / 90d / lifetime). Computed for reportDate and prior day for the day-over-day delta.
+  const [repeatCur, repeatPrev] = await Promise.all([
+    repeatDriverCounts(reportDate),
+    repeatDriverCounts(prior),
+  ]);
+  const repeatDefs = [
+    { key: 'suvidha_repeat_drivers_30d', label: 'Repeat (Last 30 Days)' },
+    { key: 'suvidha_repeat_drivers_90d', label: 'Repeat (Last 90 Days)' },
+    { key: 'suvidha_repeat_drivers_lifetime', label: 'Repeat (Lifetime)' },
+  ];
+  for (const d of repeatDefs) {
+    const value = repeatCur[d.key];
+    const priorValue = repeatPrev[d.key];
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'count', insightText: null,
+    });
+  }
 
   const series = [];
   for (let i = 6; i >= 0; i--) {

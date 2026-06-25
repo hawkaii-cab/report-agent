@@ -233,6 +233,9 @@ const SUVIDHA_KPIS = [
   {
     title: "Unique Drivers", items: [
       { reportName: "value_drivers", key: "unique_suvidha_drivers", label: "Unique Suvidha Drivers" },
+      { reportName: "value_drivers", key: "suvidha_repeat_drivers_30d", label: "Repeat (Last 30 Days)" },
+      { reportName: "value_drivers", key: "suvidha_repeat_drivers_90d", label: "Repeat (Last 90 Days)" },
+      { reportName: "value_drivers", key: "suvidha_repeat_drivers_lifetime", label: "Repeat (Lifetime)" },
     ],
   },
 ];
