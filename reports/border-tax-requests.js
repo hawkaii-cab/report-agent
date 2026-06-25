@@ -42,28 +42,39 @@ async function build(reportDate) {
   const other = byClass['other'] || 0;
   const total = credit + normal + nonMember + other;
 
-  // Manual requests by completion date, across three horizons (prev day / week / month to date).
-  // processType 'auto' = AI-processed; everything else (NULL or 'manual') counts as manual.
+  // Manual vs auto requests by completion date, across three horizons (prev day / week / month
+  // to date). processType 'auto' = AI-processed; everything else (NULL or 'manual') is manual.
   const weekStart = weekStartMonday(reportDate);
   const monthStartDay = monthStart(reportDate);
   const rangeStart = weekStart < monthStartDay ? weekStart : monthStartDay;
   let manualDay = 0, manualWtd = 0, manualMtd = 0;
+  let autoDay = 0, autoWtd = 0, autoMtd = 0;
   try {
+    const isManual = "(processType IS NULL OR processType = 'manual')";
+    const isAuto = "processType = 'auto'";
+    const dayP = "DATE(completedAt, 'Asia/Kolkata') = @d";
+    const wtdP = "DATE(completedAt, 'Asia/Kolkata') BETWEEN @weekStart AND @d";
+    const mtdP = "DATE(completedAt, 'Asia/Kolkata') BETWEEN @monthStart AND @d";
     const [mr] = await query(
       "SELECT " +
-      "  COUNTIF(DATE(completedAt, 'Asia/Kolkata') = @d) AS prev_day, " +
-      "  COUNTIF(DATE(completedAt, 'Asia/Kolkata') BETWEEN @weekStart AND @d) AS wtd, " +
-      "  COUNTIF(DATE(completedAt, 'Asia/Kolkata') BETWEEN @monthStart AND @d) AS mtd " +
+      `  COUNTIF(${isManual} AND ${dayP}) AS manual_day, ` +
+      `  COUNTIF(${isManual} AND ${wtdP}) AS manual_wtd, ` +
+      `  COUNTIF(${isManual} AND ${mtdP}) AS manual_mtd, ` +
+      `  COUNTIF(${isAuto} AND ${dayP}) AS auto_day, ` +
+      `  COUNTIF(${isAuto} AND ${wtdP}) AS auto_wtd, ` +
+      `  COUNTIF(${isAuto} AND ${mtdP}) AS auto_mtd ` +
       "FROM `bwi-cabswalle.production.borderTaxRequests` " +
-      "WHERE (processType IS NULL OR processType = 'manual') " +
-      "  AND DATE(completedAt, 'Asia/Kolkata') BETWEEN @rangeStart AND @d",
+      "WHERE DATE(completedAt, 'Asia/Kolkata') BETWEEN @rangeStart AND @d",
       { d: reportDate, weekStart, monthStart: monthStartDay, rangeStart }
     );
-    manualDay = Number(mr.prev_day || 0);
-    manualWtd = Number(mr.wtd || 0);
-    manualMtd = Number(mr.mtd || 0);
+    manualDay = Number(mr.manual_day || 0);
+    manualWtd = Number(mr.manual_wtd || 0);
+    manualMtd = Number(mr.manual_mtd || 0);
+    autoDay = Number(mr.auto_day || 0);
+    autoWtd = Number(mr.auto_wtd || 0);
+    autoMtd = Number(mr.auto_mtd || 0);
   } catch (e) {
-    console.error(`  border_tax_requests — manual-request query failed: ${e.message}`);
+    console.error(`  border_tax_requests — manual/auto-request query failed: ${e.message}`);
   }
 
   const defs = [
@@ -75,6 +86,9 @@ async function build(reportDate) {
     { key: 'bt_manual_requests_prev_day', label: 'Manual Requests (Prev Day)', value: manualDay, rank: 6 },
     { key: 'bt_manual_requests_wtd', label: 'Manual Requests (This Week)', value: manualWtd, rank: 7 },
     { key: 'bt_manual_requests_mtd', label: 'Manual Requests (This Month)', value: manualMtd, rank: 8 },
+    { key: 'bt_auto_requests_prev_day', label: 'Auto Requests (Prev Day)', value: autoDay, rank: 9 },
+    { key: 'bt_auto_requests_wtd', label: 'Auto Requests (This Week)', value: autoWtd, rank: 10 },
+    { key: 'bt_auto_requests_mtd', label: 'Auto Requests (This Month)', value: autoMtd, rank: 11 },
   ];
 
   const metrics = defs.map((d) => ({

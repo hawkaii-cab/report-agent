@@ -951,22 +951,34 @@ function buildDoc(data, reportDate) {
       fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
     });
 
-    // Manual requests bifurcation — prev day / this week / this month (NULL processType = manual).
+    // Manual vs auto bifurcation — prev day / this week / this month (NULL processType = manual).
     content.push(
-      blockHeader("Manual Requests", "Border-tax requests processed manually (excludes AI-auto), by completion date", SUVIDHA_ACCENT)
+      blockHeader("Manual vs Auto Requests", "Border-tax requests by processing type, by completion date", SUVIDHA_ACCENT)
     );
+    const mvaHdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+    const mvaCell = (v) => ({ text: num(v), fontSize: 11, bold: true, color: INK, alignment: "right", margin: [0, 3, 0, 3] });
     content.push({
-      columns: [
-        ["PREV DAY", btVal("bt_manual_requests_prev_day")],
-        ["THIS WEEK", btVal("bt_manual_requests_wtd")],
-        ["THIS MONTH", btVal("bt_manual_requests_mtd")],
-      ].map(([l, v]) => ({
-        width: "*", stack: [
-          { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
-          { text: num(v), fontSize: 15, bold: true, color: INK, margin: [0, 1, 0, 0] },
+      table: {
+        widths: ["*", "auto", "auto", "auto"],
+        body: [
+          [mvaHdr("PROCESSING TYPE", "left"), mvaHdr("PREV DAY", "right"), mvaHdr("THIS WEEK", "right"), mvaHdr("THIS MONTH", "right")],
+          [
+            { text: "Manual", fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+            mvaCell(btVal("bt_manual_requests_prev_day")), mvaCell(btVal("bt_manual_requests_wtd")), mvaCell(btVal("bt_manual_requests_mtd")),
+          ],
+          [
+            { text: "Auto (AI Agent)", fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+            mvaCell(btVal("bt_auto_requests_prev_day")), mvaCell(btVal("bt_auto_requests_wtd")), mvaCell(btVal("bt_auto_requests_mtd")),
+          ],
         ],
-      })),
-      columnGap: 16, margin: [14, 1, 0, 12],
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        paddingLeft: (i) => (i === 0 ? 0 : 8), paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
+      },
+      margin: [12, 4, 0, 12],
     });
   }
 
