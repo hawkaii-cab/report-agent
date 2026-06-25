@@ -84,12 +84,16 @@ async function build(reportDate) {
     };
   });
 
-  // Returning-driver KPIs — of today's unique Suvidha drivers, how many are repeat users
-  // (prior 30d / 90d / lifetime). Computed for reportDate and prior day for the day-over-day delta.
-  const [repeatCur, repeatPrev] = await Promise.all([
-    repeatDriverCounts(reportDate),
-    repeatDriverCounts(prior),
-  ]);
+  // Returning-driver KPIs — of each day's unique Suvidha drivers, how many are repeat users
+  // (prior 30d / 90d / lifetime). Computed for all 7 days in the window (so the section can
+  // trend them); reportDate drives the KPI value, prior day the day-over-day delta.
+  const repeatDays = [];
+  for (let i = 6; i >= 0; i--) repeatDays.push(addDays(reportDate, -i));
+  const repeatList = await Promise.all(repeatDays.map((d) => repeatDriverCounts(d)));
+  const repeatByDate = {};
+  repeatDays.forEach((d, idx) => { repeatByDate[d] = repeatList[idx]; });
+  const repeatCur = repeatByDate[reportDate];
+  const repeatPrev = repeatByDate[prior];
   const repeatDefs = [
     { key: 'suvidha_repeat_drivers_30d', label: 'Repeat (Last 30 Days)' },
     { key: 'suvidha_repeat_drivers_90d', label: 'Repeat (Last 90 Days)' },
@@ -105,6 +109,11 @@ async function build(reportDate) {
   }
 
   const series = [];
+  for (const ds of repeatDays) {
+    for (const d of repeatDefs) {
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: repeatByDate[ds][d.key] });
+    }
+  }
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     const row = findFor(ds);

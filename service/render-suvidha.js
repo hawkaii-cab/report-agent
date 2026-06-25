@@ -873,6 +873,40 @@ function buildDoc(data, reportDate) {
       margin: [12, 2, 0, 0],
       unbreakable: true,
     });
+
+    // Repeat / returning drivers — 30d / 90d / lifetime cohorts, each its own 7-day trend chart.
+    const repeatPts = (key) => {
+      const m = {};
+      series
+        .filter((s) => s.reportName === "value_drivers" && s.seriesKey === key && (s.kind == null || s.kind === "actual"))
+        .forEach((s) => { m[s.pointDate] = Number(s.value) || 0; });
+      return driverDaily.map((p) => ({ pointDate: p.pointDate, value: m[p.pointDate] != null ? m[p.pointDate] : 0 }));
+    };
+    const repeatCharts = [
+      { key: "suvidha_repeat_drivers_30d", label: "REPEAT · LAST 30 DAYS", color: CORAL },
+      { key: "suvidha_repeat_drivers_90d", label: "REPEAT · LAST 90 DAYS", color: INDIGO },
+      { key: "suvidha_repeat_drivers_lifetime", label: "REPEAT · LIFETIME", color: "#0d9488" },
+    ];
+    if (driverDaily.length) {
+      content.push({
+        stack: [
+          blockHeader("Repeat Suvidha Drivers", "Of each day's unique drivers, how many had used Suvidha before — last 7 days", "#0d9488"),
+          {
+            columns: repeatCharts.map((rc) => ({
+              width: "*",
+              stack: [
+                lab(rc.label),
+                { svg: miniTrendChart(repeatPts(rc.key), { width: 163, height: 135, color: rc.color, labelColor: INK, gridRight: 22, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 163 },
+              ],
+            })),
+            columnGap: 9,
+            margin: [0, 2, 0, 0],
+          },
+        ],
+        margin: [12, 6, 0, 0],
+        unbreakable: true,
+      });
+    }
   }
   // --- Border Tax Requests ---
   const borderTaxMetrics = metrics.filter((m) => m.reportName === "border_tax_requests");
