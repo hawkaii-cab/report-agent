@@ -888,19 +888,24 @@ function buildDoc(data, reportDate) {
       { key: "suvidha_repeat_drivers_lifetime", label: "REPEAT · LIFETIME", color: "#0d9488" },
     ];
     if (driverDaily.length) {
-      const chartCell = (rc) => ({
-        width: "*",
+      const chartStack = (rc, w, gridRight) => ({
         stack: [
           lab(rc.label),
-          { svg: miniTrendChart(repeatPts(rc.key), { width: 247, height: 140, color: rc.color, labelColor: INK, gridRight: 30, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 },
+          { svg: miniTrendChart(repeatPts(rc.key), { width: w, height: 140, color: rc.color, labelColor: INK, gridRight, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: w },
         ],
       });
-      // Two charts per row (last row's empty slot keeps the lone chart half-width).
+      // Two charts per row; a lone trailing chart (Lifetime) expands to the full row width.
       const repeatRows = [];
       for (let i = 0; i < repeatCharts.length; i += 2) {
-        const pair = repeatCharts.slice(i, i + 2).map(chartCell);
-        while (pair.length < 2) pair.push({ width: "*", text: "" });
-        repeatRows.push({ columns: pair, columnGap: 12, margin: [0, 4, 0, 0] });
+        const slice = repeatCharts.slice(i, i + 2);
+        if (slice.length === 2) {
+          repeatRows.push({
+            columns: slice.map((rc) => ({ width: "*", ...chartStack(rc, 247, 30) })),
+            columnGap: 12, margin: [0, 4, 0, 0],
+          });
+        } else {
+          repeatRows.push({ ...chartStack(slice[0], 515, 46), margin: [0, 4, 0, 0] });
+        }
       }
       content.push({
         stack: [
