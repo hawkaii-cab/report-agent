@@ -1035,78 +1035,74 @@ function buildDoc(data, reportDate) {
   }
 
   // --- Agent Performance ---
+  // Sourced from businessDataset.cwPartners: per-agent cumulative COMPLETED-request counts by
+  // service. One numeric column per service plus a Total, ranked by Total (desc). Rank is carried
+  // on priorValue by the rollup. Columns must match SERVICE_COLS order in reports/suvidha-agents.js.
+  const AGENT_COLS = [
+    { key: "agent_aitp_completed", label: "AITP" },
+    { key: "agent_puc_completed", label: "PUC" },
+    { key: "agent_state_tax_completed", label: "STATE TAX" },
+    { key: "agent_border_tax_completed", label: "BORDER TAX" },
+    { key: "agent_challan_completed", label: "CHALLAN" },
+    { key: "agent_total_completed", label: "TOTAL", bold: true },
+  ];
   const agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
 
-  if (agentMetrics.length) {
-    const agentsMap = {};
-    const blank = () => ({ daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } });
-    agentMetrics.forEach((m) => {
-      const name = m.metricLabel;
-      if (!agentsMap[name]) {
-        agentsMap[name] = { name, rank: m.priorValue || 999, borderTax: blank(), challan: blank() };
-      }
-      const val = Number(m.value) || 0;
-      const a = agentsMap[name];
-      switch (m.metricKey) {
-        case "agent_border_tax_completed_daily": a.borderTax.daily.completed = val; break;
-        case "agent_border_tax_cancelled_daily": a.borderTax.daily.cancelled = val; break;
-        case "agent_border_tax_completed_overall": a.borderTax.overall.completed = val; break;
-        case "agent_border_tax_cancelled_overall": a.borderTax.overall.cancelled = val; break;
-        case "agent_challan_completed_daily": a.challan.daily.completed = val; break;
-        case "agent_challan_cancelled_daily": a.challan.daily.cancelled = val; break;
-        case "agent_challan_completed_overall": a.challan.overall.completed = val; break;
-        case "agent_challan_cancelled_overall": a.challan.overall.cancelled = val; break;
-      }
-    });
+  const agentsMap = {};
+  agentMetrics.forEach((m) => {
+    const name = m.metricLabel;
+    if (!agentsMap[name]) agentsMap[name] = { name, rank: m.priorValue || 999, counts: {} };
+    agentsMap[name].counts[m.metricKey] = Number(m.value) || 0;
+  });
+  const sortedAgents = Object.values(agentsMap).sort((a, b) => a.rank - b.rank);
 
-    const sortedAgents = Object.values(agentsMap).sort((a, b) => a.rank - b.rank);
+  // Section band (always rendered so the index page-reference resolves even before the nightly
+  // cwPartners sync populates the table).
+  content.push({
+    table: {
+      widths: ["*"], body: [[{
+        id: "pb-sec-agent-performance",
+        text: "AGENT PERFORMANCE", color: "#FFFFFF", bold: true, fontSize: 13,
+        fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+      }]],
+    },
+    layout: "noBorders",
+    id: "pb-band-agent-performance",
+    margin: [0, 0, 0, 8],
+  });
 
-    content.push({
-      table: {
-        widths: ["*"], body: [[{
-          id: "pb-sec-agent-performance",
-          text: "AGENT PERFORMANCE", color: "#FFFFFF", bold: true, fontSize: 13,
-          fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
-        }]],
-      },
-      layout: "noBorders",
-      id: "pb-band-agent-performance",
-      margin: [0, 0, 0, 8],
-    });
+  content.push(
+    blockHeader("Agent Processing Stats", "Completed requests per agent, by service — all-time", SUVIDHA_ACCENT)
+  );
 
-    content.push(
-      blockHeader("Agent Processing Stats", "Completed and Cancelled counts per agent — all-time", SUVIDHA_ACCENT)
-    );
-
-    // 5-column grid: agent name + 4 OVERALL (ALL-TIME) columns, under a two-row header.
-    const grpHdr = (t) => ({ text: t, fontSize: 7.5, bold: true, color: SUVIDHA_ACCENT, colSpan: 4, alignment: "center", characterSpacing: 0.3, margin: [0, 0, 0, 2] });
-    const colHdr = (t) => ({ text: t, fontSize: 6.5, bold: true, color: INK, alignment: "right" });
-    const numCell = (v, muted) => ({ text: num(v), fontSize: 8.5, color: muted ? MUTED : INK, alignment: "right", margin: [0, 3, 0, 3] });
+  if (sortedAgents.length) {
+    // Grid: agent name + one column per service + Total, under a two-row header.
+    const NUMCOLS = AGENT_COLS.length;
+    const grpHdr = (t) => ({ text: t, fontSize: 7.5, bold: true, color: SUVIDHA_ACCENT, colSpan: NUMCOLS, alignment: "center", characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    const colHdr = (t, bold) => ({ text: t, fontSize: 6.5, bold: true, color: bold ? SUVIDHA_ACCENT : INK, alignment: "right" });
+    const numCell = (v, bold) => ({ text: num(v), fontSize: 8.5, bold: !!bold, color: INK, alignment: "right", margin: [0, 3, 0, 3] });
 
     const agentBody = [
       [
         { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, rowSpan: 2, margin: [0, 6, 0, 0] },
-        grpHdr("OVERALL (ALL-TIME)"), {}, {}, {},
+        grpHdr("COMPLETED REQUESTS (ALL-TIME)"), ...Array(NUMCOLS - 1).fill({}),
       ],
       [
         {},
-        colHdr("BORDER COMPL"), colHdr("BORDER CANC"), colHdr("CHALLAN COMPL"), colHdr("CHALLAN CANC"),
+        ...AGENT_COLS.map((c) => colHdr(c.label, c.bold)),
       ],
     ];
 
     sortedAgents.forEach((agent) => {
       agentBody.push([
         { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
-        numCell(agent.borderTax.overall.completed, false),
-        numCell(agent.borderTax.overall.cancelled, true),
-        numCell(agent.challan.overall.completed, false),
-        numCell(agent.challan.overall.cancelled, true),
+        ...AGENT_COLS.map((c) => numCell(agent.counts[c.key] || 0, c.bold)),
       ]);
     });
 
     content.push({
       table: {
-        widths: ["*", "auto", "auto", "auto", "auto"],
+        widths: ["*", ...Array(NUMCOLS).fill("auto")],
         body: agentBody,
       },
       layout: {
@@ -1122,21 +1118,26 @@ function buildDoc(data, reportDate) {
       },
       margin: [12, 10, 0, 15],
     });
-
+  } else {
     content.push({
-      text: [
-        { text: "Agent Performance Summary.  ", bold: true, color: INK },
-        "This section details the processing statistics for every agent who has handled at least one request, for ",
-        { text: "Border Tax", bold: true, color: INK },
-        " and ",
-        { text: "Challan", bold: true, color: INK },
-        " services. The ",
-        { text: "OVERALL (ALL-TIME)", bold: true, color: INK },
-        " columns are cumulative completed and cancelled totals across the agent's full history.",
-      ],
-      fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
+      text: "No agent data yet — this table is populated nightly from cwPartners.",
+      italics: true, fontSize: 9, color: MUTED, margin: [12, 10, 0, 15],
     });
   }
+
+  content.push({
+    text: [
+      { text: "Agent Performance Summary.  ", bold: true, color: INK },
+      "This section lists every agent with at least one completed request, sourced from the ",
+      { text: "cwPartners", bold: true, color: INK },
+      " master table. Each column is the agent's cumulative ",
+      { text: "completed", bold: true, color: INK },
+      " request count for that service; the ",
+      { text: "TOTAL", bold: true, color: INK },
+      " column sums all services and sets the ranking.",
+    ],
+    fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
+  });
 
   // --- Disclaimer page ---
   content.push(
