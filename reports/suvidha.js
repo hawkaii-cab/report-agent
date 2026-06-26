@@ -36,6 +36,39 @@ const DIRECT_SELECT =
   "SUM(IF(subcategory = 'challanRequests' AND amount != 121, amount, 0)) AS direct_challan, " +
   "SUM(IF(subcategory = 'challanRequests' AND amount = 121, amount, 0)) AS direct_challan_check";
 
+// Split the Suvidha collection over [start, d] (IST) into its government-tax portion and its
+// service-charge (revenue) portion, drawn from the SAME two sources as Suvidha Total Collection:
+//   - direct payments  → businessDataset.Payments (suvidhaTax / suvidhaServiceCharge columns)
+//   - wallet spend      → businessDataset.Wallet, netted (debit − refunded credit, testing
+//                         drivers excluded) exactly as v_consumption_daily defines consumption.
+// Payments.amount = suvidhaTax + suvidhaServiceCharge per row, so govt + revenue reconciles to
+// Total Collection. NOTE: some legacy Wallet rows carry an amount but no tax/serviceCharge split,
+// so until that data is backfilled the two parts fall slightly short of Total Collection over
+// long ranges — shown as-is by design.
+async function collectionSplit(start, d) {
+  const p = { start, d };
+  const [pay] = await query(
+    'SELECT IFNULL(SUM(IFNULL(suvidhaTax, 0)), 0) AS govt, ' +
+    'IFNULL(SUM(IFNULL(suvidhaServiceCharge, 0)), 0) AS revenue ' +
+    'FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "WHERE category = 'suvidha' AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
+    p);
+  const net = (c) => `SUM(CASE WHEN type = 'debit' THEN IFNULL(${c}, 0) ` +
+    `WHEN type = 'credit' AND refund = true THEN -IFNULL(${c}, 0) ELSE 0 END)`;
+  const [wal] = await query(
+    `SELECT IFNULL(${net('suvidhaTax')}, 0) AS govt, IFNULL(${net('suvidhaServiceCharge')}, 0) AS revenue ` +
+    'FROM `bwi-cabswalle.businessDataset.Wallet` ' +
+    "WHERE category = 'suvidha' " +
+    'AND driverId NOT IN (SELECT driverId FROM `bwi-cabswalle.businessDataset.TestingDriverId`) ' +
+    "AND (type = 'debit' OR (type = 'credit' AND refund = true)) " +
+    "AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
+    p);
+  return {
+    govt: Number(pay.govt || 0) + Number(wal.govt || 0),
+    revenue: Number(pay.revenue || 0) + Number(wal.revenue || 0),
+  };
+}
+
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
@@ -135,13 +168,31 @@ async function build(reportDate) {
     });
   }
 
-  // Suvidha Govt Amount (breakdown / unit 'inr') — the day's collected govt tax/fees.
+  // Suvidha Govt Amount Paid (breakdown / unit 'inr') — the day's govt tax/fees collected and
+  // passed through to government. Rendered under Revenue (it is a pass-through, not cabswale's take).
   {
     const value = taxFor(reportDate);
     const priorValue = taxFor(prior);
     metrics.push({
-      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'suvidha_tax', metricLabel: 'Suvidha Govt Amount',
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'suvidha_tax', metricLabel: 'Suvidha Govt Amount Paid',
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null,
+    });
+  }
+
+  // Collection split (breakdown / unit 'inr') — Total Collection broken into its government-tax
+  // portion and its service-charge (revenue) portion; together they are part of Total Collection.
+  {
+    const now = await collectionSplit(reportDate, reportDate);
+    const before = await collectionSplit(prior, prior);
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'suvidha_govt_amount_collection',
+      metricLabel: 'Suvidha Govt Amount Collection',
+      value: now.govt, priorValue: before.govt, pctDelta: pctDelta(now.govt, before.govt), unit: 'inr', insightText: null,
+    });
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'suvidha_revenue_collection',
+      metricLabel: 'Suvidha Revenue Collection',
+      value: now.revenue, priorValue: before.revenue, pctDelta: pctDelta(now.revenue, before.revenue), unit: 'inr', insightText: null,
     });
   }
 
@@ -169,4 +220,4 @@ async function build(reportDate) {
   return { metrics, series };
 }
 
-module.exports = { REPORT_NAME, build, DIRECT_DEFS, DIRECT_SELECT };
+module.exports = { REPORT_NAME, build, DIRECT_DEFS, DIRECT_SELECT, collectionSplit };

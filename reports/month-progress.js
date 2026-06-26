@@ -6,7 +6,7 @@
 // drivers) are intentionally excluded — they do not sum over a month.
 // Stored under reportName 'month_progress'; render lays it out on the closing page.
 const { query } = require('./lib');
-const { DIRECT_SELECT } = require('./suvidha');
+const { DIRECT_SELECT, collectionSplit } = require('./suvidha');
 
 const REPORT_NAME = 'month_progress';
 
@@ -33,7 +33,9 @@ const LABELS = {
   suvidha_state_tax_check_wallet: 'State Tax Check Wallet',
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   guaranteed_hold_amount: 'Hold Amount (Guaranteed Trips)',
-  suvidha_tax: 'Suvidha Govt Amount',
+  suvidha_tax: 'Suvidha Govt Amount Paid',
+  suvidha_govt_amount_collection: 'Suvidha Govt Amount Collection',
+  suvidha_revenue_collection: 'Suvidha Revenue Collection',
   suvidha_taxes_revenue: 'Taxes Revenue',
   suvidha_challan_revenue: 'Challan Revenue',
   suvidha_total_collection: 'Suvidha Total Collection',
@@ -186,7 +188,14 @@ async function build(reportDate) {
     'FROM `bwi-cabswalle.reporting.v_suvidha_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
-  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc };
+  // Collection split (MTD) — Total Collection broken into govt-tax and service-charge portions.
+  const split = await collectionSplit(monthStart, reportDate);
+  const splitV = {
+    suvidha_govt_amount_collection: split.govt,
+    suvidha_revenue_collection: split.revenue,
+  };
+
+  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV };
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'mtd', metricKey: k, metricLabel: LABELS[k],

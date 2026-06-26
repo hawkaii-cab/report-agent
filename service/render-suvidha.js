@@ -205,11 +205,12 @@ const SUVIDHA_KPIS = [
   {
     title: "Collection", items: [
       { reportName: "suvidha", key: "suvidha_total_collection", label: "Total Collection" },
+      { reportName: "suvidha", key: "suvidha_govt_amount_collection", label: "Suvidha Govt Amount Collection" },
+      { reportName: "suvidha", key: "suvidha_revenue_collection", label: "Suvidha Revenue Collection" },
       { reportName: "suvidha", key: "suvidha_direct_collection", label: "Suvidha Direct Collection" },
       { reportName: "suvidha", key: "suvidha_direct_taxes", label: "Direct Taxes" },
       { reportName: "suvidha", key: "suvidha_direct_challan", label: "Direct Challan" },
       { reportName: "suvidha", key: "suvidha_direct_challan_check", label: "Direct Challan Check" },
-      { reportName: "suvidha", key: "suvidha_tax", label: "Suvidha Govt Amount" },
     ],
   },
   {
@@ -225,6 +226,7 @@ const SUVIDHA_KPIS = [
       { reportName: "suvidha", key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
       { reportName: "suvidha", key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
       { reportName: "suvidha", key: "suvidha_challan_revenue", label: "Challan Revenue" },
+      { reportName: "suvidha", key: "suvidha_tax", label: "Suvidha Govt Amount Paid" },
     ],
   },
   {
@@ -247,11 +249,12 @@ const PROGRESS_SECTIONS = [
   {
     title: "Collection", items: [
       { key: "suvidha_total_collection", label: "Total Collection" },
+      { key: "suvidha_govt_amount_collection", label: "Suvidha Govt Amount Collection" },
+      { key: "suvidha_revenue_collection", label: "Suvidha Revenue Collection" },
       { key: "suvidha_direct_collection", label: "Suvidha Direct Collection" },
       { key: "suvidha_direct_taxes", label: "Direct Taxes" },
       { key: "suvidha_direct_challan", label: "Direct Challan" },
       { key: "suvidha_direct_challan_check", label: "Direct Challan Check" },
-      { key: "suvidha_tax", label: "Suvidha Govt Amount" },
     ],
   },
   {
@@ -267,6 +270,7 @@ const PROGRESS_SECTIONS = [
       { key: "suvidha_total_revenue", label: "Total Suvidha Revenue" },
       { key: "suvidha_taxes_revenue", label: "Taxes Revenue" },
       { key: "suvidha_challan_revenue", label: "Challan Revenue" },
+      { key: "suvidha_tax", label: "Suvidha Govt Amount Paid" },
     ],
   },
   { title: "Suvidha Request Count", items: REQUEST_COUNT_ITEMS },
