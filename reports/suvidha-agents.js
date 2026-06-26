@@ -53,14 +53,17 @@ async function agentCounts(table, reportDate, aiByProcessType) {
 const EMPTY_COUNTS = { daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } };
 
 // Some agents log work under both a plain name and a " CE" variant (e.g. "Ranjan" and
-// "Ranjan CE") — the same person. Collapse "X CE" into "X" and sum their counts, but ONLY
-// when a plain "X" row actually exists; a lone "X CE" (no plain twin) keeps its own name.
-// The " CWP" agents are left untouched. Returns merged copies of both service maps.
+// "Ranjan CE") — the same person. Collapse the pair into one row and sum their counts, but
+// ONLY when a plain "X" row actually exists; a lone "X CE" (no plain twin) keeps its own name.
+// When a merge happens the row is displayed WITH the " CE" tag (so "Ranjan" + "Ranjan CE" both
+// show as "Ranjan CE"). The " CWP" agents are left untouched. Returns merged copies of both maps.
 function mergeCeVariants(borderMap, challanMap) {
   const rawNames = new Set([...Object.keys(borderMap), ...Object.keys(challanMap)]);
   const canonical = (name) => {
-    const m = /^(.*\S)\sCE$/i.exec(name);          // base = text before a trailing " CE"
-    return m && rawNames.has(m[1]) ? m[1] : name;  // only merge if the plain base exists
+    const m = /^(.*\S)\sCE$/i.exec(name);                  // base = text before a trailing " CE"
+    if (m && rawNames.has(m[1])) return `${m[1]} CE`;      // "X CE" with a plain twin -> "X CE"
+    if (rawNames.has(`${name} CE`)) return `${name} CE`;   // plain "X" with a " CE" twin -> "X CE"
+    return name;                                           // no twin: keep as-is
   };
   const merge = (srcMap) => {
     const out = {};
