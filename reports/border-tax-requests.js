@@ -7,6 +7,8 @@ const REPORT_NAME = 'border_tax_requests';
 //   normal request      → 'payment' AND driver has membership history
 //   non member request  → 'payment' AND no membership history
 //   other               → anything else (e.g. null paymentSplitServiceCharge)
+// Scoped by COMPLETION date (completedAt), the same basis as the manual/auto split below,
+// so the classification total reconciles exactly with manual + auto for the day.
 async function build(reportDate) {
   let rows = [];
   try {
@@ -24,7 +26,7 @@ async function build(reportDate) {
          SELECT DISTINCT driverId
          FROM \`bwi-cabswalle.businessDataset.DriversMembershipHistory\`
        ) m ON r.partnerDetailsId = m.driverId
-       WHERE DATE(r.createdAt, 'Asia/Kolkata') = @reportDate
+       WHERE DATE(r.completedAt, 'Asia/Kolkata') = @reportDate
          AND r.status = 'completed'
        GROUP BY 1`,
       { reportDate }
@@ -44,6 +46,8 @@ async function build(reportDate) {
 
   // Manual vs auto requests by completion date, across three horizons (prev day / week / month
   // to date). processType 'auto' = AI-processed; everything else (NULL or 'manual') is manual.
+  // Same scope as the classification above (completed requests, by completion date), so the
+  // prev-day manual + auto equals the classification total.
   const weekStart = weekStartMonday(reportDate);
   const monthStartDay = monthStart(reportDate);
   const rangeStart = weekStart < monthStartDay ? weekStart : monthStartDay;
@@ -64,7 +68,7 @@ async function build(reportDate) {
       `  COUNTIF(${isAuto} AND ${wtdP}) AS auto_wtd, ` +
       `  COUNTIF(${isAuto} AND ${mtdP}) AS auto_mtd ` +
       "FROM `bwi-cabswalle.production.borderTaxRequests` " +
-      "WHERE DATE(completedAt, 'Asia/Kolkata') BETWEEN @rangeStart AND @d",
+      "WHERE status = 'completed' AND DATE(completedAt, 'Asia/Kolkata') BETWEEN @rangeStart AND @d",
       { d: reportDate, weekStart, monthStart: monthStartDay, rangeStart }
     );
     manualDay = Number(mr.manual_day || 0);
