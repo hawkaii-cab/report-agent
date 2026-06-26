@@ -1118,7 +1118,7 @@ function buildDoc(data, reportDate) {
     content.push({
       text: [
         { text: "Agent Performance Summary.  ", bold: true, color: INK },
-        "This section details the processing statistics for each registered agent, for ",
+        "This section details the processing statistics for every agent who has handled at least one request, for ",
         { text: "Border Tax", bold: true, color: INK },
         " and ",
         { text: "Challan", bold: true, color: INK },
