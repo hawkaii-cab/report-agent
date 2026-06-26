@@ -52,6 +52,31 @@ async function agentCounts(table, reportDate, aiByProcessType) {
 
 const EMPTY_COUNTS = { daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } };
 
+// Some agents log work under both a plain name and a " CE" variant (e.g. "Ranjan" and
+// "Ranjan CE") — the same person. Collapse "X CE" into "X" and sum their counts, but ONLY
+// when a plain "X" row actually exists; a lone "X CE" (no plain twin) keeps its own name.
+// The " CWP" agents are left untouched. Returns merged copies of both service maps.
+function mergeCeVariants(borderMap, challanMap) {
+  const rawNames = new Set([...Object.keys(borderMap), ...Object.keys(challanMap)]);
+  const canonical = (name) => {
+    const m = /^(.*\S)\sCE$/i.exec(name);          // base = text before a trailing " CE"
+    return m && rawNames.has(m[1]) ? m[1] : name;  // only merge if the plain base exists
+  };
+  const merge = (srcMap) => {
+    const out = {};
+    for (const [name, c] of Object.entries(srcMap)) {
+      const key = canonical(name);
+      const t = (out[key] ||= { daily: { completed: 0, cancelled: 0 }, overall: { completed: 0, cancelled: 0 } });
+      t.daily.completed += c.daily.completed;
+      t.daily.cancelled += c.daily.cancelled;
+      t.overall.completed += c.overall.completed;
+      t.overall.cancelled += c.overall.cancelled;
+    }
+    return out;
+  };
+  return [merge(borderMap), merge(challanMap)];
+}
+
 async function build(reportDate) {
   const metrics = [];
 
@@ -65,6 +90,10 @@ async function build(reportDate) {
   } catch (e) {
     console.error(`  suvidha_agents — query failed: ${e.message}`);
   }
+
+  // Fold "X CE" duplicates into "X" (summed) before ranking, so a merged agent ranks on
+  // its combined border-tax total and renders as a single row.
+  [borderMap, challanMap] = mergeCeVariants(borderMap, challanMap);
 
   // Every agent that appears in either service, deduped. 'AI Agent' first if present,
   // then the rest — final display order is decided by the rank we assign below.
