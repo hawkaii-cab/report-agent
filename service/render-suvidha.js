@@ -480,6 +480,11 @@ function buildDoc(data, reportDate) {
       { pageReference: "pb-sec-unique-drivers", color: INK, fontSize: 10, bold: true, alignment: "right" },
     ],
     [
+      { text: "Border Tax Requests", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-border-tax-requests", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
       { text: "Agent Performance", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-sec-agent-performance", color: INK, fontSize: 10, bold: true, alignment: "right" },
