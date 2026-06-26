@@ -247,7 +247,6 @@ const PROGRESS_SECTIONS = [
   {
     title: "Collection", items: [
       { key: "suvidha_total_collection", label: "Total Collection" },
-      { key: "suvidha_collected", label: "Direct Collection" },
       { key: "suvidha_direct_collection", label: "Suvidha Direct Collection" },
       { key: "suvidha_direct_taxes", label: "Direct Taxes" },
       { key: "suvidha_direct_challan", label: "Direct Challan" },
