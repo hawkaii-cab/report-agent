@@ -1037,16 +1037,18 @@ function buildDoc(data, reportDate) {
   // --- Agent Performance ---
   // Sourced from businessDataset.cwPartners: per-agent cumulative COMPLETED-request counts by
   // service. One numeric column per service plus a Total, ranked by Total (desc). Rank is carried
-  // on priorValue by the rollup. Columns must match SERVICE_COLS order in reports/suvidha-agents.js.
+  // on priorValue by the rollup. Only service columns the rollup actually emitted are shown (the
+  // cwPartners schema varies), so the table widens/narrows to match the data. Keys/labels mirror
+  // KNOWN_SERVICES in reports/suvidha-agents.js.
+  const agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
+  const presentKeys = new Set(agentMetrics.map((m) => m.metricKey));
   const AGENT_COLS = [
     { key: "agent_aitp_completed", label: "AITP" },
     { key: "agent_puc_completed", label: "PUC" },
     { key: "agent_state_tax_completed", label: "STATE TAX" },
     { key: "agent_border_tax_completed", label: "BORDER TAX" },
     { key: "agent_challan_completed", label: "CHALLAN" },
-    { key: "agent_total_completed", label: "TOTAL", bold: true },
-  ];
-  const agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
+  ].filter((c) => presentKeys.has(c.key)).concat([{ key: "agent_total_completed", label: "TOTAL", bold: true }]);
 
   const agentsMap = {};
   agentMetrics.forEach((m) => {
