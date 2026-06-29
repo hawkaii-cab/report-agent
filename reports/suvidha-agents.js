@@ -2,11 +2,18 @@ const { query } = require('./lib');
 
 const REPORT_NAME = 'suvidha_agents';
 
-// Agent performance is sourced from businessDataset.cwPartners — a partner master table whose
-// *CompletedReqCount columns hold each agent's cumulative completed-request totals per service,
-// synced nightly by a cron after 00:00 IST. It is a current-state snapshot (no per-day and no
-// cancelled dimension), so the report shows all-time COMPLETED counts per agent. The table may be
-// empty between syncs; once rows land, they flow straight through with no further changes.
+// Agent performance has two parts, both all-time / current-state (no per-day dimension):
+//
+//   COMPLETED — sourced from businessDataset.cwPartners, a partner master table whose
+//     *CompletedReqCount columns hold each agent's cumulative completed-request totals per service,
+//     synced nightly by a cron after 00:00 IST. The table may be empty between syncs; once rows
+//     land they flow straight through. Emits metricKeys ending in '_completed'.
+//
+//   CANCELLED — cwPartners has no cancelled dimension, so per-agent cancellations come from the
+//     raw request tables instead. Border Tax only for now: production.borderTaxRequests rows with
+//     status IN ('refunded','cancelled'), grouped by assignedPartnerName. Independent ranking and
+//     agent list from the completed table. Emits metricKeys ending in '_cancelled'. More services
+//     (challan, state tax, …) can be added as their source tables are wired in.
 //
 // Known service columns -> stable metricKey + display label. The synced schema has changed before
 // (services added/dropped), so we only query the columns that actually exist at run time — the
@@ -80,6 +87,46 @@ async function build(reportDate) {
     for (const s of services) push(s.key, agent.counts[s.key]);
     push('agent_total_completed', agent.total);
   });
+
+  // --- Cancellations (all-time) — Border Tax only for now ---
+  // Refunded or cancelled border-tax requests per assigned agent. Well-formed predicate (the
+  // status OR is parenthesised) so it isn't subject to AND/OR precedence. Own ranking/agent list;
+  // 'agent_total_cancelled' is kept separate from the Border Tax count so more service columns can
+  // be summed into it later without a render change.
+  let cancelRows = [];
+  try {
+    cancelRows = await query(
+      'SELECT assignedPartnerName AS name, COUNT(*) AS cnt ' +
+      'FROM `bwi-cabswalle.production.borderTaxRequests` ' +
+      "WHERE status IN ('refunded', 'cancelled') AND assignedPartnerName IS NOT NULL " +
+      'GROUP BY assignedPartnerName ORDER BY cnt DESC'
+    );
+  } catch (e) {
+    console.error(`  suvidha_agents — cancellation query failed: ${e.message}`);
+  }
+
+  cancelRows
+    .map((r) => ({ name: r.name || '(unnamed)', borderTax: Number(r.cnt || 0) }))
+    .filter((a) => a.borderTax > 0)
+    .sort((a, b) => b.borderTax - a.borderTax || a.name.localeCompare(b.name))
+    .forEach((agent, index) => {
+      const rank = index + 1;
+      const push = (metricKey, value) => {
+        metrics.push({
+          reportName: REPORT_NAME,
+          section: 'breakdown',
+          metricKey,
+          metricLabel: agent.name,
+          value,
+          priorValue: rank,
+          pctDelta: null,
+          unit: 'count',
+          insightText: null,
+        });
+      };
+      push('agent_border_tax_cancelled', agent.borderTax);
+      push('agent_total_cancelled', agent.borderTax); // Total = Border Tax until more services land
+    });
 
   return { metrics, series: [] };
 }

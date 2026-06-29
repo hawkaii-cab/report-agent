@@ -1041,7 +1041,9 @@ function buildDoc(data, reportDate) {
   // cwPartners schema varies), so the table widens/narrows to match the data. Keys/labels mirror
   // KNOWN_SERVICES in reports/suvidha-agents.js.
   const agentMetrics = metrics.filter((m) => m.reportName === "suvidha_agents");
-  const presentKeys = new Set(agentMetrics.map((m) => m.metricKey));
+  const completedMetrics = agentMetrics.filter((m) => m.metricKey.endsWith("_completed"));
+  const cancelledMetrics = agentMetrics.filter((m) => m.metricKey.endsWith("_cancelled"));
+  const presentKeys = new Set(completedMetrics.map((m) => m.metricKey));
   const AGENT_COLS = [
     { key: "agent_aitp_completed", label: "AITP" },
     { key: "agent_puc_completed", label: "PUC" },
@@ -1050,13 +1052,18 @@ function buildDoc(data, reportDate) {
     { key: "agent_challan_completed", label: "CHALLAN" },
   ].filter((c) => presentKeys.has(c.key)).concat([{ key: "agent_total_completed", label: "TOTAL", bold: true }]);
 
-  const agentsMap = {};
-  agentMetrics.forEach((m) => {
-    const name = m.metricLabel;
-    if (!agentsMap[name]) agentsMap[name] = { name, rank: m.priorValue || 999, counts: {} };
-    agentsMap[name].counts[m.metricKey] = Number(m.value) || 0;
-  });
-  const sortedAgents = Object.values(agentsMap).sort((a, b) => a.rank - b.rank);
+  // Build one {name -> {rank, counts}} map per metric group, keyed by agent name. Rank is carried
+  // on priorValue (own ranking per group), so completed and cancelled tables order independently.
+  const buildAgentMap = (rows) => {
+    const map = {};
+    rows.forEach((m) => {
+      const name = m.metricLabel;
+      if (!map[name]) map[name] = { name, rank: m.priorValue || 999, counts: {} };
+      map[name].counts[m.metricKey] = Number(m.value) || 0;
+    });
+    return Object.values(map).sort((a, b) => a.rank - b.rank);
+  };
+  const sortedAgents = buildAgentMap(completedMetrics);
 
   // Section band (always rendered so the index page-reference resolves even before the nightly
   // cwPartners sync populates the table).
@@ -1135,6 +1142,83 @@ function buildDoc(data, reportDate) {
       " master table. Each column is the agent's cumulative ",
       { text: "completed", bold: true, color: INK },
       " request count for that service; the ",
+      { text: "TOTAL", bold: true, color: INK },
+      " column sums all services and sets the ranking.",
+    ],
+    fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
+  });
+
+  // --- Agent Cancellations (below completed; same section) ---
+  // Refunded/cancelled requests per agent — Border Tax only for now, all-time. Own ranking and
+  // agent list (independent of the completed table above). Mirrors the completed table layout.
+  const cancelPresentKeys = new Set(cancelledMetrics.map((m) => m.metricKey));
+  const CANCEL_COLS = [
+    { key: "agent_border_tax_cancelled", label: "BORDER TAX" },
+  ].filter((c) => cancelPresentKeys.has(c.key)).concat([{ key: "agent_total_cancelled", label: "TOTAL", bold: true }]);
+  const sortedCancelAgents = buildAgentMap(cancelledMetrics);
+
+  content.push(
+    blockHeader("Cancellation Stats", "Refunded / cancelled requests per agent — all-time", SUVIDHA_ACCENT)
+  );
+
+  if (sortedCancelAgents.length) {
+    const NUMCOLS = CANCEL_COLS.length;
+    const grpHdr = (t) => ({ text: t, fontSize: 7.5, bold: true, color: SUVIDHA_ACCENT, colSpan: NUMCOLS, alignment: "center", characterSpacing: 0.3, margin: [0, 0, 0, 2] });
+    const colHdr = (t, bold) => ({ text: t, fontSize: 6.5, bold: true, color: bold ? SUVIDHA_ACCENT : INK, alignment: "right" });
+    const numCell = (v, bold) => ({ text: num(v), fontSize: 8.5, bold: !!bold, color: INK, alignment: "right", margin: [0, 3, 0, 3] });
+
+    const cancelBody = [
+      [
+        { text: "AGENT NAME", fontSize: 8, bold: true, color: INK, rowSpan: 2, margin: [0, 6, 0, 0] },
+        grpHdr("CANCELLED REQUESTS (ALL-TIME)"), ...Array(NUMCOLS - 1).fill({}),
+      ],
+      [
+        {},
+        ...CANCEL_COLS.map((c) => colHdr(c.label, c.bold)),
+      ],
+    ];
+
+    sortedCancelAgents.forEach((agent) => {
+      cancelBody.push([
+        { text: agent.name, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+        ...CANCEL_COLS.map((c) => numCell(agent.counts[c.key] || 0, c.bold)),
+      ]);
+    });
+
+    content.push({
+      table: {
+        widths: ["*", ...Array(NUMCOLS).fill("auto")],
+        body: cancelBody,
+      },
+      layout: {
+        hLineWidth: (i) => (i === 2 ? 1.2 : i > 2 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i) => (i === 2 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        vLineColor: () => "#e5e7eb",
+        paddingLeft: (i) => (i === 0 ? 0 : 6),
+        paddingRight: () => 6,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+      },
+      margin: [12, 10, 0, 15],
+    });
+  } else {
+    content.push({
+      text: "No cancellation data yet — refunded / cancelled border-tax requests will appear here.",
+      italics: true, fontSize: 9, color: MUTED, margin: [12, 10, 0, 15],
+    });
+  }
+
+  content.push({
+    text: [
+      { text: "Cancellation Summary.  ", bold: true, color: INK },
+      "Per-agent count of border-tax requests with status ",
+      { text: "refunded", bold: true, color: INK },
+      " or ",
+      { text: "cancelled", bold: true, color: INK },
+      " (all-time), sourced from ",
+      { text: "production.borderTaxRequests", bold: true, color: INK },
+      ". Additional services (challan, state tax, …) will be added as their sources are wired in; the ",
       { text: "TOTAL", bold: true, color: INK },
       " column sums all services and sets the ranking.",
     ],
