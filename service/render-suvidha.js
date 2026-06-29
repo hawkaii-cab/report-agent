@@ -1157,24 +1157,13 @@ function buildDoc(data, reportDate) {
   ].filter((c) => cancelPresentKeys.has(c.key)).concat([{ key: "agent_total_cancelled", label: "TOTAL", bold: true }]);
   const sortedCancelAgents = buildAgentMap(cancelledMetrics);
 
-  // Own band → starts the cancellations on a fresh page (pb- id triggers pageBreakBefore),
-  // mirroring the AGENT PERFORMANCE band above.
+  // Cancellations stay part of the Agent Performance section (no band of their own) but start on a
+  // fresh page: the pb- id on the header triggers pageBreakBefore, so the completed table keeps its
+  // own page and the cancellation table flows onto the next.
   content.push({
-    table: {
-      widths: ["*"], body: [[{
-        id: "pb-sec-agent-cancellation",
-        text: "AGENT CANCELLATIONS", color: "#FFFFFF", bold: true, fontSize: 13,
-        fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
-      }]],
-    },
-    layout: "noBorders",
-    id: "pb-band-agent-cancellation",
-    margin: [0, 0, 0, 8],
+    ...blockHeader("Cancellation Stats", "Refunded / cancelled requests per agent — all-time", SUVIDHA_ACCENT),
+    id: "pb-agent-cancellation",
   });
-
-  content.push(
-    blockHeader("Cancellation Stats", "Refunded / cancelled requests per agent — all-time", SUVIDHA_ACCENT)
-  );
 
   if (sortedCancelAgents.length) {
     const NUMCOLS = CANCEL_COLS.length;
