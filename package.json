@@ -20,6 +20,7 @@
     "report:suvidha:weekly:run": "node reports/run-suvidha-weekly.js",
     "report:suvidha:monthly:run": "node reports/run-suvidha-monthly.js",
     "report:suvidha:pdf": "node service/render-suvidha.js",
+    "report:suvidha:notify": "cross-env REPORT_TYPE=suvidha node service/notify.js",
     "deploy": "node deploy.js"
   },
   "dependencies": {

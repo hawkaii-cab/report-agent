@@ -11,6 +11,7 @@ const { runSuvidhaRollup } = require("./reports/run-suvidha");
 const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
 const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
 const { renderPdf, MERGED_CFG } = require("./service/render");
+const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
@@ -19,16 +20,18 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 // report (every metric at 3 horizons); the weekly/monthly runs only refresh their rollup
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
-//   POST /                  → daily rollup + merged PDF + WhatsApp (the delivered report)
-//   POST /?date=2026-05-19  → backfill the merged report for a specific day
+//   POST /                  → daily rollup + merged PDF + WhatsApp, THEN render the Suvidha
+//                             PDF and WhatsApp it to its own list (both delivered each morning)
+//   POST /?date=2026-05-19  → backfill both reports for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
 //   POST /?type=suvidha          → Suvidha-only daily rollup (no PDF, no WhatsApp)
 //   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
 //   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
 //   POST /?test=true        → post-deploy smoke test: render the latest rolled-up day (NO
-//                             rollup) and WhatsApp it ONLY to WHATSAPP_TEST_RECIPIENTS. Never
-//                             the exec list. Fired automatically by deploy.sh after deploy.
+//                             rollup) for BOTH the business and Suvidha reports and WhatsApp
+//                             them ONLY to WHATSAPP_TEST_RECIPIENTS. Never the exec/suvidha
+//                             lists. Fired automatically by deploy.sh / deploy.ps1 after deploy.
 functions.http("runDailyReport", async (req, res) => {
   const type = req.query.type || req.body?.type || "daily";
   const dateArg = req.query.date || req.body?.date || process.env.REPORT_DATE;
@@ -58,7 +61,21 @@ functions.http("runDailyReport", async (req, res) => {
       t = Date.now();
       const r = await notify(reportDate, OUT_DIR, "daily", testList);
       durations.notify = Date.now() - t;
-      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r });
+      // Also smoke-test the Suvidha report to the same test numbers. Isolated so a Suvidha
+      // failure surfaces in the response but never fails the business smoke test.
+      let suvidhaNotify = null;
+      try {
+        t = Date.now();
+        await renderSuvidhaPdf(reportDate, OUT_DIR);
+        durations.suvidhaRender = Date.now() - t;
+        t = Date.now();
+        suvidhaNotify = await notify(reportDate, OUT_DIR, "suvidha", testList);
+        durations.suvidhaNotify = Date.now() - t;
+      } catch (e) {
+        console.error("test suvidha send failed (non-fatal):", e.stack || e.message || e);
+        suvidhaNotify = { error: String(e.message || e) };
+      }
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaNotify });
     }
 
     if (type === "weekly") {
@@ -116,6 +133,24 @@ functions.http("runDailyReport", async (req, res) => {
     t = Date.now();
     const r = await notify(reportDate, OUT_DIR);
     durations.notify = Date.now() - t;
+
+    // Suvidha report — delivered in the SAME daily run (same 04:00 schedule), to its own
+    // recipient list, via the same Interakt template. runRollup above already emitted every
+    // Suvidha metric into reporting.*, so we only render + send here. Isolated in try/catch so
+    // a Suvidha failure never blocks or fails the delivered business report.
+    let suvidhaNotify = null;
+    try {
+      t = Date.now();
+      await renderSuvidhaPdf(reportDate, OUT_DIR);
+      durations.suvidhaRender = Date.now() - t;
+      t = Date.now();
+      suvidhaNotify = await notify(reportDate, OUT_DIR, "suvidha");
+      durations.suvidhaNotify = Date.now() - t;
+    } catch (e) {
+      console.error("SUVIDHA send failed (non-fatal):", e.stack || e.message || e);
+      suvidhaNotify = { error: String(e.message || e) };
+    }
+
     return res.status(200).json({
       ok: true,
       type,
@@ -123,6 +158,7 @@ functions.http("runDailyReport", async (req, res) => {
       totalMs: Date.now() - t0,
       durations,
       notify: r,
+      suvidhaNotify,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);

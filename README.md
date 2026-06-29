@@ -42,7 +42,8 @@ Required env vars when `WHATSAPP_NOTIFY=true`:
 |---|---|---|
 | `INTERAKT_API_KEY` | `Tm9Jam9iLU…` | From Interakt dashboard → Developer Settings. |
 | `WHATSAPP_RECIPIENTS` | `+919999999999,+918888888888` | Comma-separated; India numbers only (matches `cabswale-customers` convention). |
-| `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default. Must be an approved template tied to a PublicAPI campaign. |
+| `WHATSAPP_RECIPIENTS_SUVIDHA` | `+919999999999,…` | Override for the Suvidha report list (default: built-in list in `service/notify.js`). |
+| `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default. Used by BOTH the daily business and Suvidha sends. Must be an approved template tied to a PublicAPI campaign. |
 | `WHATSAPP_TEMPLATE_LANG` | `en` | Default. |
 | `WHATSAPP_GCS_BUCKET` | `bwi-cabswalle.appspot.com` | Default — the existing cabswale Firebase Storage bucket (Firebase Storage *is* GCS; same `@google-cloud/storage` client). PDFs upload to `reports/report-<date>.pdf`. Override only if you want a separate bucket. |
 
@@ -57,6 +58,8 @@ REPORT_DATE=2026-05-21 npm run report:run \
 ```
 
 `report:notify` is decoupled from `report:pdf` on purpose — re-rendering the PDF for a debug regen won't accidentally re-send. The script exits 0 (no-op) when `WHATSAPP_NOTIFY` is unset, so the cron line can carry it unconditionally and you flip the flag to enable.
+
+**Suvidha report delivery.** The daily Cloud Function run (04:00 IST) sends the business report and then renders + sends the focused **Suvidha** report to its own list (`grain: 'suvidha'` in `service/notify.js`, same Interakt template), all in the one invocation — no separate scheduler. The post-deploy smoke test (`?test=true`, fired by `deploy.ps1`/`deploy.sh`) sends **both** reports to `WHATSAPP_TEST_RECIPIENTS` only. Local Suvidha test: `REPORT_DATE=… npm run report:suvidha:run && npm run report:suvidha:pdf && WHATSAPP_NOTIFY=true WHATSAPP_RECIPIENTS_SUVIDHA=+91…<your test number> npm run report:suvidha:notify` — **always scope the override**, or it sends to the full Suvidha list.
 
 ## Domain model
 
