@@ -8,7 +8,8 @@
 //   WHATSAPP_RECIPIENTS=+91…,+91…          daily recipients (default: built-in list)
 //   WHATSAPP_RECIPIENTS_WEEKLY=+91…,+91…   weekly recipients (default: built-in list)
 //   WHATSAPP_RECIPIENTS_SUVIDHA=+91…,+91…  suvidha recipients (default: built-in list)
-//   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily + suvidha template (default)
+//   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily business template (default)
+//   WHATSAPP_TEMPLATE_NAME_SUVIDHA=daily_suvidha_report  suvidha template (default)
 //   WHATSAPP_TEMPLATE_NAME_WEEKLY=weekly_report    weekly template (default)
 //   WHATSAPP_TEMPLATE_LANG=en              (default)
 //   WHATSAPP_GCS_BUCKET=cabswale-reports   (default; bucket must pre-exist)
@@ -114,11 +115,13 @@ const GRAINS = {
     bodyValues: (d) => [formatWeekRange(weekStartMonday(d), d)],
     recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS_WEEKLY),
   },
-  // Suvidha daily report. Reuses the SAME Interakt template as `daily` (body var {{1}} = the
-  // report date) — only the PDF (suvidha-report-<date>.pdf) and the recipient list differ.
+  // Suvidha daily report. Its OWN Interakt template (body "Daily Suvidha Report for {{1}}",
+  // {{1}} = the report date) so the message reads "Suvidha" — not "Business". The PDF
+  // (suvidha-report-<date>.pdf) and the recipient list also differ from the daily grain.
   suvidha: {
     filePrefix: "suvidha-report",
-    templateName: process.env.WHATSAPP_TEMPLATE_NAME || "daily_business_report",
+    templateName:
+      process.env.WHATSAPP_TEMPLATE_NAME_SUVIDHA || "daily_suvidha_report",
     fileLabel: (d) => `cabswale-suvidha-report-${d}.pdf`,
     bodyValues: (d) => [fmtDateForTemplate(d)],
     recipients: () =>

@@ -135,7 +135,7 @@ functions.http("runDailyReport", async (req, res) => {
     durations.notify = Date.now() - t;
 
     // Suvidha report — delivered in the SAME daily run (same 04:00 schedule), to its own
-    // recipient list, via the same Interakt template. runRollup above already emitted every
+    // recipient list, via its own Interakt template (daily_suvidha_report). runRollup above already emitted every
     // Suvidha metric into reporting.*, so we only render + send here. Isolated in try/catch so
     // a Suvidha failure never blocks or fails the delivered business report.
     let suvidhaNotify = null;
