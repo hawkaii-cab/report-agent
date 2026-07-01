@@ -78,6 +78,7 @@ const SERIES_DESC = {
   subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
   new_user_subscription: "First-ever subscription payments",
   old_user_subscription: "Renewal subscription payments",
+  active_membership: "Distinct drivers with an active membership (period-overlap)",
   booking_revenue: "CabsWale's take from bookings",
   trips_phone_exchange: "Trips where a phone number was exchanged",
   trips_created: "Total trips created (all types)",
@@ -229,6 +230,12 @@ const SECTIONS = [
         series: "old_user_subscription",
         title: "Old User Subscription Revenue",
       },
+    ],
+    // Merged BUSINESS REPORT only: day/week/month trend block for the active-membership
+    // stock. Kept out of `multiCharts` (which both reports read) so the daily standalone
+    // report is unchanged.
+    mergedExtraCharts: [
+      { series: "active_membership", title: "Active Membership" },
     ],
   },
   {
@@ -895,6 +902,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   // row). The merged headline + breakdown table both skip these to avoid duplication.
   const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
     : sec.components ? [sec.series, ...sec.components] : [sec.series];
+  // Merged report only: extra charts (e.g. Active Membership) also count as "charted", so the
+  // breakdown table drops their duplicate row in favour of the chart block rendered below.
+  if (CFG.mergedHorizons && sec.mergedExtraCharts) chartedKeys.push(...sec.mergedExtraCharts.map((mc) => mc.series));
   const secTitle = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
   if (CFG.mergedHorizons) {
     // Full-width colour band naming the metric — fences each section off and makes every
@@ -1241,6 +1251,8 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const chartList = sec.multiCharts
       ? sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }))
       : [{ key: sec.series, label: sec.title }];
+    // Merged-report-only extra charts (e.g. Active Membership), appended after the multiCharts.
+    if (sec.mergedExtraCharts) chartList.push(...sec.mergedExtraCharts.map((mc) => ({ key: mc.series, label: mc.title })));
     // Lead with the section's primary metric (e.g. Wallet Consumption before Recharge).
     const pIdx = chartList.findIndex((c) => c.key === sec.series);
     if (pIdx > 0) chartList.unshift(chartList.splice(pIdx, 1)[0]);
