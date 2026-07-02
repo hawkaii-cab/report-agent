@@ -1,7 +1,8 @@
 // Report 2 — Subscription Revenue: subscription-payment revenue (IST day), split into
-// new (driver's first-ever subscription) vs old (renewal); plus paid active-membership
-// count from v_membership_daily (period-overlap across DriversMembershipHistory + the live
-// production.drivers record — see that view for why both sources are needed).
+// new (driver's first-ever subscription) vs old (renewal); plus active-membership count from
+// v_membership_daily — a FROZEN per-day record (businessDataset.DriverDailySnapshot, i.e.
+// production.drivers' membershipActive count snapshotted nightly), with a reconstruction
+// fallback only for days before that record began. See that view for details.
 const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'subscription';
@@ -23,7 +24,8 @@ async function build(reportDate) {
     return f === 'payment_count' ? raw : raw / 1.18;
   };
 
-  // active_membership — per-day paid count from v_membership_daily (history + live records).
+  // active_membership — per-day frozen count from v_membership_daily (nightly snapshot of
+  // production.drivers' membershipActive, with reconstruction fallback for older days).
   const memRows = await query(
     'SELECT CAST(istDate AS STRING) AS istDate, active_count ' +
     'FROM `bwi-cabswalle.reporting.v_membership_daily` ' +

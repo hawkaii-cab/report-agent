@@ -1,34 +1,36 @@
--- Report 2 (subscription) supporting view: distinct PAID active memberships per IST day,
--- by start/end period overlap.
+-- Report 2 (subscription) supporting view: active memberships per IST day.
 --
--- Sources (UNION of both — either alone is incomplete):
---   1. businessDataset.DriversMembershipHistory — one row per ARCHIVED period. Holds old
---      renewed/expired periods, but LAGS: a driver's current membership is usually not
---      written here until it is superseded, so recent days are badly undercounted on their
---      own (this was the original bug — e.g. today read 3.1k vs the true ~7.9k).
---   2. production.drivers — the driver's CURRENT membership period
---      (membershipStartDate/membershipEndDate). Captures the live membership that history
---      is still missing. Snapshot: only the latest period per driver, so it CANNOT
---      reconstruct old renewed periods — that is what source 1 is for.
--- COUNT(DISTINCT driverId) dedupes a driver present in both sources for the same day.
+-- SOURCE OF TRUTH = production.drivers, FROZEN per day. production.drivers holds only a
+-- driver's CURRENT membership (membershipActive / membershipStartDate / membershipEndDate),
+-- so it cannot be replayed for the past — reading it live to reconstruct an old day drifts
+-- as drivers renew/cancel. The anti-drift record is `businessDataset.DriverDailySnapshot`,
+-- which freezes COUNT(production.drivers WHERE membershipActive) every midnight
+-- (column `activeMemberships`). That frozen value never changes, so a given day always
+-- reads the same number no matter when the rollup re-runs. This is the same snapshot pattern
+-- CLAUDE.md documents for premium counts.
 --
--- Definition of "active membership on day D":
---   • Only PAID memberships count — free trials and ₹0 rows are excluded
---     (plan 'trial' is always ₹0; blank/null plans are always ₹0).
---   • For every PAST day: a paid membership PERIOD covers D (start <= D <= end). The current
---     membershipActive flag is a now-only snapshot and MUST NOT gate past days — most of the
---     ~440k expired memberships have membershipActive = false yet were genuinely active on
---     the days their period covered.
---   • For TODAY (CURRENT_DATE IST) only: additionally require the driver's live
---     membershipActive = true, so memberships cancelled-but-not-yet-expired drop out of the
---     present-edge number. This makes today (and only today) slightly stricter than the trend
---     line behind it — an intentional present-edge refinement.
---
--- NULL endDate is treated as open-ended. Rows with endDate < startDate (definitionally
--- invalid) are excluded. production.drivers has a couple of garbage year-0001 start dates;
--- a >= 2020-01-01 floor drops them.
+-- Per-day value, in priority order:
+--   1. DriverDailySnapshot.activeMemberships — the FROZEN production.drivers count for that
+--      day. Authoritative; used whenever present (populated from 2026-05-28 onward).
+--   2. Reconstruction fallback (below) — ONLY for days before the frozen record began.
+--      Best-effort: distinct PAID drivers whose membership PERIOD covers the day, from the
+--      UNION of DriversMembershipHistory (archived periods) + production.drivers (current
+--      period). This is an estimate — it can drift and it double-serves history's gaps —
+--      but there is no frozen source for pre-2026-05-28 days. Note the small definitional
+--      seam at the boundary: the frozen count is the membershipActive flag (excludes
+--      cancelled every day, includes a handful of trials); the reconstruction is paid
+--      period-overlap (excludes trials, and on past days still counts memberships that were
+--      later cancelled). Both land in the same ballpark; the join is only visible as a minor
+--      step around 2026-05-28.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_membership_daily` AS
-WITH days AS (
+WITH
+-- (1) Frozen daily record — production.drivers' membershipActive count, snapshotted nightly.
+frozen AS (
+  SELECT snapshotDate AS day, activeMemberships AS active_count
+  FROM `bwi-cabswalle.businessDataset.DriverDailySnapshot`
+  WHERE activeMemberships IS NOT NULL
+),
+days AS (
   SELECT day FROM UNNEST(GENERATE_DATE_ARRAY(
     LEAST(
       (SELECT MIN(startDate) FROM `bwi-cabswalle.businessDataset.DriversMembershipHistory`
@@ -41,6 +43,7 @@ WITH days AS (
     CURRENT_DATE('Asia/Kolkata')
   )) AS day
 ),
+-- (2) Reconstruction fallback for days before the frozen record began.
 -- Paid archived periods from history.
 hist_periods AS (
   SELECT driverId, startDate AS s, IFNULL(endDate, DATE '9999-12-31') AS e
@@ -71,16 +74,23 @@ active_now AS (
   FROM `bwi-cabswalle.production.drivers`
   WHERE membershipActive = TRUE
     AND LOWER(IFNULL(membershipPlan, '')) != 'trial' AND IFNULL(membershipAmount, 0) > 0
+),
+reconstruction AS (
+  SELECT
+    d.day,
+    COUNT(DISTINCT CASE
+      WHEN d.day < CURRENT_DATE('Asia/Kolkata') THEN p.driverId
+      WHEN a.driverId IS NOT NULL THEN p.driverId
+    END) AS active_count
+  FROM days d
+  LEFT JOIN periods p ON p.s <= d.day AND p.e >= d.day
+  LEFT JOIN active_now a ON a.driverId = p.driverId
+  GROUP BY d.day
 )
 SELECT
   d.day AS istDate,
-  COUNT(DISTINCT CASE
-    -- past days: any paid period covering the day counts (flag-agnostic).
-    WHEN d.day < CURRENT_DATE('Asia/Kolkata') THEN p.driverId
-    -- today: only if the membership is still live (not cancelled).
-    WHEN a.driverId IS NOT NULL THEN p.driverId
-  END) AS active_count
+  COALESCE(f.active_count, r.active_count) AS active_count,
+  IF(f.active_count IS NOT NULL, 'snapshot', 'reconstruction') AS source
 FROM days d
-LEFT JOIN periods p ON p.s <= d.day AND p.e >= d.day
-LEFT JOIN active_now a ON a.driverId = p.driverId
-GROUP BY d.day;
+LEFT JOIN frozen f ON f.day = d.day
+LEFT JOIN reconstruction r ON r.day = d.day;
