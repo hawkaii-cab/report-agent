@@ -78,7 +78,7 @@ const SERIES_DESC = {
   subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
   new_user_subscription: "First-ever subscription payments",
   old_user_subscription: "Renewal subscription payments",
-  active_membership: "Distinct drivers with an active membership (period-overlap)",
+  active_membership: "Distinct drivers with a paid active membership (period-overlap across history + live driver records)",
   booking_revenue: "CabsWale's take from bookings",
   trips_phone_exchange: "Trips where a phone number was exchanged",
   trips_created: "Total trips created (all types)",
