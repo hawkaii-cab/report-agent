@@ -13,6 +13,7 @@ const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
 const { renderPdf, MERGED_CFG } = require("./service/render");
 const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
+const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
 
@@ -151,6 +152,21 @@ functions.http("runDailyReport", async (req, res) => {
       suvidhaNotify = { error: String(e.message || e) };
     }
 
+    // GCP cloud cost -> Expenses sheet ("Tech exp" / "Google cloud"). Writes up to day-before-yesterday
+    // (yesterday's billing isn't settled). Skipped on dated backfills (dateArg) — it always syncs the
+    // latest real days, not the backfilled one. Isolated so a Sheets/billing failure never fails the report.
+    let gcpSheet = null;
+    if (!dateArg) {
+      try {
+        t = Date.now();
+        gcpSheet = await syncGcpCostToSheet();
+        durations.gcpSheet = Date.now() - t;
+      } catch (e) {
+        console.error("GCP sheet sync failed (non-fatal):", e.stack || e.message || e);
+        gcpSheet = { error: String(e.message || e) };
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       type,
@@ -159,6 +175,7 @@ functions.http("runDailyReport", async (req, res) => {
       durations,
       notify: r,
       suvidhaNotify,
+      gcpSheet,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);

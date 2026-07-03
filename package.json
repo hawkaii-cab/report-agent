@@ -21,6 +21,7 @@
     "report:suvidha:monthly:run": "node reports/run-suvidha-monthly.js",
     "report:suvidha:pdf": "node service/render-suvidha.js",
     "report:suvidha:notify": "cross-env REPORT_TYPE=suvidha node service/notify.js",
+    "gcp:sheet": "node service/gcp-sheet.js",
     "deploy": "node deploy.js"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "@google-cloud/storage": "^7.14.0",
     "dotenv": "^17.4.2",
     "echarts": "^6.0.0",
+    "googleapis": "^144.0.0",
     "pdf-parse": "^1.1.1",
     "pdfmake": "^0.3.8"
   },
