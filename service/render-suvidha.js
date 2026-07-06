@@ -56,6 +56,27 @@ const GRAIN_PARTIAL = PLUM;
 
 const SUVIDHA_ACCENT = "#ea580c";  // orange — matches the suvidha section in render.js
 
+// Green "double tick" (✓✓) badge — marks a KPI card as manually validated. Drawn as an SVG
+// (two overlapping check marks), NOT a font glyph, so it renders regardless of whether the
+// Ubuntu TTF carries U+2713.
+const VALIDATED_TICK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="11" viewBox="0 0 16 11">' +
+  '<path d="M1 5.5 L4 8.5 L9 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M6 5.5 L9 8.5 L14.5 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '</svg>';
+
+// KPI metricKeys shown with the validated double-tick badge. Covers Challan Revenue, Challan
+// Payment, State Tax Payment, and every card in the Unique Drivers section.
+const VALIDATED_KEYS = new Set([
+  "suvidha_challan_revenue",
+  "suvidha_challan_payment_requests",
+  "suvidha_state_tax_payment_requests",
+  "unique_suvidha_drivers",
+  "suvidha_repeat_drivers_30d",
+  "suvidha_repeat_drivers_90d",
+  "suvidha_repeat_drivers_lifetime",
+]);
+
 // --- formatting ---
 const num = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
 const fmtValue = (v, unit) => {
@@ -120,12 +141,23 @@ function kpiCard(m) {
       const d = deltaText(m.pctDelta);
       return { text: d.text, fontSize: 8, color: d.color };
     })();
+  const labelText = {
+    text: m.metricLabel.toUpperCase(), fontSize: 7, bold: true,
+    color: m.accent || SUVIDHA_ACCENT, characterSpacing: 0.4,
+  };
+  // Validated cards get the green double-tick to the right of the label.
+  const labelNode = m.validated
+    ? {
+      columns: [
+        { width: "*", ...labelText },
+        { width: "auto", svg: VALIDATED_TICK_SVG, width: 13, margin: [3, 0.5, 0, 0] },
+      ],
+      columnGap: 0,
+    }
+    : labelText;
   return {
     stack: [
-      {
-        text: m.metricLabel.toUpperCase(), fontSize: 7, bold: true,
-        color: m.accent || SUVIDHA_ACCENT, characterSpacing: 0.4,
-      },
+      labelNode,
       {
         text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
         fontSize: 15, bold: true, color: INK, margin: [0, 3, 0, 1],
@@ -525,7 +557,7 @@ function buildDoc(data, reportDate) {
     const cards = group.items.map((def) => {
       const found = findMetric(def.reportName, def.key);
       return found
-        ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT }
+        ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, validated: VALIDATED_KEYS.has(def.key) }
         : emptyCard;
     });
     content.push({
@@ -546,7 +578,7 @@ function buildDoc(data, reportDate) {
   const progressCards = (items, reportName, subtitle) => items.map((def) => {
     const found = metrics.find((m) => m.reportName === reportName && m.metricKey === def.key);
     return found
-      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle, compact: found.unit === "inr" }
+      ? { ...found, metricLabel: def.label, accent: SUVIDHA_ACCENT, subtitle, compact: found.unit === "inr", validated: VALIDATED_KEYS.has(def.key) }
       : emptyCard;
   });
   for (const sec of PROGRESS_SECTIONS) {
