@@ -718,6 +718,15 @@ const NB_CARD_LAYOUT = {
   paddingRight: () => 8, paddingBottom: () => 7,
 };
 
+// Green "double tick" (✓✓) badge — marks a KPI card as manually validated. Drawn as an SVG
+// (two overlapping check marks), NOT a font glyph, so it renders regardless of font coverage.
+// Mirrors the validated badge in service/render-suvidha.js.
+const VALIDATED_TICK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="11" viewBox="0 0 16 11">' +
+  '<path d="M1 5.5 L4 8.5 L9 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M6 5.5 L9 8.5 L14.5 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '</svg>';
+
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
 // the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
 // month-to-date page, where a prev-day delta is not meaningful). Returns the cell content
@@ -730,38 +739,20 @@ function kpiCard(m) {
       const d = deltaText(m.pctDelta);
       return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
     })();
+  // KPI metricKeys shown with the validated green double-tick badge.
   const isValidatedKpi = [
+    "rev_subscription_revenue",
+    "wallet_topup",
   ].includes(m.metricKey);
   const labelText = m.metricLabel.toUpperCase();
   const labelTextElem = isValidatedKpi
     ? {
       columns: [
-        { text: labelText, width: "auto" },
-        {
-          width: 8,
-          canvas: [
-            {
-              type: "line",
-              x1: 0, y1: 3,
-              x2: 2, y2: 5,
-              lineWidth: 1.5,
-              lineColor: "#16a34a"
-            },
-            {
-              type: "line",
-              x1: 2, y1: 5,
-              x2: 6, y2: 1,
-              lineWidth: 1.5,
-              lineColor: "#16a34a"
-            }
-          ],
-          margin: [3, 1, 0, 0]
-        }
+        { text: labelText, width: "auto", fontSize: 7, bold: true,
+          color: m.accent || sectionColor(m.reportName), characterSpacing: 0.4 },
+        { width: "auto", svg: VALIDATED_TICK_SVG, width: 13, margin: [3, 0.5, 0, 0] },
       ],
-      fontSize: 7,
-      bold: true,
-      color: m.accent || sectionColor(m.reportName),
-      characterSpacing: 0.4,
+      columnGap: 0,
     }
     : {
       text: labelText,
