@@ -66,14 +66,16 @@ const VALIDATED_TICK_SVG =
   '</svg>';
 
 // KPI metricKeys shown with the validated double-tick badge. Covers Challan Revenue, Challan
-// Payment, State Tax Payment, Suvidha Direct Collection, Direct Taxes, and every card in the
-// Unique Drivers section.
+// Payment, State Tax Payment, Suvidha Direct Collection, Direct Taxes, Direct Challan, Direct
+// Challan Check, and every card in the Unique Drivers section.
 const VALIDATED_KEYS = new Set([
   "suvidha_challan_revenue",
   "suvidha_challan_payment_requests",
   "suvidha_state_tax_payment_requests",
   "suvidha_direct_collection",
   "suvidha_direct_taxes",
+  "suvidha_direct_challan",
+  "suvidha_direct_challan_check",
   "unique_suvidha_drivers",
   "suvidha_repeat_drivers_30d",
   "suvidha_repeat_drivers_90d",
