@@ -20,7 +20,7 @@ const REQ_DEFS = [
 
 // Direct-payment collection buckets, read straight off businessDataset.Payments (category
 // 'suvidha'). These are GST-inclusive amounts actually paid (no /1.18). `col` is the SUM
-// column the query below emits. Challan vs Challan-Check split on the ₹121 check fee.
+// column the query below emits. Challan vs Challan-Check split on the check fee (₹121 or ₹24).
 const DIRECT_DEFS = [
   { key: 'suvidha_direct_collection', label: 'Suvidha Direct Collection', col: 'direct_collection' },
   { key: 'suvidha_direct_taxes', label: 'Direct Taxes', col: 'direct_taxes' },
@@ -33,8 +33,8 @@ const DIRECT_DEFS = [
 const DIRECT_SELECT =
   'SUM(amount) AS direct_collection, ' +
   "SUM(IF(subcategory IN ('borderTaxRequests','stateTaxRequests','pucRequests','rcMobileUpdateRequests'), amount, 0)) AS direct_taxes, " +
-  "SUM(IF(subcategory = 'challanRequests' AND amount != 121, amount, 0)) AS direct_challan, " +
-  "SUM(IF(subcategory = 'challanRequests' AND amount = 121, amount, 0)) AS direct_challan_check";
+  "SUM(IF(subcategory = 'challanRequests' AND amount NOT IN (121, 24), amount, 0)) AS direct_challan, " +
+  "SUM(IF(subcategory = 'challanRequests' AND amount IN (121, 24), amount, 0)) AS direct_challan_check";
 
 // Split the Suvidha collection over [start, d] (IST) into its government-tax portion and its
 // service-charge (revenue) portion, drawn from the SAME two sources as Suvidha Total Collection:
