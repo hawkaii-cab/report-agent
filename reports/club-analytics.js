@@ -45,6 +45,26 @@ async function build(reportDate) {
     console.error(`  club_analytics — query failed: ${e.message}`);
   }
 
+  // Check-in distribution — a snapshot bucketed by scheduled check-in date relative to
+  // reportDate ("today"). Unlike the counts above this depends on reportDate at query time
+  // (not a per-created-day rollup), so it's computed directly from the base table.
+  // Only active/successful requests are counted — cancelled/refunded check-ins can't happen.
+  let ci = {};
+  try {
+    const rows = await query(
+      `SELECT
+         COUNTIF(DATE(checkInDate, 'Asia/Kolkata') = DATE(@reportDate)) AS checkin_today,
+         COUNTIF(DATE(checkInDate, 'Asia/Kolkata') = DATE_ADD(DATE(@reportDate), INTERVAL 1 DAY)) AS checkin_tomorrow,
+         COUNTIF(DATE(checkInDate, 'Asia/Kolkata') > DATE_ADD(DATE(@reportDate), INTERVAL 1 DAY)) AS checkin_future
+       FROM \`bwi-cabswalle.businessDataset.ClubRequests\`
+       WHERE status IN ('paymentInitiated', 'pending', 'started', 'completed')`,
+      { reportDate }
+    );
+    if (rows && rows.length > 0) ci = rows[0];
+  } catch (e) {
+    console.error(`  club_analytics (check-in) — query failed: ${e.message}`);
+  }
+
   const metrics = [];
   DEFS.forEach((d, idx) => {
     ['prev', 'week', 'month'].forEach((timeframe) => {
@@ -59,6 +79,26 @@ async function build(reportDate) {
         unit: 'count',
         insightText: null,
       });
+    });
+  });
+
+  // Check-in distribution — single snapshot counts (no prev/week/month framing).
+  const CHECKIN = [
+    { key: 'checkin_today',    label: "Today's Check-ins" },
+    { key: 'checkin_tomorrow', label: "Tomorrow's Check-ins" },
+    { key: 'checkin_future',   label: 'Future Check-ins' },
+  ];
+  CHECKIN.forEach((c, idx) => {
+    metrics.push({
+      reportName: REPORT_NAME,
+      section: 'checkin_schedule',
+      metricKey: c.key,
+      metricLabel: c.label,
+      value: Number(ci[c.key] || 0),
+      priorValue: idx + 1,
+      pctDelta: null,
+      unit: 'count',
+      insightText: null,
     });
   });
 

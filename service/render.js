@@ -2619,7 +2619,41 @@ function clubAnalyticsSection(metrics, color) {
       buildTable("PLAN", [
         ["12 Hours", "plan_12h"],
         ["24 Hours", "plan_24h"],
-      ], 3),
+      ], 16),
+
+      // Check-in distribution — a single snapshot count per category (relative to the report
+      // day), styled like the Guaranteed Trips top table rather than the prev/week/month tables.
+      { text: "Check-in Distribution", ...subTitle },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto"],
+          body: [
+            [
+              { text: "CHECK-IN", ...headerStyle, alignment: "left" },
+              { text: "REQUEST COUNT", ...headerStyle, alignment: "right" },
+            ],
+            ...[
+              ["Today's Check-ins", "checkin_today"],
+              ["Tomorrow's Check-ins", "checkin_tomorrow"],
+              ["Future Check-ins", "checkin_future"],
+            ].map(([label, key]) => [
+              { text: label, ...cellStyle },
+              { text: val(key), ...cellStyle, bold: true, alignment: "right" },
+            ]),
+          ],
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      },
     ],
     margin: [0, 10, 0, 0],
   };
