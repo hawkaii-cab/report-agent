@@ -81,6 +81,35 @@ async function build(reportDate) {
     console.error(`  border_tax_requests — manual/auto-request query failed: ${e.message}`);
   }
 
+  // External border-tax requests — businessDataset.SuvidhaBorderTax carries the new
+  // teamId + externalRequest columns. That table holds ONLY completed requests (which is why
+  // it has no `status` column), so every external row is a completed external request — no
+  // completion filter is needed. Counts are ALL-TIME cumulative ("so far"), like the
+  // agent-performance tables. The per-team breakdown LEFT JOINs businessDataset.SuvidhaTeams
+  // for the display name, so every team appears (even at zero), ranked most-completed first.
+  // Currently zero — the external-request flow is not yet live.
+  let extTotal = 0;
+  let extTeams = [];
+  try {
+    const [tot] = await query(
+      `SELECT COUNTIF(externalRequest IS TRUE) AS c
+       FROM \`bwi-cabswalle.businessDataset.SuvidhaBorderTax\``
+    );
+    extTotal = Number(tot.c || 0);
+
+    extTeams = await query(
+      `SELECT t.teamName AS team_name,
+              COUNTIF(b.externalRequest IS TRUE) AS completed
+       FROM \`bwi-cabswalle.businessDataset.SuvidhaTeams\` t
+       LEFT JOIN \`bwi-cabswalle.businessDataset.SuvidhaBorderTax\` b
+         ON b.teamId = t.teamId
+       GROUP BY t.teamName
+       ORDER BY completed DESC, t.teamName ASC`
+    );
+  } catch (e) {
+    console.error(`  border_tax_requests — external-request query failed: ${e.message}`);
+  }
+
   const defs = [
     { key: 'bt_total_requests', label: 'Total Requests', value: total, rank: 1 },
     { key: 'bt_credit_requests', label: 'Credit Request', value: credit, rank: 2 },
@@ -106,6 +135,33 @@ async function build(reportDate) {
     unit: 'count',
     insightText: null,
   }));
+
+  // External-request analytics: one headline total + one row per team (metricLabel = team name,
+  // priorValue = rank so the renderer can restore the descending order).
+  metrics.push({
+    reportName: REPORT_NAME,
+    section: 'external',
+    metricKey: 'bt_ext_completed_total',
+    metricLabel: 'Total External Requests Completed',
+    value: extTotal,
+    priorValue: 0,
+    pctDelta: null,
+    unit: 'count',
+    insightText: null,
+  });
+  extTeams.forEach((t, i) => {
+    metrics.push({
+      reportName: REPORT_NAME,
+      section: 'external',
+      metricKey: `bt_ext_team_${i + 1}`,
+      metricLabel: t.team_name || 'Unknown Team',
+      value: Number(t.completed || 0),
+      priorValue: i + 1,
+      pctDelta: null,
+      unit: 'count',
+      insightText: null,
+    });
+  });
 
   return { metrics, series: [] };
 }

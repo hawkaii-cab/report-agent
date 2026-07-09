@@ -1069,6 +1069,55 @@ function buildDoc(data, reportDate) {
       },
       margin: [12, 4, 0, 12],
     });
+
+    // External Request Analytics — completed external border-tax requests by team, all-time.
+    // Sourced from businessDataset.SuvidhaBorderTax (externalRequest + teamId); team names come
+    // from businessDataset.SuvidhaTeams. Zero until the external-request flow goes live.
+    content.push(
+      blockHeader("External Request Analytics", "Completed external border-tax requests by team (all-time)", SUVIDHA_ACCENT)
+    );
+    content.push({
+      text: [
+        { text: "Total External Requests Completed:  ", color: MUTED },
+        { text: num(btVal("bt_ext_completed_total")), color: INK, bold: true, fontSize: 12 },
+      ],
+      fontSize: 9, margin: [12, 4, 0, 8],
+    });
+
+    const extTeamRows = borderTaxMetrics
+      .filter((m) => m.metricKey.startsWith("bt_ext_team_"))
+      .sort((a, b) => Number(a.priorValue) - Number(b.priorValue));
+    const extHdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+    const extBody = [[extHdr("TEAM", "left"), extHdr("COMPLETED REQUESTS", "right")]];
+    if (extTeamRows.length) {
+      extTeamRows.forEach((m) => {
+        extBody.push([
+          { text: m.metricLabel, fontSize: 9, color: INK, margin: [0, 3, 0, 3] },
+          { text: num(m.value), fontSize: 9, bold: true, color: INK, alignment: "right", margin: [0, 3, 0, 3] },
+        ]);
+      });
+    } else {
+      extBody.push([
+        { text: "No teams found", fontSize: 9, italics: true, color: MUTED, margin: [0, 3, 0, 3], colSpan: 2 }, {},
+      ]);
+    }
+    content.push({
+      table: { widths: ["*", "auto"], body: extBody },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+        paddingLeft: (i) => (i === 0 ? 0 : 8), paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2,
+      },
+      margin: [12, 4, 0, 10],
+    });
+    content.push({
+      text: [
+        { text: "External Requests.  ", bold: true, color: INK },
+        "Border-tax requests fulfilled on behalf of external partner teams, counted once completed (all-time). Ranked by completed volume — currently zero, as the external-request flow is not yet live.",
+      ],
+      fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 10],
+    });
   }
 
   // --- Agent Performance ---
