@@ -42,6 +42,7 @@ const REPORTS = [
   require('./state-wise-payment-distribution'),
   require('./guaranteed-trips'),
   require('./guaranteed-booking-routes'),
+  require('./club-analytics'),
   require('./app-usage'),
   require('./support-tickets'),
 ];

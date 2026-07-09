@@ -341,6 +341,11 @@ const SECTIONS = [
     color: "#f59e0b",
   },
   {
+    name: "club_analytics",
+    title: "Club Analytics",
+    color: "#0891b2",
+  },
+  {
     name: "guaranteed_booking_routes",
     title: "Guaranteed Booking Routes",
     color: "#0d9488",
@@ -929,7 +934,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "app_usage" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "app_usage" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1794,6 +1799,9 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "guaranteed_trips") {
       content.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
     }
+    if (sec.name === "club_analytics") {
+      content.push(clubAnalyticsSection(metrics.filter(m => m.reportName === "club_analytics"), sec.color));
+    }
     if (sec.name === "guaranteed_booking_routes") {
       content.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
@@ -1865,7 +1873,7 @@ function buildDoc({ metrics, series }, reportDate) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2543,6 +2551,77 @@ function guaranteedTripsSection(metrics, color) {
       }
     ],
     margin: [0, 10, 0, 0]
+  };
+}
+
+// Club Analytics — three prev/week/month tables (member bifurcation, request funnel,
+// plan-name bifurcation) styled to match the Guaranteed Trips section.
+function clubAnalyticsSection(metrics, color) {
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+  const subTitle = { fontSize: 9, bold: true, color: color || INDIGO, margin: [12, 0, 0, 6] };
+
+  const val = (key) => {
+    const m = metrics.find((x) => x.metricKey === key);
+    return num(m ? m.value : 0);
+  };
+
+  // One prev/week/month table: firstHeader labels the left column, rows are [label, keyPrefix].
+  const buildTable = (firstHeader, rows, marginBottom) => ({
+    table: {
+      headerRows: 1,
+      widths: ["*", "auto", "auto", "auto"],
+      body: [
+        [
+          { text: firstHeader, ...headerStyle, alignment: "left" },
+          { text: "Prev Day", ...headerStyle, alignment: "right" },
+          { text: "Current Week", ...headerStyle, alignment: "right" },
+          { text: "Current Month", ...headerStyle, alignment: "right" },
+        ],
+        ...rows.map(([label, keyPrefix]) => [
+          { text: label, ...cellStyle },
+          { text: val(`${keyPrefix}_prev`), ...cellStyle, alignment: "right" },
+          { text: val(`${keyPrefix}_week`), ...cellStyle, alignment: "right" },
+          { text: val(`${keyPrefix}_month`), ...cellStyle, alignment: "right" },
+        ]),
+      ],
+    },
+    layout: {
+      hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+      vLineWidth: () => 0,
+      hLineColor: () => color || INDIGO,
+      paddingLeft: (i) => (i === 0 ? 0 : 14),
+      paddingRight: () => 0,
+      paddingTop: () => 4,
+      paddingBottom: () => 4,
+    },
+    margin: [12, 0, 0, marginBottom],
+  });
+
+  return {
+    stack: [
+      { text: "Request Bifurcation (Member vs Non-Member)", ...subTitle },
+      buildTable("REQUEST TYPE", [
+        ["Member Requests", "member"],
+        ["Non-Member Requests", "nonmember"],
+      ], 16),
+
+      { text: "Club Request Funnel", ...subTitle },
+      buildTable("STAGE", [
+        ["Payment Initiated", "payment_initiated"],
+        ["Pending", "pending"],
+        ["Started", "started"],
+        ["Completed", "completed"],
+        ["Cancelled", "cancelled"],
+      ], 16),
+
+      { text: "Plan Name Bifurcation", ...subTitle },
+      buildTable("PLAN", [
+        ["12 Hours", "plan_12h"],
+        ["24 Hours", "plan_24h"],
+      ], 3),
+    ],
+    margin: [0, 10, 0, 0],
   };
 }
 
