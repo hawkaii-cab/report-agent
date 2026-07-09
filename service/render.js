@@ -2560,6 +2560,9 @@ function clubAnalyticsSection(metrics, color) {
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
   const subTitle = { fontSize: 9, bold: true, color: color || INDIGO, margin: [12, 0, 0, 6] };
+  // Tighter title when a scope note sits directly beneath it, plus the note style itself.
+  const subTitleTight = { ...subTitle, margin: [12, 0, 0, 2] };
+  const noteStyle = { fontSize: 7, italics: true, color: MUTED, margin: [12, 0, 0, 6] };
 
   const val = (key) => {
     const m = metrics.find((x) => x.metricKey === key);
@@ -2600,7 +2603,8 @@ function clubAnalyticsSection(metrics, color) {
 
   return {
     stack: [
-      { text: "Request Bifurcation (Member vs Non-Member)", ...subTitle },
+      { text: "Request Bifurcation (Member vs Non-Member)", ...subTitleTight },
+      { text: "Considers all club requests, regardless of status.", ...noteStyle },
       buildTable("REQUEST TYPE", [
         ["Member Requests", "member"],
         ["Non-Member Requests", "nonmember"],
@@ -2615,7 +2619,8 @@ function clubAnalyticsSection(metrics, color) {
         ["Cancelled", "cancelled"],
       ], 16),
 
-      { text: "Plan Name Bifurcation", ...subTitle },
+      { text: "Plan Name Bifurcation", ...subTitleTight },
+      { text: "Considers active bookings only — Pending, Started or Completed. Excludes Payment Initiated and Cancelled/Refunded.", ...noteStyle },
       buildTable("PLAN", [
         ["12 Hours", "plan_12h"],
         ["24 Hours", "plan_24h"],
@@ -2623,7 +2628,8 @@ function clubAnalyticsSection(metrics, color) {
 
       // Check-in distribution — a single snapshot count per category (relative to the report
       // day), styled like the Guaranteed Trips top table rather than the prev/week/month tables.
-      { text: "Check-in Distribution", ...subTitle },
+      { text: "Check-in Distribution", ...subTitleTight },
+      { text: "Considers active requests only — Payment Initiated, Pending, Started or Completed. Excludes Cancelled/Refunded.", ...noteStyle },
       {
         table: {
           headerRows: 1,
