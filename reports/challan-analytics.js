@@ -15,7 +15,11 @@ const FUNNEL = [
   { key: 'cancelled_refunded', col: 'cancelled_refunded', label: 'Cancelled / Refunded' },
 ];
 
-// 'VIRTUAL COURT' -> 'Virtual Court', 'challanwala' -> 'Challanwala'.
+// Challan type is a fixed set of three (normalised by the view). Always shown in this order,
+// even at zero — rank (priorValue) fixes the display order in the renderer.
+const CHALLAN_TYPES = ['Virtual', 'Physical', 'Online'];
+
+// 'challanwala' -> 'Challanwala', 'cabswale' -> 'Cabswale'.
 function titleCase(s) {
   return String(s || '')
     .toLowerCase()
@@ -80,7 +84,8 @@ async function build(reportDate) {
     });
   });
 
-  // --- 2) Challan type distribution — dynamic rows (one per type) × prev/week/month ---
+  // --- 2) Challan type distribution — fixed three types (Virtual / Physical / Online) ---
+  // Always emit all three in order, even at zero. 'Other' (legacy/unclassified) is dropped.
   try {
     const w = win('total');
     const typeRows = await query(
@@ -89,12 +94,13 @@ async function build(reportDate) {
               ${w.week}  AS week,
               ${w.month} AS month
        FROM ${VIEW}
-       GROUP BY challan_type
-       ORDER BY month DESC, week DESC, prev DESC, challan_type`,
+       GROUP BY challan_type`,
       params
     );
-    typeRows.forEach((r, i) => {
-      const label = titleCase(r.challan_type);
+    const byType = {};
+    typeRows.forEach((r) => { byType[r.challan_type] = r; });
+    CHALLAN_TYPES.forEach((label, i) => {
+      const r = byType[label] || {};
       ['prev', 'week', 'month'].forEach((tf) => {
         metrics.push({
           reportName: REPORT_NAME, section: 'type_distribution',

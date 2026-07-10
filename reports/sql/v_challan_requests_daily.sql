@@ -17,7 +17,15 @@
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_challan_requests_daily` AS
 SELECT
   DATE(createdAt, 'Asia/Kolkata')                          AS created_at,
-  IFNULL(NULLIF(TRIM(type), ''), 'Unknown')                AS challan_type,
+  -- Challan type is a fixed set of three: Virtual / Physical / Online (matched by keyword so a
+  -- 'VIRTUAL COURT' / 'ONLINE COURT' style suffix or any casing still maps correctly). Anything
+  -- else (e.g. legacy null rows) falls to 'Other' and is not shown in the type distribution.
+  CASE
+    WHEN UPPER(type) LIKE '%VIRTUAL%'  THEN 'Virtual'
+    WHEN UPPER(type) LIKE '%PHYSICAL%' THEN 'Physical'
+    WHEN UPPER(type) LIKE '%ONLINE%'   THEN 'Online'
+    ELSE 'Other'
+  END                                                      AS challan_type,
   LOWER(IFNULL(NULLIF(TRIM(settlementBy), ''), 'unknown')) AS settlement_by,
 
   COUNT(*)                                                 AS total,
