@@ -10,10 +10,12 @@ const REPORT_NAME = 'suvidha_agents';
 //     land they flow straight through. Emits metricKeys ending in '_completed'.
 //
 //   CANCELLED — cwPartners has no cancelled dimension, so per-agent cancellations come from the
-//     raw request tables instead. Border Tax only for now: production.borderTaxRequests rows with
-//     status IN ('refunded','cancelled'), grouped by assignedPartnerName. Independent ranking and
-//     agent list from the completed table. Emits metricKeys ending in '_cancelled'. More services
-//     (challan, state tax, …) can be added as their source tables are wired in.
+//     raw request tables instead. Border Tax (production.borderTaxRequests, all refunded/cancelled)
+//     + Challan (production.challanRequestsRaw, refunded/cancelled challan *payments* only —
+//     amountTotalAmount != 121 and > 99 to drop challan-check fees and sub-₹100 rows), each grouped
+//     by assignedPartnerName. The two sources are merged per agent and ranked once by the combined
+//     total. Independent ranking and agent list from the completed table. Emits metricKeys ending in
+//     '_cancelled'. More services (state tax, …) can be added as their sources are wired in.
 //
 // Known service columns -> stable metricKey + display label. The synced schema has changed before
 // (services added/dropped), so we only query the columns that actually exist at run time — the
@@ -88,27 +90,54 @@ async function build(reportDate) {
     push('agent_total_completed', agent.total);
   });
 
-  // --- Cancellations (all-time) — Border Tax only for now ---
-  // Refunded or cancelled border-tax requests per assigned agent. Well-formed predicate (the
-  // status OR is parenthesised) so it isn't subject to AND/OR precedence. Own ranking/agent list;
-  // 'agent_total_cancelled' is kept separate from the Border Tax count so more service columns can
-  // be summed into it later without a render change.
-  let cancelRows = [];
-  try {
-    cancelRows = await query(
-      'SELECT assignedPartnerName AS name, COUNT(*) AS cnt ' +
-      'FROM `bwi-cabswalle.production.borderTaxRequests` ' +
-      "WHERE status IN ('refunded', 'cancelled') AND assignedPartnerName IS NOT NULL " +
-      'GROUP BY assignedPartnerName ORDER BY cnt DESC'
-    );
-  } catch (e) {
-    console.error(`  suvidha_agents — cancellation query failed: ${e.message}`);
+  // --- Cancellations (all-time) — Border Tax + Challan ---
+  // Refunded or cancelled requests per assigned agent, from the raw request tables (cwPartners has
+  // no cancelled dimension). Each source uses a well-formed predicate (the status OR is
+  // parenthesised, so it isn't subject to AND/OR precedence). Sources are merged per agent and
+  // ranked once by the combined total; 'agent_total_cancelled' sums every service column so more
+  // sources can be added later without a render change.
+  // Each source carries its own WHERE fragment (`assignedPartnerName IS NOT NULL` is added below).
+  // Border Tax counts every refunded/cancelled row. Challan uses production.challanRequestsRaw and
+  // excludes the ₹121 challan-check fee and sub-₹100 rows so only actual challan *payment*
+  // cancellations are counted (not challan checks).
+  const CANCEL_SOURCES = [
+    {
+      table: 'production.borderTaxRequests',
+      key: 'agent_border_tax_cancelled',
+      where: "status IN ('refunded', 'cancelled')",
+    },
+    {
+      table: 'production.challanRequestsRaw',
+      key: 'agent_challan_cancelled',
+      where: "amountTotalAmount != 121 AND amountTotalAmount > 99 AND status IN ('refunded', 'cancelled')",
+    },
+  ];
+  const cancelAgents = {}; // name -> { name, counts: { <metricKey>: n }, total }
+  for (const src of CANCEL_SOURCES) {
+    let rows = [];
+    try {
+      rows = await query(
+        'SELECT assignedPartnerName AS name, COUNT(*) AS cnt ' +
+        `FROM \`bwi-cabswalle.${src.table}\` ` +
+        `WHERE ${src.where} AND assignedPartnerName IS NOT NULL ` +
+        'GROUP BY assignedPartnerName'
+      );
+    } catch (e) {
+      console.error(`  suvidha_agents — ${src.table} cancellation query failed: ${e.message}`);
+    }
+    for (const r of rows) {
+      const v = Number(r.cnt || 0);
+      if (v <= 0) continue;
+      const name = r.name || '(unnamed)';
+      if (!cancelAgents[name]) cancelAgents[name] = { name, counts: {}, total: 0 };
+      cancelAgents[name].counts[src.key] = v;
+      cancelAgents[name].total += v;
+    }
   }
 
-  cancelRows
-    .map((r) => ({ name: r.name || '(unnamed)', borderTax: Number(r.cnt || 0) }))
-    .filter((a) => a.borderTax > 0)
-    .sort((a, b) => b.borderTax - a.borderTax || a.name.localeCompare(b.name))
+  Object.values(cancelAgents)
+    .filter((a) => a.total > 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
     .forEach((agent, index) => {
       const rank = index + 1;
       const push = (metricKey, value) => {
@@ -124,8 +153,8 @@ async function build(reportDate) {
           insightText: null,
         });
       };
-      push('agent_border_tax_cancelled', agent.borderTax);
-      push('agent_total_cancelled', agent.borderTax); // Total = Border Tax until more services land
+      for (const src of CANCEL_SOURCES) push(src.key, agent.counts[src.key] || 0);
+      push('agent_total_cancelled', agent.total);
     });
 
   return { metrics, series: [] };

@@ -43,6 +43,7 @@ const REPORTS = [
   require('./guaranteed-trips'),
   require('./guaranteed-booking-routes'),
   require('./club-analytics'),
+  require('./challan-analytics'),
   require('./app-usage'),
   require('./support-tickets'),
 ];

@@ -345,7 +345,7 @@ const CHART_SECTIONS = [
 
 async function fetchSuvidhaData(reportDate) {
   // All daily metrics for Suvidha-related reports
-  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "border_tax_requests", "consumption", "value_drivers", "month_progress", "year_progress"];
+  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "border_tax_requests", "challan_analytics", "consumption", "value_drivers", "month_progress", "year_progress"];
   const reportFilter = relevantReports.map((r) => `'${r}'`).join(",");
 
   const metrics = await query(
@@ -524,6 +524,11 @@ function buildDoc(data, reportDate) {
       { text: "Border Tax Requests", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-sec-border-tax-requests", color: INK, fontSize: 10, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Challan Analytics", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-sec-challan-analytics", color: INK, fontSize: 10, bold: true, alignment: "right" },
     ],
     [
       { text: "Agent Performance", color: INK, fontSize: 10, bold: true },
@@ -1120,6 +1125,162 @@ function buildDoc(data, reportDate) {
     });
   }
 
+  // --- Challan Analytics ---
+  // Sourced from businessDataset.SubChallanRequests via reporting.v_challan_requests_daily.
+  // Four sub-blocks: request funnel (by subStatus), type distribution, settlement analytics
+  // (all-time, with the Cabswale/Challanwala service-charge split), and total challan amount
+  // collected (Completed challans only). All windowed blocks are bucketed by IST created-day.
+  const challanMetrics = metrics.filter((m) => m.reportName === "challan_analytics");
+  {
+    content.push({
+      table: {
+        widths: ["*"], body: [[{
+          id: "pb-sec-challan-analytics",
+          text: "CHALLAN ANALYTICS", color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: SUVIDHA_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+        }]],
+      },
+      layout: "noBorders",
+      id: "pb-band-challan-analytics",
+      margin: [0, 0, 0, 8],
+    });
+
+    const cVal = (key) => {
+      const m = challanMetrics.find((x) => x.metricKey === key);
+      return m ? Number(m.value) || 0 : 0;
+    };
+
+    // Shared 3-window table: LABEL | PREV DAY | THIS WEEK | THIS MONTH (integer counts).
+    const win3Hdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+    const win3Num = (v) => ({ text: num(v), fontSize: 10, bold: true, color: INK, alignment: "right", margin: [0, 2, 0, 2] });
+    const win3Layout = {
+      hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+      vLineWidth: () => 0,
+      hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+      paddingLeft: (i) => (i === 0 ? 0 : 10), paddingRight: () => 0, paddingTop: () => 3, paddingBottom: () => 3,
+    };
+
+    // 1) Challan Request Funnel
+    content.push(blockHeader("Challan Request Funnel", "Requests by current stage — bucketed by created date", SUVIDHA_ACCENT));
+    const FUNNEL_ROWS = [
+      { key: "pending", label: "Pending" },
+      { key: "processing", label: "Processing" },
+      { key: "completed", label: "Completed" },
+      { key: "cancelled_refunded", label: "Cancelled / Refunded" },
+    ];
+    content.push({
+      table: {
+        widths: ["*", "auto", "auto", "auto"],
+        body: [
+          [win3Hdr("STAGE", "left"), win3Hdr("PREV DAY", "right"), win3Hdr("THIS WEEK", "right"), win3Hdr("THIS MONTH", "right")],
+          ...FUNNEL_ROWS.map((r) => [
+            { text: r.label, fontSize: 9, color: INK, margin: [0, 2, 0, 2] },
+            win3Num(cVal(`${r.key}_prev`)), win3Num(cVal(`${r.key}_week`)), win3Num(cVal(`${r.key}_month`)),
+          ]),
+        ],
+      },
+      layout: win3Layout,
+      margin: [12, 4, 0, 12],
+    });
+
+    // 2) Challan Type Distribution (dynamic rows — one per challan type)
+    content.push(blockHeader("Challan Type Distribution", "Challans grouped by type — bucketed by created date", SUVIDHA_ACCENT));
+    const typeGroups = {}; // rank -> { label, prev, week, month }
+    challanMetrics
+      .filter((m) => /^challan_type_\d+_(prev|week|month)$/.test(m.metricKey))
+      .forEach((m) => {
+        const [, rank, tf] = m.metricKey.match(/^challan_type_(\d+)_(prev|week|month)$/);
+        const g = typeGroups[rank] || (typeGroups[rank] = { label: m.metricLabel, prev: 0, week: 0, month: 0 });
+        g[tf] = Number(m.value) || 0;
+      });
+    const typeRows = Object.keys(typeGroups).sort((a, b) => Number(a) - Number(b)).map((k) => typeGroups[k]);
+    if (typeRows.length) {
+      content.push({
+        table: {
+          widths: ["*", "auto", "auto", "auto"],
+          body: [
+            [win3Hdr("TYPE", "left"), win3Hdr("PREV DAY", "right"), win3Hdr("THIS WEEK", "right"), win3Hdr("THIS MONTH", "right")],
+            ...typeRows.map((r) => [
+              { text: r.label, fontSize: 9, color: INK, margin: [0, 2, 0, 2] },
+              win3Num(r.prev), win3Num(r.week), win3Num(r.month),
+            ]),
+          ],
+        },
+        layout: win3Layout,
+        margin: [12, 4, 0, 12],
+      });
+    } else {
+      content.push({ text: "No challan type data yet.", italics: true, fontSize: 9, color: MUTED, margin: [12, 4, 0, 12] });
+    }
+
+    // 3) Settlement Analytics (all-time) — count + service-charge split per settlement party
+    content.push(blockHeader("Settlement Analytics", "Challans by settlement party with service-charge split — all-time", SUVIDHA_ACCENT));
+    const settleGroups = {}; // rank -> { label, count, cabswale_sc, challanwala_sc, total_sc }
+    challanMetrics
+      .filter((m) => /^challan_settle_\d+_(count|cabswale_sc|challanwala_sc|total_sc)$/.test(m.metricKey))
+      .forEach((m) => {
+        const [, rank, field] = m.metricKey.match(/^challan_settle_(\d+)_(count|cabswale_sc|challanwala_sc|total_sc)$/);
+        const g = settleGroups[rank] || (settleGroups[rank] = { label: m.metricLabel });
+        g[field] = Number(m.value) || 0;
+      });
+    const settleRows = Object.keys(settleGroups).sort((a, b) => Number(a) - Number(b)).map((k) => settleGroups[k]);
+    if (settleRows.length) {
+      const scHdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+      const scMoney = (v) => ({ text: "₹" + num(v), fontSize: 10, bold: true, color: INK, alignment: "right", margin: [0, 2, 0, 2] });
+      content.push({
+        table: {
+          widths: ["*", "auto", "auto", "auto", "auto"],
+          body: [
+            [scHdr("SETTLEMENT BY", "left"), scHdr("CHALLANS", "right"), scHdr("CABSWALE SC", "right"), scHdr("CHALLANWALA SC", "right"), scHdr("TOTAL SC", "right")],
+            ...settleRows.map((r) => [
+              { text: r.label, fontSize: 9, color: INK, margin: [0, 2, 0, 2] },
+              { text: num(r.count || 0), fontSize: 10, bold: true, color: INK, alignment: "right", margin: [0, 2, 0, 2] },
+              scMoney(r.cabswale_sc || 0),
+              scMoney(r.challanwala_sc || 0),
+              scMoney(r.total_sc || 0),
+            ]),
+          ],
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : i > 1 ? 0.5 : 0),
+          vLineWidth: () => 0,
+          hLineColor: (i) => (i === 1 ? SUVIDHA_ACCENT : "#e5e7eb"),
+          paddingLeft: (i) => (i === 0 ? 0 : 10), paddingRight: () => 0, paddingTop: () => 3, paddingBottom: () => 3,
+        },
+        margin: [12, 4, 0, 6],
+      });
+      content.push({
+        text: [
+          { text: "Service charge rule.  ", bold: true, color: INK },
+          "When a challan is settled by ", { text: "Cabswale", bold: true, color: INK },
+          ", the Challanwala service charge is 0. When settled by ", { text: "Challanwala", bold: true, color: INK },
+          ", both the Cabswale and Challanwala service charges apply; ",
+          { text: "TOTAL SC", bold: true, color: INK }, " is their sum.",
+        ],
+        fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 1, 0, 12],
+      });
+    } else {
+      content.push({ text: "No settlement data yet.", italics: true, fontSize: 9, color: MUTED, margin: [12, 4, 0, 12] });
+    }
+
+    // 4) Total Challan Amount Collected (Completed challans only)
+    content.push(blockHeader("Total Challan Amount Collected", "Sum of challan amount for Completed challans only", SUVIDHA_ACCENT));
+    const amtKpi = (l, v) => ({
+      width: "*", stack: [
+        { text: l, fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+        { text: "₹" + num(v), fontSize: 14, bold: true, color: INK, margin: [0, 1, 0, 0] },
+      ],
+    });
+    content.push({
+      columns: [
+        amtKpi("PREV DAY", cVal("challan_amount_prev")),
+        amtKpi("THIS WEEK", cVal("challan_amount_week")),
+        amtKpi("THIS MONTH", cVal("challan_amount_month")),
+      ],
+      columnGap: 16, margin: [14, 4, 0, 8],
+    });
+  }
+
   // --- Agent Performance ---
   // Sourced from businessDataset.cwPartners: per-agent cumulative COMPLETED-request counts by
   // service. One numeric column per service plus a Total, ranked by Total (desc). Rank is carried
@@ -1240,6 +1401,7 @@ function buildDoc(data, reportDate) {
   const cancelPresentKeys = new Set(cancelledMetrics.map((m) => m.metricKey));
   const CANCEL_COLS = [
     { key: "agent_border_tax_cancelled", label: "BORDER TAX" },
+    { key: "agent_challan_cancelled", label: "CHALLAN" },
   ].filter((c) => cancelPresentKeys.has(c.key)).concat([{ key: "agent_total_cancelled", label: "TOTAL", bold: true }]);
   const sortedCancelAgents = buildAgentMap(cancelledMetrics);
 
@@ -1294,7 +1456,7 @@ function buildDoc(data, reportDate) {
     });
   } else {
     content.push({
-      text: "No cancellation data yet — refunded / cancelled border-tax requests will appear here.",
+      text: "No cancellation data yet — refunded / cancelled border-tax and challan requests will appear here.",
       italics: true, fontSize: 9, color: MUTED, margin: [12, 10, 0, 15],
     });
   }
@@ -1302,13 +1464,15 @@ function buildDoc(data, reportDate) {
   content.push({
     text: [
       { text: "Cancellation Summary.  ", bold: true, color: INK },
-      "Per-agent count of border-tax requests with status ",
+      "Per-agent count of requests with status ",
       { text: "refunded", bold: true, color: INK },
       " or ",
       { text: "cancelled", bold: true, color: INK },
       " (all-time), sourced from ",
       { text: "production.borderTaxRequests", bold: true, color: INK },
-      ". Additional services (challan, state tax, …) will be added as their sources are wired in; the ",
+      " (Border Tax) and ",
+      { text: "production.challanRequestsRaw", bold: true, color: INK },
+      " (Challan — payments only). Additional services (state tax, …) will be added as their sources are wired in; the ",
       { text: "TOTAL", bold: true, color: INK },
       " column sums all services and sets the ranking.",
     ],
