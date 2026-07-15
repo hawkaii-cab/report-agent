@@ -1,0 +1,373 @@
+# Daily Business Report — Number Logic (Source of Truth)
+
+> **⚠ Keep this file in sync.** Every time the logic behind any number changes (a SQL view, a filter, a formula, a new/removed metric), update the matching section here **in the same change**. See `CLAUDE.md` → "Logic documentation".
+>
+> This file documents, for **every number in the daily business report PDF** (`reports/run.js` → `service/render.js`): which BigQuery table it comes from, exactly which conditions are applied, and the formula. Suvidha-family sections are summarised here — full detail lives in `SUVIDHA_LOGIC.md`.
+
+Sections below follow the PDF page order (`service/render.js` → `SECTIONS`).
+
+---
+
+## How to read this file — shared conventions
+
+| Convention | Meaning |
+|---|---|
+| **IST day** | All day-bucketing is `DATE(<timestamp>, 'Asia/Kolkata')` — never UTC. |
+| **% change** | `((today − prior) / prior) × 100`. Blank if prior day was 0 or missing. Prior is **recomputed** for `reportDate − 1` from source unless noted. |
+| **GST removal** | Revenue numbers are net of 18% GST (`÷ 1.18`). Collection numbers are always gross. |
+| **Collection vs Revenue vs Consumption** | Collection = gross money in (driver payments). Revenue = cabswale's net take. Consumption = money OUT of driver wallets. Wallet top-up = money INTO wallets. |
+| **Test drivers** | Wallet-based numbers exclude drivers in `businessDataset.TestingDriverId`. Payments/trips/request tables do **not**. |
+| **Trend charts** | 7 daily points (reportDate−6 → reportDate). Dashed tail = 1-day `AI.FORECAST` projection (§26). |
+| **Rank in priorValue** | In leaderboard-style sections (routes, guaranteed trips, app usage, support ticket categories, club/challan), `priorValue` stores the **display rank**, not a prior value — no % change there. In the routes section `pctDelta` stores **% share of the day's total**. |
+
+---
+
+## 1. Drivers Benefited (`reports/value-drivers.js` → `value_drivers`)
+
+How many distinct drivers/customers got value that day. View: `reporting.v_value_provided_daily`.
+
+| Number | Source | Logic |
+|---|---|---|
+| **Driver Value** (`total_unique_drivers`) | `businessDataset.B2bCalls` + 7 Suvidha request tables + `businessDataset.TripsConfirmed` | `COUNT(DISTINCT driverId)` across ALL three streams for the day — globally deduped, so it is **less than the sum of the parts**. |
+| **B2C Value** (`b2c_drivers_count`) | `businessDataset.TripsConfirmed` | `COUNT(DISTINCT partnerId)` — drivers who paid a booking-confirmation fee that day. |
+| **B2B Value** (`b2b_drivers_count`) | `businessDataset.B2bCalls` | `COUNT(DISTINCT senderId)` per day of `createdAt` — but a day only counts if it had **more than 3 calls total** (`HAVING COUNT(senderId) > 3`, else 0). |
+| **Suvidha Value** (`unique_suvidha_drivers`) | 7 Suvidha tables (`SuvidhaBorderTax`, `SuvidhaStateTaxCheck`, `SuvidhaStateTax`, `SuvidhaRcMobileUpdate`, `SuvidhaPuc`, `SuvidhaChallanCheck`, `SuvidhaChallanRequests`) | `COUNT(DISTINCT driverId)` on `createdAt` day (no completion filter). |
+| **Value Customers (Phone Exchanged)** (`unique_customers`) | `businessDataset.TripsConfirmed` | `COUNT(DISTINCT phoneNo)` — customers whose number was exchanged. |
+| **Repeat (30d / 90d / Lifetime)** (`suvidha_repeat_drivers_*`) | 7 Suvidha tables | Of drivers active on the day, those with any earlier Suvidha request in the window `day−N … day−1` (window **excludes** the day itself). |
+
+---
+
+## 2. Collection (`reports/collection.js` → `collection`)
+
+Gross money in. View: `reporting.v_collection_daily` = all of `businessDataset.Payments` (every category, `SUM(amount)` per `createdAt` IST day) + a Wallet branch used only for suvidhaTax info.
+
+| Number | Logic |
+|---|---|
+| **Total Collection** (`total_collection`) | `SUM(amount)` over ALL Payments categories for the day. |
+| **Subscription Collection** (`subscription_collection`) | `category = 'subscription'`. |
+| **Wallet Collection** (`wallet_collection`) | `category = 'wallet'` — wallet top-ups paid through the payment gateway. |
+| **Suvidha Collection (Direct)** (`suvidha_collected`) | `category = 'suvidha'` — gross, tax included. |
+| **Suvidha Tax Amount** (`suvidha_tax`) | From `v_suvidha_daily` instead: `SUM(SuvidhaTax)` of **completed** requests (see SUVIDHA_LOGIC §1.3) — informational sub-line, not a stack component. |
+
+**Check:** Total = subscription + wallet + suvidha + any other Payments categories.
+
+---
+
+## 3. Revenue (`reports/revenue.js` → `revenue`)
+
+Cabswale's net take, four streams joined per day (base = `v_subscription_daily`).
+
+| Number | Source | Logic |
+|---|---|---|
+| **Subscription Revenue** (`rev_subscription_revenue`) | `businessDataset.Payments` `category='subscription'` | `SUM(amount) ÷ 1.18` |
+| **Booking Revenue** (`rev_booking_revenue`) | `businessDataset.TripsConfirmed` | `SUM(amount) ÷ 1.18` |
+| **Suvidha Revenue** (`rev_suvidha_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` — already net inside the view (see SUVIDHA_LOGIC §1.1, incl. the special challan formula). |
+| **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`) | `businessDataset.guaranteedTrips` | `SUM(advanceAmount)` where `status = 'completed'`, by `createdAt` day, `÷ 1.18`. |
+| **Total Revenue** (`total_revenue`) | — | exact sum of the four above. |
+
+⚠ The join is LEFT-joined off `v_subscription_daily` — a day with zero subscription payments would drop that day's row entirely.
+
+---
+
+## 4. Profit (`reports/profit.js` → `profit`)
+
+View: `reporting.v_profit_daily`.
+
+| Number | Logic |
+|---|---|
+| **Total Revenue** (`profit_revenue`) | `subscription÷1.18 + booking÷1.18 + suvidha net_revenue (no extra ÷) + guaranteed completed advance÷1.18` — same streams as §3. |
+| **Total Expense** (`profit_total_expense`) | marketing `total_expense` (§12) + `total_tech_expense` (§13) + `total_other_expense` (§14). |
+| **Total Profit** (`total_profit`) | Revenue − Expense (exact). |
+
+⚠ Because all three expense feeds are **monthly-averaged/spread** (see §12–14), profit for every day of a month changes retroactively as expense rows land.
+
+---
+
+## 5. Consumption / Wallet (`reports/consumption.js` → `consumption`)
+
+Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by `createdAt` IST day. Netting rule: `type='debit'` counts **+**, `type='credit' AND refund=true` counts **−** (view `v_consumption_daily`).
+
+| Number | Condition |
+|---|---|
+| **Wallet Consumption** (`wallet_consumption`) | `category IN ('booking','suvidha','others')` — money OUT. `walletTopUp` **explicitly excluded**. |
+| **Wallet Recharge** (`wallet_topup`) | `category='walletTopUp' AND type='credit'` (view `v_wallet_topup_daily`; credits only, no refund netting). |
+| **Booking / Suvidha / Other** (`booking_consumption`, `suvidha_consumption`, `others_consumption`) | per-category splits of Wallet Consumption. |
+| **Hold Amount (Guaranteed Trips)** (`guaranteed_hold_amount`) | from `businessDataset.guaranteedTrips`: `SUM(advanceAmount)` where `status IN ('driverAssigned','driverAssigningManually','tripLocked','started')`, by `createdAt` day. **Not** part of Wallet Consumption. |
+| **Border Tax / State Tax Check / Challan Check Wallet** (`suvidha_*_wallet`) | `v_suvidha_wallet_daily` subcategory splits — see SUVIDHA_LOGIC §3. |
+
+**Check:** Wallet Consumption = Booking + Suvidha + Other.
+
+---
+
+## 6. Driver Wallet Balance (`reports/driver-wallet-balance.js` → `driver_wallet_balance`)
+
+| Number | Logic |
+|---|---|
+| **Driver Wallet Balance** (`driver_wallet_balance`) | `SUM(balance)` over `businessDataset.currentDriverBalance`, snapshotted into `reporting.t_current_driver_balance_daily` by a MERGE in `reports/run.js` at rollup time (one row per day, keyed `syncedAt`). |
+
+⚠ The snapshot reads the **live** balance table at run time — re-running an old `REPORT_DATE` overwrites that day's row with **today's** total. Days with no row are skipped in the chart (not drawn as 0).
+
+---
+
+## 7. Driver LTV (`reports/driver-ltv.js` → `driver_ltv`)
+
+View: `reporting.v_driver_ltv_daily`. Revenue events (all pre-GST):
+
+- `businessDataset.Payments` `category='subscription'` → `amount ÷ 1.18` (by `createdAt`)
+- 6 Suvidha tables `completedAt IS NOT NULL` → `serviceCharge ÷ 1.18`, except `SuvidhaChallanRequests` → the special challan formula (by `completedAt`)
+- `businessDataset.TripsConfirmed` → `amount ÷ 1.18`, driver = `partnerId`
+
+Only rows with `driverId IS NOT NULL AND revenue > 0` count. **Guaranteed-trips revenue is NOT included** (unlike §3).
+
+| Number | Logic |
+|---|---|
+| **Driver LTV** (`driver_ltv`) | cumulative revenue up to the day ÷ cumulative paying drivers (each driver enters the cohort once, on their first positive-revenue day). |
+
+---
+
+## 8. Daily ARPU (`reports/daily-arpu.js` → `daily_arpu`)
+
+Same view & streams as §7.
+
+| Number | Logic |
+|---|---|
+| **Daily ARPU** (`daily_arpu`) | that day's revenue ÷ that day's distinct paying drivers. |
+| **Daily Revenue** (`daily_arpu_revenue`) | `SUM(revenue)` of the day's positive events. |
+| **Daily Paying Drivers** (`daily_arpu_drivers`) | `COUNT(DISTINCT driverId)` with revenue > 0 that day. |
+
+---
+
+## 9. Subscription (`reports/subscription.js` → `subscription`)
+
+View: `reporting.v_subscription_daily` ← `businessDataset.Payments WHERE category='subscription'`, by `createdAt` IST day. "First day" per driver = their earliest-ever subscription payment day.
+
+| Number | Logic |
+|---|---|
+| **Subscription Revenue** (`subscription_revenue`) | `SUM(amount) ÷ 1.18`. |
+| **New User Subscription Revenue** (`new_user_subscription`) | payments made on the driver's first-ever day ÷ 1.18. |
+| **Old User Subscription Revenue** (`old_user_subscription`) | payments after the first day ÷ 1.18. **New + Old = Total, exact.** |
+| **Active Membership** (`active_membership`) | View `v_membership_daily`: from **2026-05-28** = the frozen midnight snapshot `businessDataset.DriverDailySnapshot.activeMemberships` (count of `production.drivers WHERE membershipActive`). Before that = reconstruction: distinct drivers with a **paid, non-trial** membership period covering the day (`DriversMembershipHistory` ∪ current period in `production.drivers`, period-overlap `start ≤ day ≤ end`). |
+
+Series only: `subscription_count` = raw payment count per day (no metric row).
+
+---
+
+## 10. Booking (`reports/booking.js` → `booking`)
+
+View: `reporting.v_booking_daily` ← **`businessDataset.TripsConfirmed`** (a row = a phone-number exchange), no filters, by `createdAt` IST day.
+
+| Number | Logic |
+|---|---|
+| **Booking Revenue** (`booking_revenue`) | `SUM(amount) ÷ 1.18`. |
+| **Trips with Phone Exchange** (`trips_phone_exchange`) | `COUNT(DISTINCT tripId)` per day. |
+
+---
+
+## 11. Suvidha sections (`suvidha`, `suvidha_per_service`, `suvidha_agents`, `border_tax_requests`, `challan_analytics`)
+
+Full detail in **`SUVIDHA_LOGIC.md`**. One-line summaries:
+
+- **Suvidha Revenue** — net service-charge revenue of completed requests from 6 request tables; challan payments use `serviceCharge + 2%·amount + 18%·serviceCharge`, everything else `serviceCharge ÷ 1.18`.
+- **Per-service** — same, split by service (border tax, PUC, state tax, state tax check, challan requests, challan check).
+- **Agents** — all-time completed counters from `businessDataset.cwPartners` + cancelled counts from raw request tables (₹121/sub-₹100 rows excluded for challan).
+- **Border tax** — completed requests on the day classified credit / member / non-member; manual (`processType` null or 'manual') vs auto ('auto') over day/WTD/MTD; all-time external requests per team.
+- **Challan analytics** — `businessDataset.SubChallanRequests` by **creation** date: funnel on current subStatus, completed challan amount, Virtual/Physical/Online distribution, all-time settlement economics (Cabswale vs Challanwala service charges).
+
+---
+
+## 12. Marketing Expenses (`reports/expense.js` → `expenses`)
+
+View: `reporting.v_expense_daily` ← **`expenses.marketingExpense`** (sheet-backed; columns Date, Google_Ads, Influencer).
+
+**The daily number is NOT that day's spend** — it is the month-to-date total ÷ day-of-month (smoothed). Every day of a month changes retroactively as new spend rows land.
+
+| Number | Logic |
+|---|---|
+| **Google Ads** (`google_ads`) | MTD `SUM(Google_Ads)` ÷ day-of-month. |
+| **Influencer** (`influencer`) | MTD `SUM(Influencer)` ÷ day-of-month. |
+| **Total Marketing Expense** (`total_expense`) | Google Ads + Influencer (of the smoothed values). |
+
+---
+
+## 13. Tech Expenses (`reports/tech-expense.js` → `tech_expenses`)
+
+View: `reporting.v_tech_expense_daily` ← **`expenses.techExp`**. Three averaging rules:
+
+| Rule | Vendors | Formula |
+|---|---|---|
+| **A — usage-billed**: MTD running sum ÷ day-of-month | `google_cloud`, `customer_interakt`, `partner_interakt`, `otp_less`, `cashfree` | like §12 |
+| **B — flat monthly**: whole-month total ÷ days-in-month | `invincible`, `digital_ocean`, `claude`, `chatgpt`, `slack`, `gemini`, `whatsapp_tool`, `legality`, `godaddy`, `hiring_portals`, `canva`, `kalakar_io` | constant per day within the month |
+| **C — annual amortisation** | `superfone` | trailing-365-day `SUM(Superfone)` ÷ 365 |
+
+- **Total Tech Expense** (`total_tech_expense`) = sum of all vendor daily values.
+- A vendor row appears in the PDF only if today's or yesterday's value ≠ 0 (zero vendors are hidden).
+
+---
+
+## 14. Other Expenses (`reports/other-expense.js` → `other_expenses`)
+
+View: `reporting.v_other_expense_daily`. Monthly totals spread **evenly** over all days of their month (`month total ÷ days in month` — constant per day):
+
+| Number | Source table | Column(s) |
+|---|---|---|
+| **Accounting** (`accounting`) | `expenses.complaincesAndAccounts` (month text like "April 26") | `Accounting` |
+| **Legal** (`legal`) | same | `Legal` |
+| **Office Rents** (`office_rent`) | `expenses.infra` | Gurgaon + Saharanpur rent |
+| **Office Expenses** (`office_expenses`) | same | Gurgaon + Saharanpur expenses |
+| **Tax Vendor** (`tax_vendor`) | `expenses.3rdPartyPayments` (by `Date_` month) | `Tax_Vendor` |
+| **Total Other Expense** (`total_other_expense`) | — | sum of the five. |
+
+Trademark column is always NULL → excluded. Months with unparseable text are dropped.
+
+---
+
+## 15. Users (`reports/users.js` → `users`)
+
+| Number | Source | Logic |
+|---|---|---|
+| **Onboarded Users** (`onboarded_users`) | `businessDataset.drivers` via `v_users_daily` | `COUNT(*)` where `onboardedAt IS NOT NULL`, by `onboardedAt` IST day. |
+| **Premium Users** (`premium_users`) | `businessDataset.DriverDailySnapshot` | the frozen midnight `premiumDrivers` count for the day (true per-day history — never drifts). Chart series key is `premium_users_daily`. |
+
+---
+
+## 16. Active Users (`reports/active-users.js` → `active_users`)
+
+Source: **`businessDataset.DriverDailySnapshot`** — the only sanctioned per-day activity source (`drivers.lastAccess` is a moving max; the snapshot freezes windowed counts at midnight; `production.driverDailyStats` is retired).
+
+| Number | Snapshot column | Meaning |
+|---|---|---|
+| **Daily Active Users** (`active_users_daily`) | `activeToday` | drivers whose lastAccess fell on that IST day |
+| **Active Users (7 days)** (`active_users_7d`) | `activeUsers7d` | trailing-7-day window as of that midnight |
+| **Active Users (30 days)** (`active_users_30d`) | `activeUsers30d` | trailing-30-day window |
+
+---
+
+## 17. Trips (`reports/trips.js` → `trips`)
+
+View: `reporting.v_trips_daily` ← **`businessDataset.Trips`** (deduped by `tripId`; a trip belongs to the IST day of its **earliest** row) + **`businessDataset.TripsConfirmed`** (deduped by `tripId`, day of first confirmation).
+
+| Number | Condition |
+|---|---|
+| **Trips Created** (`trips_created`) | `COUNT(DISTINCT tripId)` per day |
+| **Connected Trips** (`connected_trips`) | max `Connected_Call_Count` > 0 |
+| **Tried Trips** (`tried_trips`) | connected = 0 AND customer-triggered call count > 0 |
+| **Missed Trips** (`missed_trips`) | connected = 0 AND triggered = 0 |
+| **One-Way / Round Trips** (`one_way_trips` / `round_trips`) | earliest non-null `tripType` = 'one-way' / 'round-trip' (NULL type trips counted in Created but neither split) |
+| **Trips Confirmed** (`trips_confirmed`) | distinct confirmed tripIds that day |
+| **Lead Cost** (`lead_cost`) | MTD-averaged Google Ads (§12) ÷ Trips Created (0 if no trips) |
+| **Trip Cost** (`trip_cost`) | MTD-averaged Google Ads ÷ Trips Confirmed (0 if none) |
+
+**Check:** Connected + Tried + Missed = Created.
+
+---
+
+## 18. Routes (`reports/routes.js` → `routes`)
+
+Top-25 leaderboards for the day; label = route, value = count, `priorValue` = rank, `pctDelta` = **% share of the day's total**.
+
+| Block | Source | Logic |
+|---|---|---|
+| **Customer routes** (`customer_route_1..25`) | `businessDataset.Trips` via `v_customer_routes_daily` | `COUNT(*)` per `LOWER(TRIM(pickup))-LOWER(TRIM(drop))` per `createdAt` day; needs both cities non-NULL; **no tripId dedup**. |
+| **Driver routes** (`driver_route_1..25`) | `businessDataset.DriverRoutesCurrent` via `v_driver_routes` | `COUNT(DISTINCT driverId)` per route, day = **`lastUpdatedAt`** (a route counts only on the day it was last touched — current-state table, historical days drift). |
+
+---
+
+## 19. Payment (Plan) Distribution (`reports/payment-distribution.js` → `payment_distribution`)
+
+Source: `businessDataset.Payments WHERE category='subscription'` via `v_payment_distribution_daily`. Plans classified by **exact payment amount** (anything else counts in no bucket):
+
+| Plan | Amount(s) |
+|---|---|
+| 1 Month (`1_month_plan`) | ₹549 |
+| 3 Month (`3_month_plan`) | ₹749 or ₹999 |
+| 6 Month (`6_month_plan`) | ₹1299 |
+| Yearly (`yearly_plan`) | ₹2099 |
+
+Two windows: **current month-to-date** and **financial-year-to-date** (FY starts 1 April). Counts of payments, no % changes.
+
+---
+
+## 20. State-wise Payment Distribution (`reports/state-wise-payment-distribution.js` → `state_wise_payment_distribution`)
+
+State = the text **after the first comma** of `businessDataset.drivers.city` (rows with empty city dropped). Window = financial-year-to-date, ⚠ anchored to **CURRENT_DATE at run time**, not `REPORT_DATE`.
+
+| Column | Source | Logic |
+|---|---|---|
+| `count_plans` | `businessDataset.Payments` `category='subscription'` | payment rows per state, FYTD |
+| `count_suvidha` | `businessDataset.Wallet` `category='suvidha'` (ALL rows, credits included) + `businessDataset.Payments` `category='suvidha'` | transaction rows per state (no dedup) |
+| `count_booking` | `businessDataset.Wallet` `category='booking' AND type='debit'` | debit rows per state |
+
+One state = 3 metric rows; label carries the state name.
+
+---
+
+## 21. Guaranteed Trips (`reports/guaranteed-trips.js` → `guaranteed_trips`)
+
+Source: **`businessDataset.guaranteedTrips`**, always `isTest IS NOT TRUE`, bucketed by `createdAt` IST day. `priorValue` = display rank; no % changes.
+
+**Trips data (bookings created on the report day, split by start date):**
+
+| Number | Condition |
+|---|---|
+| Total Trip Created | `COUNT(*)` |
+| Today Trips | `startDate` day = created day |
+| Tomorrow Trips | `startDate` = created day + 1 |
+| Future Trips | `startDate` > created day + 1 |
+
+**Bookings bifurcation** — 8 statuses × 3 windows (`_prev` = report day; `_week` = full Mon–Sun week; `_month` = full calendar month; statuses are the row's **current** status, attributed to creation day). `COUNT(DISTINCT tripId)` per: Bookings (all), Pending, Paid, Driver Assigned (⚠ prev-day view also counts `driverAssigningManually`; week/month count only `driverAssigned`), Trip Locked (`tripLocked`), Trip Started (`started`), Trip Completed (`completed`), Cancelled (`cancelled`,`cancelledByDriver`,`cancelledByCustomer`).
+
+---
+
+## 22. Club Analytics (`reports/club-analytics.js` → `club_analytics`)
+
+Source: **`businessDataset.ClubRequests`** by `createdAt` day. Member/non-member split (`partnerDetails_isMember`), status funnel (paymentInitiated → pending → started → completed; cancelled+refunded together), 12h/24h plan split (paid, non-cancelled only), each over prev-day / full week / full month; plus check-in distribution (today / tomorrow / future by `checkInDate`, cancelled excluded). Full detail: `SUVIDHA_LOGIC.md` §8.
+
+---
+
+## 23. Guaranteed Booking Routes (`reports/guaranteed-booking-routes.js` → `guaranteed_booking_routes`)
+
+Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combined`, grouped by `routeId`. Counts bookings excluding `cancelledByCustomer`/`cancelledByDriver` (plain `cancelled` **is** counted; **no isTest filter**). Windows: prev day / this week (Mon-start) / this month — ⚠ all anchored to **CURRENT_DATE at run time**, not `REPORT_DATE`. Top 25 by month count + an "Others" rollup row.
+
+---
+
+## 24. App Usage (`reports/app-usage.js` → `app_usage`)
+
+Source: **`production.driverAppScreenCountEvents`**. `COUNT(DISTINCT driverId)` per feature — unique drivers, not event counts. Windows: prev day / **week-to-date** (Mon → report day) / **month-to-date**.
+
+Features are a **hardcoded screen mapping** (22 entries; unmapped screens are excluded): rahi→raahiDev, customer duties→customerDutyNew, driver duties→driverDuties, Suvidha→toolScreen, challan→challanSuvidhaNew, insurance→insuranceSuvidha, borderTax, stateTax, Fraud Detection→tools_fraud_check_submitted, Room→homeStays, Food→driverFood, Toll→tollAndDistance, NearBy driver→nearbyDriver, nearBy others→showNearByData, find vehicleDetails, jobs, buy sell car→buySellCar, Help Videos→help_video_opened, Supports→supportTicket, community, Connection→connection, Profile→driverDetails.
+
+---
+
+## 25. Support Tickets (`reports/support-tickets.js` → `support_tickets`)
+
+Source: **`production.supportTickets`** — **all-time cumulative** (the query ignores `REPORT_DATE` entirely). Dedup by `ticketId` per category.
+
+- Statuses counted: `open`, `inProgress`, `hold`, `resolved`. Other statuses count in totals but no status column (so the four may not sum to total).
+- Categories merged (hardcoded): border tax/state tax/aitp/puc/rc change→**Tax**; profile/photos/intro video→**Profile**; language→**Language**; challan/suvidha→**Challan**; aadhaar/dl→**KYC / Verification**; social→**Social**; anything else passes through raw.
+- Headlines = sums across categories; breakdown = the five counts per category, ranked by total.
+
+---
+
+## 26. Cross-cutting machinery
+
+### Month / Year progress pages (`month-progress.js`, `year-progress.js`)
+The same money/count definitions as the daily sections, **re-summed over 1st-of-month → report day** (`mtd`) and **1 April (Indian FY) → report day** (`ytd`) directly from the L3 views — true window totals, not sums of daily report rows. `unique_suvidha_drivers` is recomputed as a window-wide distinct (not a sum of daily distincts). Year progress adds `driver_wallet_balance` (point-in-time, §6). No % changes.
+
+### Forecast (`reports/forecast.js`)
+One BigQuery `AI.FORECAST` (TimesFM) call over the union of all headline series — 90 days of history ending the day before the report date, horizon 2, 95% confidence. Point 1 (= report day) gives the "expected range" used to flag out-of-range actuals; point 2 (= next day) is drawn as the dashed projection. Series covered: total_collection, total_revenue, subscription_revenue, booking_revenue, the suvidha revenue/collection set, onboarded_users, premium_users_daily, active_users_daily/7d/30d, total_unique_drivers, unique_customers, wallet_consumption, wallet_topup, active_membership, driver_ltv, daily_arpu, total_expense, total_tech_expense, total_other_expense, total_profit. Per-component/vendor series and leaderboard sections are not forecast.
+
+### WTD/MTD partial chart points (`reports/partials.js`)
+Flow metrics get an in-progress week-to-date and month-to-date point (`kind 'wtd'/'mtd'`) on the weekly/monthly charts, computed as of the report day. Stock/ratio metrics (LTV, ARPU, active users, premium users) get none. ⚠ its revenue composite divides the **whole** sum (suvidha included) by 1.18, unlike `v_profit_daily` where suvidha net_revenue is not re-divided.
+
+---
+
+## Appendix — Known quirks to remember
+
+1. **Monthly-averaged expenses** (§12–14): daily expense and profit numbers for a month change retroactively as expense rows land.
+2. **Run-time anchored views**: state-wise distribution (§20) and guaranteed booking routes (§23) use `CURRENT_DATE`, so re-running an old `REPORT_DATE` gives windows relative to *today*.
+3. **Live-table snapshots**: driver wallet balance (§6) freezes the live total at rollup time — old dates can't be faithfully re-run.
+4. **Current-status funnels** (guaranteed trips, challan, club): counts shift as requests progress, even for past creation dates.
+5. **Window styles differ**: app usage & border-tax manual/auto = **to-date**; guaranteed trips, challan, club = **full week/month**; progress pages = to-date.
+6. **`driver_assigned` mismatch** (§21): prev-day includes `driverAssigningManually`, week/month don't.
+7. **Test-driver exclusion** only on Wallet-based numbers; `isTest` filter missing on guaranteed booking routes.
+8. **Driver LTV excludes guaranteed-trips revenue** while Total Revenue includes it.

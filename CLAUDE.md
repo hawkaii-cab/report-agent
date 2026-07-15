@@ -68,6 +68,10 @@ The four worked examples in git history: `wallet_topup`, `premium_onboarded_dail
 
 Render contract: `render.js` ONLY reads `reporting.ReportMetrics` / `reporting.ReportTimeseries` — never source tables. If a metric or series doesn't show up in the PDF, check those tables first (it means the rollup didn't emit it), not the renderer.
 
+## Logic documentation — keep in sync (MANDATORY)
+
+`SUVIDHA_LOGIC.md` and `BUSINESS_REPORT_LOGIC.md` (repo root) document, for every number in the Suvidha and daily business reports: the source BigQuery table, the exact filter conditions, and the formula. **Whenever you change any metric's logic — a SQL view, a report module's query/filter/formula, a new metric, a removed metric, a renamed category — update the matching section of these .md files in the SAME change.** They are the human-readable source of truth for "where does this number come from"; a stale entry is worse than none.
+
 ## Domain model (do not confuse)
 
 - **Collection** = gross money in (driver-side payments).
