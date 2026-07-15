@@ -20,6 +20,7 @@ const DATE_HEADER = process.env.GCP_SHEET_DATE_HEADER || "Date_";
 const COST_HEADER = process.env.GCP_SHEET_COST_HEADER || "Google cloud";
 const LOOKBACK_DAYS = Number(process.env.GCP_SHEET_LOOKBACK_DAYS || 14); // how far back to auto-fill gaps
 const BILLING_TABLE = "`bwi-cabswalle.expenses.gcp_billing_export_resource_v1_01DC54_81ADB0_BEFA8B`";
+const TECH_EXP_TABLE = "`bwi-cabswalle.expenses.techExp`"; // native mirror of the sheet the report reads
 const TZ = "America/Los_Angeles"; // GCP billing console buckets each day in Pacific time
 const KEY_FILE = path.join(__dirname, "..", "partnersdb-service-account.json");
 const NUMBER_FORMAT = { type: "NUMBER", pattern: "#,##0.00" }; // matches the existing column cells
@@ -174,7 +175,35 @@ async function backfillRange(fromISO, toISO) {
   return { written };
 }
 
-module.exports = { syncGcpCostToSheet, backfillRange, gcpNetCost };
+// Mirror the same net-cost figures straight into the native expenses.techExp table — the store the
+// daily report actually reads — so it never lags behind the sheet or the once-a-day sheet->techExp
+// rebuild. Same window and policy as the sheet sync: fill dated rows in [dbY - LOOKBACK + 1 .. dbY]
+// (dbY = day-before-yesterday) whose Google_cloud is still empty; NEVER overwrite an existing value
+// (manual entries / an already-rebuilt cell are preserved); NEVER touch yesterday/today (unsettled).
+// techExp is CREATE OR REPLACE'd from the sheet daily, so writing the identical net figure here keeps
+// both stores consistent — the next rebuild re-affirms the same value. The billing net formula is the
+// exact one gcpNetCost() uses (SUM(cost)+SUM(credits), Pacific-day). Called at the start of the daily
+// rollup (reports/run.js) so the report reads a fresh techExp regardless of the sheet's timing.
+async function syncGcpCostToTechExp() {
+  const dbY = addDays(yesterdayIST(), -1); // today(IST) - 2
+  const floor = addDays(dbY, -(LOOKBACK_DAYS - 1));
+  await query(
+    "MERGE " + TECH_EXP_TABLE + " T " +
+      "USING ( " +
+      "  SELECT DATE(usage_start_time, @tz) AS d, " +
+      "    ROUND(SUM(cost) + IFNULL(SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)), 0), 2) AS net " +
+      "  FROM " + BILLING_TABLE + " " +
+      "  WHERE DATE(usage_start_time, @tz) BETWEEN DATE(@floor) AND DATE(@dbY) " +
+      "  GROUP BY d " +
+      ") S " +
+      "ON T.Date_ = S.d " +
+      "WHEN MATCHED AND T.Google_cloud IS NULL THEN UPDATE SET Google_cloud = S.net",
+    { tz: TZ, floor, dbY }
+  );
+  return { dayBeforeYesterday: dbY, floor };
+}
+
+module.exports = { syncGcpCostToSheet, syncGcpCostToTechExp, backfillRange, gcpNetCost };
 
 if (require.main === module) {
   (async () => {

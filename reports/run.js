@@ -11,6 +11,7 @@ const { query, yesterdayIST, writeReportMetrics, writeReportTimeseries } = requi
 const { generateInsight } = require('./insights');
 const { buildForecast } = require('./forecast');
 const { buildPartials } = require('./partials');
+const { syncGcpCostToTechExp } = require('../service/gcp-sheet');
 
 // Report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
 // Add a module here to add a report section; nothing else changes.
@@ -126,6 +127,19 @@ async function runRollup(reportDate) {
     `, { d: reportDate });
   } catch (err) {
     console.warn("  WARNING: Could not sync driver wallet balance:", err.message);
+  }
+
+  // Backfill Google Cloud cost straight into expenses.techExp (the store the tech-expense report
+  // reads) from the billing export, BEFORE any report builds — so the report never lags behind the
+  // sheet or the once-a-day sheet->techExp rebuild. Fills settled days (up to day-before-yesterday)
+  // whose Google_cloud is still empty; never overwrites. Non-fatal — a billing/permission hiccup
+  // must not fail the rollup. See service/gcp-sheet.js.
+  console.log("  syncing Google Cloud cost into techExp...");
+  try {
+    const g = await syncGcpCostToTechExp();
+    console.log(`  Google Cloud filled into techExp through ${g.dayBeforeYesterday} (from ${g.floor})`);
+  } catch (err) {
+    console.warn("  WARNING: Could not sync Google Cloud cost into techExp:", err.message);
   }
 
   // AI.FORECAST projection + expected-range grounding for every headline series.

@@ -202,6 +202,8 @@ View: `reporting.v_tech_expense_daily` ← **`expenses.techExp`**. Three averagi
 - **Total Tech Expense** (`total_tech_expense`) = sum of all vendor daily values.
 - A vendor row appears in the PDF only if today's or yesterday's value ≠ 0 (zero vendors are hidden).
 
+**Google Cloud freshness (`google_cloud`).** `techExp` is a daily `CREATE OR REPLACE` mirror of the "Expenses" Google Sheet (`expenses.ext_techExpRaw`); the sheet's `Google cloud` column is filled from the GCP billing export by `service/gcp-sheet.js` (`syncGcpCostToSheet`), which runs **after** the rollup. To stop the report reading a stale/empty cell, `reports/run.js` calls `syncGcpCostToTechExp()` at the **start of every daily rollup** (before any report builds): it MERGEs the billing-export net cost — `SUM(cost)+SUM(credits)`, bucketed **Pacific-time**, identical formula to the sheet — straight into `expenses.techExp.Google_cloud` for settled days (up to **day-before-yesterday**; yesterday isn't settled) whose cell is still `NULL`. It **never overwrites** an existing value, so sheet/manual entries win and the next sheet→techExp rebuild reconciles both stores. Note: GCP restates a day for a while, so a freshly-filled empty day can differ slightly from the sheet's earlier snapshot until the rebuild aligns them.
+
 ---
 
 ## 14. Other Expenses (`reports/other-expense.js` → `other_expenses`)
