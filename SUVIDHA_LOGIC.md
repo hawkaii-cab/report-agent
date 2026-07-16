@@ -64,7 +64,7 @@ The view also carries per day+group: `SUM(amount)`, `SUM(SuvidhaTax)` (govt tax)
 Both from `collectionSplit()` in `reports/suvidha.js`, summing two sources for `category='suvidha'`:
 
 1. **`businessDataset.Payments`** — `SUM(suvidhaTax)` → govt part; `SUM(suvidhaServiceCharge)` → revenue part. Bucketed by `createdAt` (IST).
-2. **`businessDataset.Wallet`** — same two columns, netted: debit rows count **+**, refund credit rows count **−**; test drivers excluded; condition `type='debit' OR (type='credit' AND refund=true)`.
+2. **`businessDataset.Wallet`** — same two columns, netted: debit rows count **+**, refund credit rows count **−**; test drivers excluded; condition `type='debit' OR (type='credit' AND refund=true)`. (Wallet **consumption** views drop refunded debits instead — see §Wallet Suvidha Consumption below.)
 
 | Number in PDF | Logic |
 |---|---|
@@ -124,7 +124,11 @@ Same 6 source tables and `completedAt IS NOT NULL` filter as §1.1, but tagged p
 
 ## 3. Suvidha Wallet numbers (`reports/consumption.js` → report `consumption`)
 
-The Suvidha PDF "Wallet" block reads these keys from the consumption report. All from **`businessDataset.Wallet`**, always excluding test drivers (`driverId NOT IN businessDataset.TestingDriverId`), bucketed by `DATE(createdAt, IST)`, and **netted**: `type='debit'` counts +, `type='credit' AND refund=true` counts −.
+The Suvidha PDF "Wallet" block reads these keys from the consumption report. All from **`businessDataset.Wallet`**, always excluding test drivers (`driverId NOT IN businessDataset.TestingDriverId`), bucketed by `DATE(createdAt, IST)`.
+
+**Refund rule — a refunded charge is dropped, never subtracted on a later day.** A refund credit holds the original debit's `walletTxId` in its `referenceId` (exact 1:1 link; `suvidha` is fully linked — 2,999 vs 13). A debit counts only while **no refund points at it**; the refund credit is then ignored. Because refunds are always full-amount, dropping the debit is exact.
+*Why this matters here:* the old rule netted a refund on the day it was **issued**, so a day whose charge happened earlier went negative and pulled the parent below a child — on 2026-07-05 `suvidha_consumption` showed ₹7,233 while **Border Tax alone was ₹7,484**, because `stateTaxRequests` sat at −₹275 (a refund for a 07-04 charge) and `challanRequests` at −₹48. With the fix: Border Tax ₹7,484 + Challan Check ₹120 + PUC ₹72 = **₹7,676** total — no negatives, and the total always ≥ every part.
+*Trade-off (accepted):* a later refund retroactively lowers the original charge's day. *Legacy* refunds with no `referenceId` keep the old same-day netting.
 
 | Number in PDF | View | Condition |
 |---|---|---|

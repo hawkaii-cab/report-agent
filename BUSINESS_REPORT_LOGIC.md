@@ -85,7 +85,12 @@ View: `reporting.v_profit_daily`.
 
 ## 5. Consumption / Wallet (`reports/consumption.js` → `consumption`)
 
-Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by `createdAt` IST day. Netting rule: `type='debit'` counts **+**, `type='credit' AND refund=true` counts **−** (view `v_consumption_daily`).
+Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by `createdAt` IST day (view `v_consumption_daily`).
+
+**Refund rule — a refunded charge is dropped at source, not subtracted later.** A refund credit carries the original debit's `walletTxId` in its `referenceId` (exact 1:1 link). A debit counts only while **no refund points at it**; the refund credit is then ignored, so the pair nets to zero on the day the money was actually spent. Refunds are always full-amount (0 partial of 3,040), so dropping the debit is exact, and it stays correct when one debit is refunded twice.
+*Why:* the old rule subtracted a refund on the day the **refund** was issued, but ~16% of refunds are issued after their charge day — so a day with few debits went negative and dragged its parent total **below one of its own components** (2026-07-05: `suvidha_consumption` read ₹7,233 while its Border Tax part alone was ₹7,484; `stateTaxRequests` showed −₹275 for a refund of a 07-04 charge). Now every day is ≥ 0 and total ≥ each part.
+*Trade-off (accepted):* a refund arriving later retroactively lowers the **original charge's** day, so re-running an old date can differ from the PDF already sent.
+*Legacy / unlinked refunds* (no `referenceId`) fall back to the old same-day netting. `referenceId` is populated for **`suvidha` only** (since Apr 2026; 2,999 linked vs 13 unlinked). **`booking` (0 linked) and `others` (13 of 97) do not carry it**, so `others_consumption` can still go negative until the source populates `referenceId` for those categories.
 
 | Number | Condition |
 |---|---|
