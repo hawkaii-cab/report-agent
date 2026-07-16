@@ -44,7 +44,9 @@ const DIRECT_SELECT =
 // Payments.amount = suvidhaTax + suvidhaServiceCharge per row, so govt + revenue reconciles to
 // Total Collection. NOTE: some legacy Wallet rows carry an amount but no tax/serviceCharge split,
 // so until that data is backfilled the two parts fall slightly short of Total Collection over
-// long ranges — shown as-is by design.
+// long ranges — shown as-is by design. A few Payments rows also carry a bad split that runs the
+// other way (e.g. 2026-07-05 has one stateTaxRequests row with amount 215 but suvidhaTax 858),
+// which pushes govt + revenue ABOVE Total Collection for that day — also source data, shown as-is.
 async function collectionSplit(start, d) {
   const p = { start, d };
   const [pay] = await query(
@@ -53,15 +55,23 @@ async function collectionSplit(start, d) {
     'FROM `bwi-cabswalle.businessDataset.Payments` ' +
     "WHERE category = 'suvidha' AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
     p);
-  const net = (c) => `SUM(CASE WHEN type = 'debit' THEN IFNULL(${c}, 0) ` +
-    `WHEN type = 'credit' AND refund = true THEN -IFNULL(${c}, 0) ELSE 0 END)`;
+  // The Wallet side MUST apply the same refund rule as v_consumption_daily (a refunded charge is
+  // dropped at source: a debit counts only while no refund credit points at it via
+  // referenceId -> walletTxId; legacy refunds with no referenceId fall back to same-day netting).
+  // Suvidha Total Collection reads that view, so any divergence here would stop govt + revenue
+  // from reconciling with it.
+  const net = (c) => `SUM(CASE WHEN w.type = 'debit' THEN IFNULL(${c}, 0) ` +
+    `WHEN w.type = 'credit' AND w.refund = true THEN -IFNULL(${c}, 0) ELSE 0 END)`;
   const [wal] = await query(
-    `SELECT IFNULL(${net('suvidhaTax')}, 0) AS govt, IFNULL(${net('suvidhaServiceCharge')}, 0) AS revenue ` +
-    'FROM `bwi-cabswalle.businessDataset.Wallet` ' +
-    "WHERE category = 'suvidha' " +
-    'AND driverId NOT IN (SELECT driverId FROM `bwi-cabswalle.businessDataset.TestingDriverId`) ' +
-    "AND (type = 'debit' OR (type = 'credit' AND refund = true)) " +
-    "AND DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
+    `SELECT IFNULL(${net('w.suvidhaTax')}, 0) AS govt, IFNULL(${net('w.suvidhaServiceCharge')}, 0) AS revenue ` +
+    'FROM `bwi-cabswalle.businessDataset.Wallet` w ' +
+    "WHERE w.category = 'suvidha' " +
+    'AND w.driverId NOT IN (SELECT driverId FROM `bwi-cabswalle.businessDataset.TestingDriverId`) ' +
+    'AND ( (w.type = \'debit\' AND NOT EXISTS (' +
+    '        SELECT 1 FROM `bwi-cabswalle.businessDataset.Wallet` r ' +
+    "        WHERE r.referenceId = w.walletTxId AND r.type = 'credit' AND r.refund = TRUE)) " +
+    "      OR (w.type = 'credit' AND w.refund = TRUE AND w.referenceId IS NULL) ) " +
+    "AND DATE(w.createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)",
     p);
   return {
     govt: Number(pay.govt || 0) + Number(wal.govt || 0),

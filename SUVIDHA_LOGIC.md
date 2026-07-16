@@ -71,7 +71,11 @@ Both from `collectionSplit()` in `reports/suvidha.js`, summing two sources for `
 | **Suvidha Govt Amount Collection** (`suvidha_govt_amount_collection`) | Payments govt + Wallet govt |
 | **Suvidha Revenue Collection** (`suvidha_revenue_collection`) | Payments revenue + Wallet revenue |
 
-**Known gap:** Govt + Revenue should equal Total Collection, but old Wallet rows without the tax/service-charge split make the sum fall slightly short. Shown as-is.
+The Wallet side applies the **same refund rule as `v_consumption_daily`** (refunded charges dropped at source; legacy unlinked refunds netted same-day). That is what keeps Govt + Revenue reconcilable with Total Collection, which reads that view — if the two ever diverge, this is the first place to look.
+
+**Known gaps** — Govt + Revenue should equal Total Collection, but source data breaks it in both directions, and both are shown as-is:
+- **Short:** old Wallet rows carry an `amount` with no tax/service-charge split.
+- **Over:** a few `Payments` rows carry a bad split — e.g. **2026-07-05** has one `stateTaxRequests` row with `amount = 215` but `suvidhaTax = 858` + `suvidhaServiceCharge = 138`, which alone pushes that day's Govt + Revenue **₹781 above** Total Collection (the other 303 of 304 rows reconcile exactly).
 
 ### 1.5 Request counts
 
