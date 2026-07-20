@@ -10,26 +10,31 @@ async function build(reportWeekEnd) {
   const prior = weeks[weeks.length - 2];
 
   const rows = await query(
+    // Spine is generated, not taken from the subscription view — see reports/revenue.js.
+    'WITH spine AS ( ' +
+    '  SELECT wk AS weekStart ' +
+    '  FROM UNNEST(GENERATE_DATE_ARRAY(DATE(@start), DATE(@end), INTERVAL 1 WEEK)) AS wk ' +
+    ') ' +
     'SELECT ' +
-    '  CAST(s.weekStart AS STRING) AS weekStart, ' +
-    '  s.revenue AS subscription_revenue, ' +
+    '  CAST(sp.weekStart AS STRING) AS weekStart, ' +
+    '  IFNULL(s.revenue, 0) AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
     '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
     '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
-    'FROM `bwi-cabswalle.reporting.v_subscription_weekly` s ' +
-    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_weekly` b ON s.weekStart = b.weekStart ' +
+    'FROM spine sp ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_weekly` s ON s.weekStart = sp.weekStart ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_weekly` b ON b.weekStart = sp.weekStart ' +
     'LEFT JOIN ( ' +
     '  SELECT weekStart, SUM(net_revenue) AS net_revenue ' +
     '  FROM `bwi-cabswalle.reporting.v_suvidha_weekly` GROUP BY weekStart ' +
-    ') su ON s.weekStart = su.weekStart ' +
+    ') su ON su.weekStart = sp.weekStart ' +
     'LEFT JOIN ( ' +
     '  SELECT DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), WEEK(MONDAY)) AS weekStart, SUM(advanceAmount) AS guaranteed_revenue ' +
     '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
     '  WHERE status = \'completed\' ' +
     '  GROUP BY weekStart ' +
-    ') gt ON s.weekStart = gt.weekStart ' +
-    'WHERE s.weekStart BETWEEN DATE(@start) AND DATE(@end) ' +
-    'ORDER BY s.weekStart',
+    ') gt ON gt.weekStart = sp.weekStart ' +
+    'ORDER BY sp.weekStart',
     { start: weeks[0], end: cur }
   );
 

@@ -10,26 +10,31 @@ async function build(reportMonthEnd) {
   const prior = months[months.length - 2];
 
   const rows = await query(
+    // Spine is generated, not taken from the subscription view — see reports/revenue.js.
+    'WITH spine AS ( ' +
+    '  SELECT mo AS monthStart ' +
+    '  FROM UNNEST(GENERATE_DATE_ARRAY(DATE(@start), DATE(@end), INTERVAL 1 MONTH)) AS mo ' +
+    ') ' +
     'SELECT ' +
-    '  CAST(s.monthStart AS STRING) AS monthStart, ' +
-    '  s.revenue AS subscription_revenue, ' +
+    '  CAST(sp.monthStart AS STRING) AS monthStart, ' +
+    '  IFNULL(s.revenue, 0) AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
     '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
     '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
-    'FROM `bwi-cabswalle.reporting.v_subscription_monthly` s ' +
-    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_monthly` b ON s.monthStart = b.monthStart ' +
+    'FROM spine sp ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_monthly` s ON s.monthStart = sp.monthStart ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_monthly` b ON b.monthStart = sp.monthStart ' +
     'LEFT JOIN ( ' +
     '  SELECT monthStart, SUM(net_revenue) AS net_revenue ' +
     '  FROM `bwi-cabswalle.reporting.v_suvidha_monthly` GROUP BY monthStart ' +
-    ') su ON s.monthStart = su.monthStart ' +
+    ') su ON su.monthStart = sp.monthStart ' +
     'LEFT JOIN ( ' +
     '  SELECT DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), MONTH) AS monthStart, SUM(advanceAmount) AS guaranteed_revenue ' +
     '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
     '  WHERE status = \'completed\' ' +
     '  GROUP BY monthStart ' +
-    ') gt ON s.monthStart = gt.monthStart ' +
-    'WHERE s.monthStart BETWEEN DATE(@start) AND DATE(@end) ' +
-    'ORDER BY s.monthStart',
+    ') gt ON gt.monthStart = sp.monthStart ' +
+    'ORDER BY sp.monthStart',
     { start: months[0], end: cur }
   );
 

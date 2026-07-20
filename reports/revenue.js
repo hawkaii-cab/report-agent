@@ -8,27 +8,35 @@ async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
 
+  // The date spine is generated, NOT taken from any component view. Driving this off
+  // v_subscription_daily made a day with no subscription row (e.g. 2026-07-19, when the
+  // upstream writer relabelled subscription payments to category='others') drop the whole
+  // row, zeroing booking/suvidha/guaranteed too. Each component must zero independently.
   const rows = await query(
+    'WITH spine AS ( ' +
+    '  SELECT day AS istDate ' +
+    '  FROM UNNEST(GENERATE_DATE_ARRAY(DATE(@start), DATE(@d))) AS day ' +
+    ') ' +
     'SELECT ' +
-    '  CAST(s.istDate AS STRING) AS istDate, ' +
-    '  s.revenue AS subscription_revenue, ' +
+    '  CAST(sp.istDate AS STRING) AS istDate, ' +
+    '  IFNULL(s.revenue, 0) AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
     '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
     '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
-    'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
-    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
+    'FROM spine sp ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_daily` s ON s.istDate = sp.istDate ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON b.istDate = sp.istDate ' +
     'LEFT JOIN ( ' +
     '  SELECT istDate, SUM(net_revenue) AS net_revenue ' +
     '  FROM `bwi-cabswalle.reporting.v_suvidha_daily` GROUP BY istDate ' +
-    ') su ON s.istDate = su.istDate ' +
+    ') su ON su.istDate = sp.istDate ' +
     'LEFT JOIN ( ' +
     '  SELECT DATE(createdAt, \'Asia/Kolkata\') AS istDate, SUM(advanceAmount) AS guaranteed_revenue ' +
     '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
     '  WHERE status = \'completed\' ' +
     '  GROUP BY istDate ' +
-    ') gt ON s.istDate = gt.istDate ' +
-    'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d) ' +
-    'ORDER BY s.istDate',
+    ') gt ON gt.istDate = sp.istDate ' +
+    'ORDER BY sp.istDate',
     { start: windowStart, d: reportDate }
   );
 

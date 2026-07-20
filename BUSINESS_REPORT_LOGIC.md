@@ -55,7 +55,8 @@ Gross money in. View: `reporting.v_collection_daily` = all of `businessDataset.P
 
 ## 3. Revenue (`reports/revenue.js` → `revenue`)
 
-Cabswale's net take, four streams joined per day (base = `v_subscription_daily`).
+Cabswale's net take, four streams LEFT-joined onto a **generated date spine**
+(`GENERATE_DATE_ARRAY` over the 7-day window) — not onto any component view.
 
 | Number | Source | Logic |
 |---|---|---|
@@ -65,7 +66,17 @@ Cabswale's net take, four streams joined per day (base = `v_subscription_daily`)
 | **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`) | `businessDataset.guaranteedTrips` | `SUM(advanceAmount)` where `status = 'completed'`, by `createdAt` day, `÷ 1.18`. |
 | **Total Revenue** (`total_revenue`) | — | exact sum of the four above. |
 
-⚠ The join is LEFT-joined off `v_subscription_daily` — a day with zero subscription payments would drop that day's row entirely.
+⚠ **Each stream zeroes independently.** The spine must stay generated. Previously the query
+was driven `FROM v_subscription_daily`, so a day with no subscription row dropped the whole
+row and reported booking, suvidha, guaranteed *and* total as ₹0. This fired for real on
+**2026-07-19**, when the upstream writer began stamping subscription payments as
+`category='others'` in `businessDataset.Payments` (from 2026-07-16, fully by 07-17), leaving
+`v_subscription_daily` with no row. The same spine fix is applied in the weekly and monthly
+mirrors. Never re-point the `FROM` at a component view.
+
+⚠ `rev_subscription_revenue` is still genuinely ₹0 from 2026-07-17 onward — that is the
+upstream category-labelling bug (the payments arrive under `others`), not a report bug. It
+must be fixed in the ingestion writer, and the affected rows backfilled.
 
 ---
 
