@@ -25,6 +25,7 @@ const REPORTS = [
   require('./suvidha-per-service'),
   require('./suvidha-agents'),
   require('./border-tax-requests'),
+  require('./challan-analytics'),
   require('./consumption'),
   require('./value-drivers'),
   require('./month-progress'),
