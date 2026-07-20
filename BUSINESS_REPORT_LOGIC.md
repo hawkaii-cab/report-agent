@@ -13,7 +13,7 @@ Sections below follow the PDF page order (`service/render.js` → `SECTIONS`).
 | Convention | Meaning |
 |---|---|
 | **IST day** | All day-bucketing is `DATE(<timestamp>, 'Asia/Kolkata')` — never UTC. |
-| **% change** | `((today − prior) / prior) × 100`. Blank if prior day was 0 or missing. Prior is **recomputed** for `reportDate − 1` from source unless noted. |
+| **% change** | `((today − prior) / ABS(prior)) × 100`. Blank if prior day was 0 or missing. Prior is **recomputed** for `reportDate − 1` from source unless noted. The `ABS` matters only where a metric can go negative (profit, §4): dividing by a raw negative baseline inverts the sign, so a shrinking loss reads as a decline. For non-negative metrics `ABS(prior) === prior` and nothing changes. |
 | **GST removal** | Revenue numbers are net of 18% GST (`÷ 1.18`). Collection numbers are always gross. |
 | **Collection vs Revenue vs Consumption** | Collection = gross money in (driver payments). Revenue = cabswale's net take. Consumption = money OUT of driver wallets. Wallet top-up = money INTO wallets. |
 | **Test drivers** | Wallet-based numbers exclude drivers in `businessDataset.TestingDriverId`. Payments/trips/request tables do **not**. |
@@ -91,6 +91,18 @@ View: `reporting.v_profit_daily`.
 | **Total Profit** (`total_profit`) | Revenue − Expense (exact). |
 
 ⚠ Because all three expense feeds are **monthly-averaged/spread** (see §12–14), profit for every day of a month changes retroactively as expense rows land.
+
+⚠ **Two negative cases, both now handled — do not regress either.**
+
+1. *Missing component.* The view's day spine is the `UNION DISTINCT` of every component's
+   dates, so a component with no row contributes 0 rather than deleting the day. Previously
+   `rev` was driven `FROM v_subscription_daily` and the final `SELECT` `FROM rev`, so
+   **2026-07-19** (no subscription row — see §3) produced no profit row at all and the report
+   showed revenue, expense *and* profit as ₹0 — hiding ~₹24.9k of real tech expense and a
+   real ₹16.9k loss behind a flat zero.
+2. *Negative profit.* `total_profit` legitimately goes negative (it has been since 07-17).
+   `pctDelta` divides by `ABS(prior)` so the sign tracks direction: a loss shrinking is
+   positive, a loss deepening is negative. See the `% change` row in the conventions table.
 
 ---
 

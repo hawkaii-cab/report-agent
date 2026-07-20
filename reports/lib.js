@@ -144,9 +144,15 @@ async function query(sql, params) {
 
 // Day-over-day percent change; null when there's no usable baseline (e.g. a stock
 // metric has no prior snapshot on launch day — that is normal, not an error).
+//
+// Divides by ABS(prior) so the sign always tracks the direction of movement. With a
+// negative baseline (profit is the metric that legitimately goes negative), dividing by
+// the raw prior flips it: a loss shrinking from -17351 to -14760 is a 2591 improvement
+// but reported as -14.9%, reading as a further decline. ABS keeps that +14.9%.
+// For non-negative metrics ABS(prior) === prior, so nothing else changes.
 function pctDelta(value, prior) {
   if (value == null || prior == null || prior === 0) return null;
-  return ((value - prior) / prior) * 100;
+  return ((value - prior) / Math.abs(prior)) * 100;
 }
 
 // Yesterday's stored value for a metric — used as priorValue for stock metrics that
