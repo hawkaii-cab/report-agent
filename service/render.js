@@ -380,6 +380,17 @@ const fmtValue = (v, unit) => {
   return (unit === "inr" ? "₹" : "") + num(v);
 };
 
+// Profit is the only metric that legitimately goes negative, and the magnitude of the
+// shortfall is the whole point of the number — so it renders RAW: never abbreviated to
+// k/L/Cr, and with the sign ahead of the symbol (-₹16,955, not ₹-17k). Everything else
+// keeps its existing compact formatting.
+const SIGNED_RAW_KEYS = new Set(["total_profit"]);
+const fmtSignedRaw = (v, unit) => {
+  if (v == null) return "—";
+  const n = Number(v) || 0;
+  return (n < 0 ? "-" : "") + (unit === "inr" ? "₹" : "") + num(Math.abs(n));
+};
+
 // { text, color } for a percent delta; em-dash when there is no baseline.
 function deltaText(pct) {
   if (pct == null) return { text: "— ", color: MUTED };
@@ -772,7 +783,9 @@ function kpiCard(m) {
       {
         // Month-/year-to-date cards round off to compact notation (₹4.3Cr, ₹98.7L);
         // daily cards keep the exact figure.
-        text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
+        text: SIGNED_RAW_KEYS.has(m.metricKey)
+          ? fmtSignedRaw(m.value, m.unit)
+          : m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
         fontSize: 15,
         bold: true,
         color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
@@ -974,7 +987,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           });
         }
         lines.push(
-          { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
+          { text: SIGNED_RAW_KEYS.has(m.metricKey) ? fmtSignedRaw(m.value, m.unit) : fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
           { text: d.text, fontSize: 9, color: d.color },
         );
         // if (r)
@@ -1255,12 +1268,16 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
 
     // Today / This week / This month numbers, shown inside each metric's own block.
     const lastVal = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
-    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
+    // ABS on the baseline for the same reason as reports/lib.js pctDelta — a negative prior
+    // (profit) otherwise inverts the sign of the change.
+    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / Math.abs(p)) * 100 : null; };
     const numbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
       const getProgress = (reportName, k) => (CFG._progressMap && CFG._progressMap[reportName + "||" + k]) || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
       const prog = getProgress(sec.name, key);
-      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const cell = (v) => (v == null ? "—"
+        : SIGNED_RAW_KEYS.has(key) ? fmtSignedRaw(v, unit)
+        : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const kpi = (l, v, pct) => {
         const d = deltaText(pct); return {
           width: "*", stack: [
@@ -1281,7 +1298,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
 
     const todayOnlyNumbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
-      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const cell = (v) => (v == null ? "—"
+        : SIGNED_RAW_KEYS.has(key) ? fmtSignedRaw(v, unit)
+        : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const d = deltaText(m.pctDelta);
       return {
         columns: [

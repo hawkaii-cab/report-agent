@@ -100,9 +100,14 @@ View: `reporting.v_profit_daily`.
    **2026-07-19** (no subscription row — see §3) produced no profit row at all and the report
    showed revenue, expense *and* profit as ₹0 — hiding ~₹24.9k of real tech expense and a
    real ₹16.9k loss behind a flat zero.
-2. *Negative profit.* `total_profit` legitimately goes negative (it has been since 07-17).
-   `pctDelta` divides by `ABS(prior)` so the sign tracks direction: a loss shrinking is
-   positive, a loss deepening is negative. See the `% change` row in the conventions table.
+2. *Negative profit.* `total_profit` legitimately goes negative. `pctDelta` divides by
+   `ABS(prior)` so the sign tracks direction: a loss shrinking is positive, a loss deepening
+   is negative. See the `% change` row in the conventions table.
+
+**Display:** `total_profit` is the sole member of `SIGNED_RAW_KEYS` in `service/render.js`.
+It renders **raw** — never abbreviated to k/L/Cr — with the sign ahead of the symbol
+(`-₹16,542`, not `₹-17k`), so the exact size of the shortfall is legible. Every other metric
+keeps its existing compact formatting. Add a key here only if it can genuinely go negative.
 
 ---
 
