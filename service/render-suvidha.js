@@ -66,8 +66,9 @@ const VALIDATED_TICK_SVG =
   '</svg>';
 
 // KPI metricKeys shown with the validated double-tick badge. Covers Total Collection, its
-// Govt/Revenue split, Challan Revenue, Challan Payment, State Tax Payment, Suvidha Direct
-// Collection, Direct Taxes, Direct Challan, Direct Challan Check, Wallet Suvidha Consumption with
+// Govt/Revenue split, the ENTIRE Revenue section (Total Suvidha Revenue, Taxes Revenue, Challan
+// Revenue, Govt Amount Paid), Challan Payment, State Tax Payment, Suvidha Direct Collection,
+// Direct Taxes, Direct Challan, Direct Challan Check, Wallet Suvidha Consumption with
 // its Border Tax / State Tax Check splits, and every card in the Unique Drivers section. The badge
 // is read by key, so a metric picks it up on the Prev Day, MTD and YTD pages alike.
 const VALIDATED_KEYS = new Set([
@@ -77,7 +78,10 @@ const VALIDATED_KEYS = new Set([
   "suvidha_consumption",
   "suvidha_border_tax_wallet",
   "suvidha_state_tax_check_wallet",
+  "suvidha_total_revenue",
+  "suvidha_taxes_revenue",
   "suvidha_challan_revenue",
+  "suvidha_tax",
   "suvidha_challan_payment_requests",
   "suvidha_state_tax_payment_requests",
   "suvidha_direct_collection",
