@@ -335,7 +335,7 @@ const CHART_SECTIONS = [
     charts: [
       { key: "suvidha_total_revenue", label: "Total Suvidha Revenue", desc: "Suvidha service-charge revenue — taxes + challan" },
       { key: "suvidha_taxes_revenue", label: "Taxes Revenue", desc: "Non-challan services (Border Tax, PUC, etc.)" },
-      { key: "suvidha_challan_revenue", label: "Challan Revenue", desc: "Challan Requests + Challan Check" },
+      { key: "suvidha_challan_revenue", label: "Challan Revenue", desc: "Challan Requests (current + legacy app) + Challan Check" },
       { key: "suvidha_total_collection", label: "Total Collection", desc: "Full transaction amount (govt fees + service charge)" },
     ],
   },

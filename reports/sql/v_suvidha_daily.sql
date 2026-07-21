@@ -24,9 +24,20 @@
 --      completedAt bucketing so both sources land on the same day basis. Only
 --      subStatus='completed' counts, mirroring the legacy `completedAt IS NOT NULL` filter;
 --      pending/processing are unearned and cancelled/refunded are not revenue.
+--
+-- Govt portion (feeds Suvidha Govt Amount / Suvidha Tax Amount via the `tax` column):
+-- `amountBreakdown_amount` — the challan money the driver ACTUALLY paid, which is passed to
+-- the government. This is the analogue of the legacy tables' SuvidhaTax. Do NOT use
+-- `challanAmount`: that is the challan's face value and on some rows exceeds what was
+-- settled (across completed rows: challanAmount sums to 63,024 vs amountBreakdown_amount
+-- 38,834), so it would overstate money that never moved.
+-- `amount` mirrors the legacy meaning "full transaction amount" (legacy: amount = SuvidhaTax
+-- + serviceCharge), hence amountBreakdown_totalAmount — what the driver paid all-in.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_suvidha_daily` AS
 WITH all_suvidha AS (
-            SELECT updatedAt AS completedAt, 0 AS SuvidhaTax, challanAmount AS amount,
+            SELECT updatedAt AS completedAt,
+                   amountBreakdown_amount AS SuvidhaTax,
+                   amountBreakdown_totalAmount AS amount,
                    amountBreakdown_cabswaleServiceCharge AS serviceCharge,
                    amountBreakdown_cabswaleServiceCharge AS net_revenue,
                    1 AS req_count, 'challan' AS grp

@@ -39,6 +39,8 @@ One row per IST day × group (`challan` / `non_challan`). Union of **7 source ta
 
 The view also carries per day+group: `SUM(amount)`, `SUM(SuvidhaTax)` (govt tax), `SUM(serviceCharge)` (gross), request count.
 
+For `SubChallanRequests` the two non-revenue columns map as: `SuvidhaTax` ← **`amountBreakdown_amount`** (the challan money actually paid, passed to the government — the analogue of the legacy tables' `SuvidhaTax`, so both challan sources feed Suvidha Govt Amount consistently), and `amount` ← `amountBreakdown_totalAmount` (what the driver paid all-in, mirroring the legacy meaning `amount = SuvidhaTax + serviceCharge`). **Do not use `challanAmount`** — that is the challan's *face value* and on some rows exceeds what was actually settled (across completed rows it sums to 63,024 vs `amountBreakdown_amount` 38,834), so it would overstate money that never moved.
+
 ### 1.2 Revenue numbers
 
 | Number in PDF | Where from | Logic |
