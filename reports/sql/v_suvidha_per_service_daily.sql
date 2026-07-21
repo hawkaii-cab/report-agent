@@ -9,6 +9,11 @@ WITH all_suvidha AS (
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'puc'                         FROM `bwi-cabswalle.businessDataset.SuvidhaPuc`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'state_tax'                   FROM `bwi-cabswalle.businessDataset.SuvidhaStateTax`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'state_tax_check'             FROM `bwi-cabswalle.businessDataset.SuvidhaStateTaxCheck`
+-- Both challan-request sources feed the SAME 'challan_requests' service tag: SubChallanRequests
+-- is the current app, SuvidhaChallanRequests the legacy app still in use by un-upgraded
+-- clients. See v_suvidha_daily.sql for why the cabswale share is taken ex-GST as-is and why
+-- these rows bucket by updatedAt. Keep the two views in step.
+UNION ALL SELECT updatedAt AS completedAt, 0 AS SuvidhaTax, challanAmount AS amount, amountBreakdown_cabswaleServiceCharge AS serviceCharge, amountBreakdown_cabswaleServiceCharge AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'challan_requests'  FROM `bwi-cabswalle.businessDataset.SubChallanRequests` WHERE LOWER(subStatus) = 'completed'
 UNION ALL SELECT completedAt, SuvidhaTax, amount, round(serviceCharge + ((amount*0.02)+(serviceCharge*0.18)),0) AS serviceCharge, round(serviceCharge + ((amount*0.02)+(serviceCharge*0.18)),0) AS net_revenue, 0 AS walletAmount, 1 AS req_count, 'challan_requests'            FROM `bwi-cabswalle.businessDataset.SuvidhaChallanRequests`
 UNION ALL SELECT completedAt, SuvidhaTax, amount, serviceCharge, serviceCharge / 1.18 AS net_revenue, IF(checkingPaymentSource='wallet', amount, 0) AS walletAmount, 1 AS req_count, 'challan_check' FROM `bwi-cabswalle.businessDataset.SuvidhaChallanCheck`
 )

@@ -25,10 +25,11 @@
 
 ### 1.1 The base view: `reporting.v_suvidha_daily`
 
-One row per IST day × group (`challan` / `non_challan`). Union of **6 source tables**, each filtered to `completedAt IS NOT NULL` and bucketed by `DATE(completedAt, 'Asia/Kolkata')`:
+One row per IST day × group (`challan` / `non_challan`). Union of **7 source tables**, each filtered to `completedAt IS NOT NULL` and bucketed by `DATE(completedAt, 'Asia/Kolkata')`:
 
 | Source table | Group | Net revenue formula |
 |---|---|---|
+| `businessDataset.SubChallanRequests` | challan | `amountBreakdown_cabswaleServiceCharge` **as-is** — already ex-GST (`amountBreakdown_gst` is a separate column = 18% of `amountBreakdown_serviceCharge`), so **no ÷1.18 and not the legacy +18%/+2% formula**. Only the **cabswale** share; `_challanWalaServiceCharge` is the partner's cut and is excluded. Filtered to `LOWER(subStatus)='completed'` and bucketed by **`updatedAt`** (this table has no `completedAt`; for a completed row `updatedAt` is effectively the completion time). |
 | `businessDataset.SuvidhaChallanRequests` | challan | `ROUND(serviceCharge + (amount × 2%) + (serviceCharge × 18%))` — **special formula**: revenue = service charge + 2% of the challan amount + the 18% GST on the service charge. **No ÷1.18 here.** |
 | `businessDataset.SuvidhaChallanCheck` | challan | `serviceCharge ÷ 1.18` |
 | `businessDataset.SuvidhaBorderTax` | non_challan | `serviceCharge ÷ 1.18` |
@@ -44,9 +45,23 @@ The view also carries per day+group: `SUM(amount)`, `SUM(SuvidhaTax)` (govt tax)
 |---|---|---|
 | **Total Suvidha Revenue** (`suvidha_total_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` across both groups for the day. |
 | **Taxes Revenue** (`suvidha_taxes_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` where group = `non_challan` (border tax + PUC + state tax + state tax check). |
-| **Challan Revenue** (`suvidha_challan_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` where group = `challan` (challan payments + challan checks). |
+| **Challan Revenue** (`suvidha_challan_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` where group = `challan` (challan payments + challan checks), across **both the current and the legacy challan tables** — see below. |
 
 **Check:** Total = Taxes Revenue + Challan Revenue, always.
+
+⚠ **Challan Revenue spans three tables on purpose — never drop the legacy pair.** Challan
+processing moved to `businessDataset.SubChallanRequests` around **2026-07-16**, but drivers on
+an older app build keep writing to `SuvidhaChallanRequests` / `SuvidhaChallanCheck`. Both
+generations are unioned so revenue is complete whichever app the driver used. The legacy
+tables look dead (last rows 2026-07-16 and 2026-07-14) but are a **live tail**, not dead code.
+Between 2026-07-17 and 2026-07-19 Challan Revenue reported a false **₹0** precisely because
+this view still read only the legacy pair after the migration — while the Challan Analytics
+section (§ below, sourced from `SubChallanRequests` via `v_challan_requests_daily`) showed
+healthy activity on the same page. If those two sections ever disagree again, suspect a source
+table that moved. The three tables share no `id` values, so the union cannot double-count.
+
+The same union is mirrored in `v_suvidha_per_service_daily` under the single
+`challan_requests` service tag — keep the two views in step.
 
 ### 1.3 Collection numbers
 
@@ -110,7 +125,7 @@ Same 6 source tables and `completedAt IS NOT NULL` filter as §1.1, but tagged p
 | `puc` | `businessDataset.SuvidhaPuc` | — |
 | `state_tax` | `businessDataset.SuvidhaStateTax` | — |
 | `state_tax_check` | `businessDataset.SuvidhaStateTaxCheck` | — |
-| `challan_requests` | `businessDataset.SuvidhaChallanRequests` | — |
+| `challan_requests` | `businessDataset.SubChallanRequests` (current app) **+** `businessDataset.SuvidhaChallanRequests` (legacy app) — both under this one tag; see §1.1 | — |
 | `challan_check` | `businessDataset.SuvidhaChallanCheck` | `amount` where `checkingPaymentSource='wallet'` |
 
 ### 2.2 Numbers per service (Border Tax, PUC, State Tax, State Tax Check, Challan Requests, Challan Check)
