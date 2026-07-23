@@ -743,6 +743,43 @@ const VALIDATED_TICK_SVG =
   '<path d="M6 5.5 L9 8.5 L14.5 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
   '</svg>';
 
+// KPI metricKeys shown with the validated double-tick badge, read by key so a metric picks it up
+// wherever it renders — the daily section, the MTD page and the YTD page alike. The Revenue
+// section is fully validated: Total Revenue plus its three components. Suvidha revenue appears
+// under two keys — `rev_suvidha_revenue` in the daily Revenue breakdown, `suvidha_total_revenue`
+// on the MTD/YTD pages and the daily Suvidha section — so both are listed to badge it everywhere.
+const VALIDATED_KPI_KEYS = new Set([
+  // Revenue
+  "total_revenue",
+  "rev_subscription_revenue",
+  "rev_booking_revenue",
+  "rev_suvidha_revenue",
+  "suvidha_total_revenue",
+  "suvidha_taxes_revenue",
+  "suvidha_challan_revenue",
+  // Collection
+  "total_collection",
+  "subscription_collection",
+  "wallet_collection",
+  "suvidha_collected",
+  "wallet_topup",
+  "suvidha_total_collection",
+  // Suvidha govt pass-through — both sides of it: `suvidha_tax` is the amount PAID to government
+  // (bucketed by request completion), `suvidha_govt_amount_collection` is the govt share of what
+  // was COLLECTED (bucketed by payment date). Different numbers on any given day by design.
+  "suvidha_tax",
+  "suvidha_govt_amount_collection",
+  // Wallet consumption
+  "wallet_consumption",
+  "suvidha_consumption",
+  "booking_consumption",
+  // Expenses
+  "total_tech_expense",
+  // Users — both KPIs: newly-onboarded drivers (flow) and total premium drivers (stock).
+  "onboarded_users",
+  "premium_users",
+]);
+
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
 // the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
 // month-to-date page, where a prev-day delta is not meaningful). Returns the cell content
@@ -755,11 +792,7 @@ function kpiCard(m) {
       const d = deltaText(m.pctDelta);
       return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
     })();
-  // KPI metricKeys shown with the validated green double-tick badge.
-  const isValidatedKpi = [
-    "rev_subscription_revenue",
-    "wallet_topup",
-  ].includes(m.metricKey);
+  const isValidatedKpi = VALIDATED_KPI_KEYS.has(m.metricKey);
   const labelText = m.metricLabel.toUpperCase();
   const labelTextElem = isValidatedKpi
     ? {
