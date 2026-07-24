@@ -88,6 +88,9 @@ const SERIES_DESC = {
   missed_trips: "Missed trips",
   tried_trips: "Tried trips",
   suvidha_total_revenue: "Suvidha service-charge revenue — taxes + challan",
+  active_users_daily: "Drivers active that day (DAU)",
+  active_users_7d: "Distinct drivers active in the trailing 7 days",
+  active_users_30d: "Distinct drivers active in the trailing 30 days",
 };
 
 // Stock (point-in-time level) metrics: their week/month value is the *current count*,
@@ -303,6 +306,7 @@ const SECTIONS = [
     title: "Active Users",
     color: "#db2777",
     multiCharts: [
+      { series: "active_users_daily", title: "Daily Active Users" },
       { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
       { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
     ],
@@ -352,8 +356,13 @@ const SECTIONS = [
   },
   {
     name: "app_usage",
-    title: "App Usage",
+    title: "Feature Engagement",
     color: "#4f46e5",
+  },
+  {
+    name: "feature_time",
+    title: "Feature Time Spent",
+    color: "#9333ea",
   },
   {
     name: "support_tickets",
@@ -375,6 +384,15 @@ const sectionColor = (reportName) =>
 // --- formatting ---
 
 const num = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
+// Whole-second duration -> compact h/m/s (e.g. "8s", "2m 43s", "1h 05m"). Used by the
+// Feature Time Spent section, whose values are average seconds-per-driver.
+const fmtDuration = (secs) => {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(sec).padStart(2, "0")}s`;
+  return `${sec}s`;
+};
 const fmtValue = (v, unit) => {
   if (unit === "months") return (Number(v) || 0).toFixed(1) + " mo";
   return (unit === "inr" ? "₹" : "") + num(v);
@@ -778,6 +796,10 @@ const VALIDATED_KPI_KEYS = new Set([
   // Users — both KPIs: newly-onboarded drivers (flow) and total premium drivers (stock).
   "onboarded_users",
   "premium_users",
+  // Active users (7-day / 30-day windows) and Driver Value (unique paying drivers).
+  "active_users_7d",
+  "active_users_30d",
+  "total_unique_drivers",
 ]);
 
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
@@ -912,6 +934,12 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   } else if (sec.name === "profit") {
     const headOrder = ["total_profit", "profit_revenue", "profit_total_expense"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+  } else if (sec.name === "subscription") {
+    // Revenue splits first, then Active Membership, then the expiry outlook (current month's
+    // expiry is followed by its recharge-again count; later months show expiry only).
+    const breakOrder = ["new_user_subscription", "old_user_subscription", "active_membership",
+      "sub_expiry_m0", "sub_renewed_m0", "sub_expiry_m1", "sub_expiry_m2", "sub_expiry_m3"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "revenue") {
     const breakOrder = ["rev_subscription_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
@@ -980,7 +1008,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "app_usage" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1061,11 +1089,14 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // EXCEPTION: a `components` section (Other Expenses) charts its line-items only as one
       // stacked composition — no per-item block — so list those items in the table here, else
       // the section would have no numeric breakdown at all.
-      const tableRows = sec.components
+      const tableRows = (sec.components
         ? breakdown.filter((m) => sec.components.includes(m.metricKey))
         : (sec.name === "consumption" || sec.name === "trips")
           ? breakdown
-          : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+          : breakdown.filter((m) => !chartedKeys.includes(m.metricKey))
+      // Subscription expiry/recharge rows are rendered in their own block at the END of the
+      // section (after the Active Membership chart), so keep them out of this top table.
+      ).filter((m) => !/^sub_(expiry|renewed)_/.test(m.metricKey));
       if (tableRows.length) {
         // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
         // marketing expense lists), the 3-scope table is just a long column of dashes that
@@ -1361,12 +1392,15 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       }
 
       if (sec.name === "active_users" || sec.name === "driver_wallet_balance") {
+        // 3+ charts on one page (Active Users: daily/weekly/monthly) need a shorter chart so
+        // they all fit without spilling to a second page; 1-2 charts keep the taller 135.
+        const chH = chartList.length >= 3 ? 118 : 135;
         block.push({
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
             blockHeader(cs.label, SERIES_DESC[cs.key]),
             todayOnlyNumbersRow(cs.key, unit),
-            { svg: miniTrendChart(daily, { width: 515, height: 135, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+            { svg: miniTrendChart(daily, { width: 515, height: chH, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
           ],
           margin: [12, 2, 0, 0],
           unbreakable: true,
@@ -1449,6 +1483,41 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         });
       }
     });
+
+    // Subscription expiry outlook — rendered LAST in the section (below the Active Membership
+    // chart), per request: paid-membership expiry counts per month + the current-month recharge.
+    if (sec.name === "subscription") {
+      const expRows = breakdown.filter((m) => /^sub_(expiry|renewed)_/.test(m.metricKey));
+      if (expRows.length) {
+        block.push({
+          stack: [
+            blockHeader("Subscription Expiry Outlook", "Paid memberships ending each month; current-month recharges"),
+            {
+              table: {
+                widths: ["*", "auto"],
+                body: [
+                  [
+                    { text: "MONTH", fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, border: [false, false, false, true] },
+                    { text: "DRIVERS", fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: "right", border: [false, false, false, true] },
+                  ],
+                  ...expRows.map((m) => [
+                    { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+                    { text: num(m.value), fontSize: 10, bold: true, color: INK, alignment: "right", margin: [0, 3, 0, 0] },
+                  ]),
+                ],
+              },
+              layout: {
+                hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+                paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+              },
+              margin: [12, 0, 0, 8],
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+    }
     return block;
   }
 
@@ -1860,6 +1929,9 @@ function buildDoc({ metrics, series }, reportDate) {
     if (sec.name === "app_usage") {
       content.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
     }
+    if (sec.name === "feature_time") {
+      content.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
+    }
     if (sec.name === "support_tickets") {
       content.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
     }
@@ -1925,7 +1997,7 @@ function buildDoc({ metrics, series }, reportDate) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2318,8 +2390,70 @@ function appUsageSection(metrics, color) {
   };
 }
 
+// Feature Time Spent — time counterpart of appUsageSection. Same layout, but each cell is
+// the average time a driver spends on that feature (whole seconds), formatted as h/m/s.
+function featureTimeSection(metrics, color) {
+  const byFeature = {};
+  metrics.forEach(m => {
+    if (!byFeature[m.metricLabel]) {
+      byFeature[m.metricLabel] = { feature: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_time") byFeature[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_time") byFeature[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_time") byFeature[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byFeature);
+  data.sort((a, b) => a.rank - b.rank); // rank = this_month avg-time DESC (set in the module)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "FEATURE NAME", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY (avg/driver)", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.feature, ...cellStyle },
+      { text: fmtDuration(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: fmtDuration(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: fmtDuration(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
 function supportTicketsSection(metrics, color) {
   const byCategory = {};
+  const byAgent = {};
   const totals = { total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0 };
 
   metrics.forEach(m => {
@@ -2329,6 +2463,18 @@ function supportTicketsSection(metrics, color) {
       if (m.metricKey === "total_in_progress") totals.inProgress = m.value;
       if (m.metricKey === "total_hold") totals.hold = m.value;
       if (m.metricKey === "total_resolved") totals.resolved = m.value;
+      return;
+    }
+
+    // Per-agent rows render in their own table below — keep them out of the category bucket.
+    if (m.section === "agent_data") {
+      const a = m.metricLabel;
+      if (!byAgent[a]) byAgent[a] = { agent: a, assigned: 0, open: 0, inProgress: 0, hold: 0, resolved: 0, rank: m.priorValue };
+      if (m.metricKey === "agent_assigned") byAgent[a].assigned = m.value;
+      if (m.metricKey === "agent_resolved") byAgent[a].resolved = m.value;
+      if (m.metricKey === "agent_open") byAgent[a].open = m.value;
+      if (m.metricKey === "agent_in_progress") byAgent[a].inProgress = m.value;
+      if (m.metricKey === "agent_hold") byAgent[a].hold = m.value;
       return;
     }
 
@@ -2466,6 +2612,30 @@ function supportTicketsSection(metrics, color) {
     ]);
   });
 
+  // Per-agent performance table — every agent with assigned tickets, ordered by most resolved
+  // (rank set in the module). Columns mirror the category table's statuses.
+  const agentData = Object.values(byAgent).sort((a, b) => a.rank - b.rank);
+  const agentBody = [
+    [
+      { text: "AGENT", ...headerStyle, alignment: "left" },
+      { text: "ASSIGNED", ...headerStyle, alignment: "right" },
+      { text: "RESOLVED", ...headerStyle, alignment: "right" },
+      { text: "OPEN", ...headerStyle, alignment: "right" },
+      { text: "IN PROGRESS", ...headerStyle, alignment: "right" },
+      { text: "HOLD", ...headerStyle, alignment: "right" },
+    ]
+  ];
+  agentData.forEach((r) => {
+    agentBody.push([
+      { text: r.agent, ...cellStyle },
+      { text: num(r.assigned), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.resolved), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.open), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.inProgress), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.hold), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
   return {
     stack: [
       {
@@ -2489,7 +2659,29 @@ function supportTicketsSection(metrics, color) {
           paddingBottom: () => 4,
         },
         margin: [12, 0, 0, 3],
-      }
+      },
+      // ── Agent performance (ordered by most resolved) ──
+      ...(agentData.length ? [
+        { text: "AGENT PERFORMANCE", fontSize: 10, bold: true, color: INK, characterSpacing: 0.4, margin: [12, 16, 0, 2] },
+        { text: "By agent the ticket is assigned to · all-time · ordered by most resolved", fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 6] },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+            body: agentBody,
+          },
+          layout: {
+            hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+            vLineWidth: () => 0,
+            hLineColor: () => color || INDIGO,
+            paddingLeft: (i) => (i === 0 ? 0 : 12),
+            paddingRight: () => 0,
+            paddingTop: () => 4,
+            paddingBottom: () => 4,
+          },
+          margin: [12, 0, 0, 3],
+        },
+      ] : []),
     ],
     margin: [0, 10, 0, 0]
   };

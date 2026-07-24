@@ -41,12 +41,81 @@ async function build(reportDate) {
     value, priorValue, pctDelta: pctDelta(value, priorValue), unit, insightText: null,
   });
 
+  // Subscription expiry outlook — from production.drivers (LIVE current state): how many
+  // PAID memberships end in each of the next 4 IST months (report month + the following 3).
+  // Population = memberships on one of the explicit paid plans in EXPIRY_PLANS (matched
+  // case-insensitively, so 'halfyearly'/'halfYearly' both count); trials and any other
+  // plan value are excluded. The membershipActive flag is intentionally NOT applied, so a
+  // month's count includes paid subs that already lapsed earlier in that month (churn) as
+  // well as still-active upcoming ones — this keeps the current month comparable to future
+  // months. Whole calendar month. This is an as-of-now snapshot — production.drivers holds
+  // only each driver's CURRENT membership, so it is NOT historized: re-running an old
+  // reportDate reflects TODAY's live table, not that day's. No prior-day baseline (delta "—").
+  const EXPIRY_PLANS = ['plusplan', 'quarterly', 'halfyearly', 'customoffer', 'monthly', 'yearly'];
+  const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const [ry, rm] = reportDate.split('-').map(Number);
+  const expiryMonths = [];
+  for (let k = 0; k < 4; k++) {
+    const t = (rm - 1) + k;
+    const y = ry + Math.floor(t / 12);
+    const m = (t % 12) + 1;
+    expiryMonths.push({
+      key: `sub_expiry_m${k}`,
+      moStr: `${y}-${String(m).padStart(2, '0')}-01`,
+      label: `Expiring ${MONTH_ABBR[m - 1]} ${y}`,
+    });
+  }
+  const expRows = await query(
+    'SELECT CAST(DATE_TRUNC(DATE(membershipEndDate, "Asia/Kolkata"), MONTH) AS STRING) AS moStr, ' +
+    'COUNT(*) AS cnt ' +
+    'FROM `bwi-cabswalle.production.drivers` ' +
+    'WHERE membershipEndDate IS NOT NULL ' +
+    "AND LOWER(IFNULL(membershipPlan, '')) IN UNNEST(@plans) " +
+    'AND DATE_TRUNC(DATE(membershipEndDate, "Asia/Kolkata"), MONTH) ' +
+    'BETWEEN DATE(@m0) AND DATE_ADD(DATE(@m0), INTERVAL 3 MONTH) ' +
+    'GROUP BY moStr',
+    { m0: expiryMonths[0].moStr, plans: EXPIRY_PLANS }
+  );
+  const expCountOf = (moStr) => Number((expRows.find((r) => r.moStr === moStr) || {}).cnt || 0);
+
+  // Recharge-again (renewal) payers for the CURRENT (report) month only — distinct drivers
+  // who made a subscription payment (businessDataset.Payments, category='subscription') in
+  // that month on a day AFTER their first-ever subscription payment (a renewal, not a
+  // first-timer). `firstDate` is a window MIN over ALL history (computed in `flagged` before
+  // the month filter) so the new-vs-renewal split is correct. Independent of the expiring
+  // bucket above — a renewal pushes membershipEndDate forward, out of that bucket, so this is
+  // NOT a subset of it. Distinct non-null driverId. Only the current month is shown (the next
+  // three months have not occurred yet, so their renewal count would always be 0). No baseline.
+  const [renewRow] = await query(
+    'WITH sub AS ( ' +
+    '  SELECT driverId, DATE(createdAt, "Asia/Kolkata") AS d ' +
+    '  FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "  WHERE category = 'subscription' AND driverId IS NOT NULL ), " +
+    'flagged AS ( SELECT driverId, d, MIN(d) OVER (PARTITION BY driverId) AS firstDate FROM sub ) ' +
+    'SELECT COUNT(DISTINCT IF(d > firstDate, driverId, NULL)) AS renewals ' +
+    'FROM flagged ' +
+    'WHERE DATE_TRUNC(d, MONTH) = DATE(@m0)',
+    { m0: expiryMonths[0].moStr }
+  );
+  const currentMonthRenewals = Number((renewRow || {}).renewals || 0);
+
   const metrics = [
     mk('headline',  'subscription_revenue',  'Subscription Revenue',  val(reportDate, 'revenue'),          val(prior, 'revenue'),          'inr'),
     mk('breakdown', 'new_user_subscription', 'New User Subscription Revenue', val(reportDate, 'new_user_revenue'), val(prior, 'new_user_revenue'), 'inr'),
     mk('breakdown', 'old_user_subscription', 'Old User Subscription Revenue', val(reportDate, 'old_user_revenue'), val(prior, 'old_user_revenue'), 'inr'),
     mk('breakdown', 'active_membership',     'Active Membership',     activeMembership,                   priorMembership,                'count'),
   ];
+
+  // Expiry-count row per month (report month + next 3). The current month (m0) is immediately
+  // followed by its recharge-again (renewal) count; later months show expiry only (renewals
+  // there would always be 0). No prior-day baseline on any of these (delta shown as "—").
+  for (let k = 0; k < expiryMonths.length; k++) {
+    const em = expiryMonths[k];
+    metrics.push(mk('breakdown', em.key, em.label, expCountOf(em.moStr), null, 'count'));
+    if (k === 0) {
+      metrics.push(mk('breakdown', 'sub_renewed_m0', `Recharged ${em.label.replace('Expiring ', '')}`, currentMonthRenewals, null, 'count'));
+    }
+  }
 
   const series = [];
   for (let i = 6; i >= 0; i--) {

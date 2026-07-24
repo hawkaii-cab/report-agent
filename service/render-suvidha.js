@@ -65,29 +65,34 @@ const VALIDATED_TICK_SVG =
   '<path d="M6 5.5 L9 8.5 L14.5 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
   '</svg>';
 
-// KPI metricKeys shown with the validated double-tick badge. Covers Total Collection, its
-// Govt/Revenue split, the ENTIRE Revenue section (Total Suvidha Revenue, Taxes Revenue, Challan
-// Revenue, Govt Amount Paid), Challan Payment, State Tax Payment, Suvidha Direct Collection,
-// Direct Taxes, Direct Challan, Direct Challan Check, Wallet Suvidha Consumption with
-// its Border Tax / State Tax Check splits, and every card in the Unique Drivers section. The badge
-// is read by key, so a metric picks it up on the Prev Day, MTD and YTD pages alike.
+// KPI metricKeys shown with the validated double-tick badge, grouped below by the section they
+// appear in. The badge is read by key, so a metric picks it up on the Prev Day, MTD and YTD
+// pages alike. Whole sections are validated except Request Count, where Challan Check and
+// State Tax Check are still unverified.
 const VALIDATED_KEYS = new Set([
+  // Collection
   "suvidha_total_collection",
   "suvidha_govt_amount_collection",
   "suvidha_revenue_collection",
-  "suvidha_consumption",
-  "suvidha_border_tax_wallet",
-  "suvidha_state_tax_check_wallet",
-  "suvidha_total_revenue",
-  "suvidha_taxes_revenue",
-  "suvidha_challan_revenue",
-  "suvidha_tax",
-  "suvidha_challan_payment_requests",
-  "suvidha_state_tax_payment_requests",
   "suvidha_direct_collection",
   "suvidha_direct_taxes",
   "suvidha_direct_challan",
   "suvidha_direct_challan_check",
+  // Wallet
+  "suvidha_consumption",
+  "suvidha_border_tax_wallet",
+  "suvidha_state_tax_check_wallet",
+  // Revenue
+  "suvidha_total_revenue",
+  "suvidha_taxes_revenue",
+  "suvidha_challan_revenue",
+  "suvidha_tax",
+  // Request Count
+  "suvidha_total_requests",
+  "suvidha_taxes_requests",
+  "suvidha_challan_payment_requests",
+  "suvidha_state_tax_payment_requests",
+  // Unique Drivers
   "unique_suvidha_drivers",
   "suvidha_repeat_drivers_30d",
   "suvidha_repeat_drivers_90d",

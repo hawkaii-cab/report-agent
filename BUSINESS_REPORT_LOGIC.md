@@ -180,6 +180,8 @@ View: `reporting.v_subscription_daily` ← `businessDataset.Payments WHERE categ
 | **New User Subscription Revenue** (`new_user_subscription`) | payments made on the driver's first-ever day ÷ 1.18. |
 | **Old User Subscription Revenue** (`old_user_subscription`) | payments after the first day ÷ 1.18. **New + Old = Total, exact.** |
 | **Active Membership** (`active_membership`) | View `v_membership_daily`: from **2026-05-28** = the frozen midnight snapshot `businessDataset.DriverDailySnapshot.activeMemberships` (count of `production.drivers WHERE membershipActive`). Before that = reconstruction: distinct drivers with a **paid, non-trial** membership period covering the day (`DriversMembershipHistory` ∪ current period in `production.drivers`, period-overlap `start ≤ day ≤ end`). |
+| **Expiring `<Mon YYYY>`** (`sub_expiry_m0` … `sub_expiry_m3`) | Subscription expiry outlook — 4 breakdown rows for the report month + the following 3. Counted **live** from `production.drivers`: `COUNT(*)` of drivers whose `DATE(membershipEndDate, 'Asia/Kolkata')` falls in that calendar month AND whose `LOWER(membershipPlan)` is one of the explicit paid plans **`plusplan, quarterly, halfyearly, customoffer, monthly, yearly`** (matched case-insensitively, so `halfyearly`/`halfYearly` both count). Any other plan value — trials included — is excluded. The `membershipActive` flag is **deliberately NOT applied**, so a month's count includes paid subs that already lapsed earlier in that month (churn) as well as still-active upcoming ones — this keeps the current month comparable with future months. **Whole calendar month.** **As-of-now snapshot — NOT historized:** `production.drivers` holds only each driver's current membership, so re-running an old report date reflects TODAY's live table, not that day's. No prior-day baseline (delta shown as "—"). |
+| **Recharged `<Mon YYYY>`** (`sub_renewed_m0`) | Recharge-again (renewal) payers for the **current (report) month only** — a single row placed immediately after **Expiring `<current month>`**. `COUNT(DISTINCT driverId)` from `businessDataset.Payments` (`category = 'subscription'`, `driverId IS NOT NULL`) of drivers who made a subscription payment in that month **on a day *after* their first-ever subscription payment** (a renewal, not a first-timer). `firstDate = MIN(payment day) OVER (PARTITION BY driverId)` is computed over **all** history before the month filter, so the new-vs-renewal split is correct. **Independent of the Expiring bucket — NOT a subset of it:** a renewal pushes `membershipEndDate` forward, out of the expiring month, so the two rarely overlap. Only the current month is shown (later months have not occurred, so their renewal count would always be 0). No prior-day baseline (delta shown as "—"). |
 
 Series only: `subscription_count` = raw payment count per day (no metric row).
 
@@ -365,7 +367,7 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 ---
 
-## 24. App Usage (`reports/app-usage.js` → `app_usage`)
+## 24. Feature Engagement (`reports/app-usage.js` → `app_usage`; PDF title "Feature Engagement")
 
 Source: **`production.driverAppScreenCountEvents`**. `COUNT(DISTINCT driverId)` per feature — unique drivers, not event counts. Windows: prev day / **week-to-date** (Mon → report day) / **month-to-date**.
 
@@ -373,13 +375,22 @@ Features are a **hardcoded screen mapping** (22 entries; unmapped screens are ex
 
 ---
 
-## 25. Support Tickets (`reports/support-tickets.js` → `support_tickets`)
+## 25. Feature Time Spent (`reports/feature-time.js` → `feature_time`)
+
+Time counterpart of Feature Engagement, rendered on the next page. Source: **`production.driverAppScreenTimeEvents`** — the sibling of the count table, with an added `duration` column (**seconds**). Same 22-entry screen→feature mapping and the same three windows (prev day / **week-to-date** / **month-to-date**).
+
+Each cell = **average time a driver spends on that feature** = `SUM(duration) / COUNT(DISTINCT driverId)` (via `SAFE_DIVIDE`), rounded to whole seconds and stored as `value` (unit `seconds`); the renderer formats it as `h/m/s` (e.g. `8s`, `2m 43s`, `1h 05m`). Features ranked by this-month avg time DESC (rank in `priorValue`). Metric keys `prev_day_time` / `this_week_time` / `this_month_time`, section `time_data`. No prior-day % (leaderboard style, like Feature Engagement).
+
+---
+
+## 26. Support Tickets (`reports/support-tickets.js` → `support_tickets`)
 
 Source: **`production.supportTickets`** — **all-time cumulative** (the query ignores `REPORT_DATE` entirely). Dedup by `ticketId` per category.
 
-- Statuses counted: `open`, `inProgress`, `hold`, `resolved`. Other statuses count in totals but no status column (so the four may not sum to total).
+- Statuses counted: `open`, `inProgress`, `hold`, `resolved`. Other statuses count in totals but no status column (so the four may not sum to total). Status columns are `COUNT(DISTINCT ticketId per status)`; because a ticket can appear under more than one status (it moved through states), the status columns can slightly **exceed** the total/assigned count.
 - Categories merged (hardcoded): border tax/state tax/aitp/puc/rc change→**Tax**; profile/photos/intro video→**Profile**; language→**Language**; challan/suvidha→**Challan**; aadhaar/dl→**KYC / Verification**; social→**Social**; anything else passes through raw.
-- Headlines = sums across categories; breakdown = the five counts per category, ranked by total.
+- Headlines = sums across categories; category breakdown = the five counts per category, ranked by total.
+- **Agent performance table** (`section 'agent_data'`, keys `agent_assigned` / `agent_resolved` / `agent_open` / `agent_in_progress` / `agent_hold`): grouped by **`assignedTo_name`** (the agent a ticket is assigned to), one row per agent, **ordered by most resolved** (rank in `priorValue`). `assigned = COUNT(DISTINCT ticketId)`; the four status columns use the same distinct-per-status counting as the category table. Unassigned tickets (blank `assignedTo_name`) are excluded. All-time, like the rest of this section.
 
 ---
 

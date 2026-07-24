@@ -46,6 +46,7 @@ const REPORTS = [
   require('./club-analytics'),
   require('./challan-analytics'),
   require('./app-usage'),
+  require('./feature-time'),
   require('./support-tickets'),
 ];
 
@@ -140,6 +141,39 @@ async function runRollup(reportDate) {
     console.log(`  Google Cloud filled into techExp through ${g.dayBeforeYesterday} (from ${g.floor})`);
   } catch (err) {
     console.warn("  WARNING: Could not sync Google Cloud cost into techExp:", err.message);
+  }
+
+  // techExp staleness guard. expenses.techExp is CREATE OR REPLACE'd from the "Tech exp" Google
+  // Sheet by a scheduled query at 04:06 IST. That job is all-or-nothing: ONE unparseable date cell
+  // (a date typed as text, e.g. '7/19/2026') aborts the whole rebuild and leaves techExp frozen at
+  // its last good day — it has happened twice (2026-07-14, 2026-07-22).
+  //
+  // Nothing downstream notices on its own, which is why this check exists. v_tech_expense_daily
+  // builds its own calendar and divides a running month total by day-of-month, so a frozen source
+  // does NOT leave a hole — it renders as a smooth ~5%/day DECLINE that reads as a genuine cost
+  // saving. The 2026-07-22 stall showed 19-22 Jul falling 26,251 -> 21,689 on data that stopped at
+  // the 18th. Warn loudly rather than fail: a stale sheet must not block the other 20 reports.
+  try {
+    const [t] = await query(
+      'SELECT CAST(MAX(Date_) AS STRING) AS lastDay FROM `bwi-cabswalle.expenses.techExp` ' +
+      'WHERE Google_cloud IS NOT NULL'
+    );
+    const lastDay = t && t.lastDay;
+    if (!lastDay || lastDay < reportDate) {
+      console.warn(
+        `  WARNING: expenses.techExp has no spend rows after ${lastDay || 'never'} but the report ` +
+        `date is ${reportDate}. Tech Expense figures for the missing days are NOT real — the view ` +
+        `dilutes the last known month total across the extra days, producing a fake downward trend. ` +
+        `Cause is almost always a date cell entered as TEXT in the "Tech exp" sheet, which fails the ` +
+        `04:06 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
+        `\`bwi-cabswalle.expenses.techExp\` AS SELECT * FROM \`bwi-cabswalle.expenses.ext_techExpRaw\` ` +
+        `WHERE Date_ IS NOT NULL`
+      );
+    } else {
+      console.log(`  techExp is current through ${lastDay}`);
+    }
+  } catch (err) {
+    console.warn("  WARNING: Could not check techExp freshness:", err.message);
   }
 
   // AI.FORECAST projection + expected-range grounding for every headline series.

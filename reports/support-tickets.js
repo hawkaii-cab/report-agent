@@ -32,6 +32,24 @@ const q = `
   ORDER BY total_tickets DESC
 `;
 
+// Per-agent stats (all-time), grouped by the agent a ticket is ASSIGNED to
+// (assignedTo_name), ordered by most resolved. Same distinct-per-status counting as the
+// category query above (so status columns can slightly exceed Assigned when a ticket moved
+// through more than one status). Unassigned tickets (blank assignee) are excluded.
+const agentQ = `
+  SELECT
+    assignedTo_name AS agent,
+    COUNT(DISTINCT ticketId) AS assigned,
+    COUNT(DISTINCT IF(status = 'open', ticketId, NULL)) AS open_count,
+    COUNT(DISTINCT IF(status = 'inProgress', ticketId, NULL)) AS in_progress_count,
+    COUNT(DISTINCT IF(status = 'hold', ticketId, NULL)) AS hold_count,
+    COUNT(DISTINCT IF(status = 'resolved', ticketId, NULL)) AS resolved_count
+  FROM \`bwi-cabswalle.production.supportTickets\`
+  WHERE assignedTo_name IS NOT NULL AND TRIM(assignedTo_name) != ''
+  GROUP BY agent
+  ORDER BY resolved_count DESC
+`;
+
 async function build(reportDate) {
   let rows = [];
   try {
@@ -178,6 +196,30 @@ async function build(reportDate) {
       unit: 'count',
       insightText: null,
     });
+  });
+
+  // 4. Per-agent stats (all-time), ordered by most resolved. Section 'agent_data';
+  // metricLabel = agent name; priorValue = display rank (resolved DESC).
+  let agentRows = [];
+  try {
+    agentRows = await query(agentQ);
+  } catch (e) {
+    console.error(`  support_tickets (agents) — query failed: ${e.message}`);
+  }
+
+  agentRows.forEach((r, i) => {
+    const agent = r.agent || '(unassigned)';
+    const rank = i + 1;
+    const pushAgent = (metricKey, value) => metrics.push({
+      reportName: REPORT_NAME, section: 'agent_data', metricKey,
+      metricLabel: agent, value: Number(value || 0), priorValue: rank,
+      pctDelta: null, unit: 'count', insightText: null,
+    });
+    pushAgent('agent_assigned', r.assigned);
+    pushAgent('agent_resolved', r.resolved_count);
+    pushAgent('agent_open', r.open_count);
+    pushAgent('agent_in_progress', r.in_progress_count);
+    pushAgent('agent_hold', r.hold_count);
   });
 
   return { metrics, series: [] };
