@@ -26,6 +26,11 @@
 //   DRIVE_FOLDER_ID=…          target folder (default: the shared Suvidha reports folder)
 //   DRIVE_KEEP_REPORTS=7       how many newest reports to keep (default 7)
 //   DRIVE_IMPERSONATE_USER=…   Workspace user to impersonate (domain-wide delegation only)
+//   DRIVE_OAUTH_CLIENT_ID / DRIVE_OAUTH_CLIENT_SECRET / DRIVE_OAUTH_REFRESH_TOKEN
+//                              act as the folder OWNER via OAuth (mint the token once with
+//                              `node service/drive-auth.js`). Takes precedence over the
+//                              service account — the only route that lets a My Drive
+//                              folder keep its existing URL. Files are owned by that user.
 //   REPORT_DATE=YYYY-MM-DD     (CLI only; default: yesterday IST)
 const path = require("path");
 require("dotenv").config({
@@ -43,8 +48,23 @@ const KEEP_COUNT = Number(process.env.DRIVE_KEEP_REPORTS || 7);
 const NAME_RE = /^suvidha-report-(\d{4}-\d{2}-\d{2})\.pdf$/;
 
 function driveClient() {
-  // Full `drive` scope (not `drive.file`): cleanup must see every report in the shared
-  // folder, including ones uploaded by a different identity (e.g. local dev vs prod SA).
+  // OAuth-as-user first: Google gives service accounts zero storage quota, so SA uploads
+  // into a My Drive folder are impossible no matter how it's shared. With a stored refresh
+  // token the uploads run as the human who granted consent (files owned by them, their
+  // quota), which is what makes the original My Drive folder usable at all.
+  const {
+    DRIVE_OAUTH_CLIENT_ID: id,
+    DRIVE_OAUTH_CLIENT_SECRET: secret,
+    DRIVE_OAUTH_REFRESH_TOKEN: token,
+  } = process.env;
+  if (id && secret && token) {
+    const oauth2 = new google.auth.OAuth2(id, secret);
+    oauth2.setCredentials({ refresh_token: token });
+    return google.drive({ version: "v3", auth: oauth2 });
+  }
+  // Service-account path (Shared Drive or domain-wide delegation). Full `drive` scope
+  // (not `drive.file`): cleanup must see every report in the folder, including ones
+  // uploaded by a different identity (e.g. local dev vs prod SA).
   const opts = { scopes: ["https://www.googleapis.com/auth/drive"] };
   if (fs.existsSync(KEY_FILE)) opts.keyFile = KEY_FILE;
   if (process.env.DRIVE_IMPERSONATE_USER)

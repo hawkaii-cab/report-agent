@@ -6,11 +6,19 @@ if (!$scriptDir) { $scriptDir = $pwd }
 # --- read secrets from .env ---
 $envFile = Join-Path $scriptDir ".env"
 $interaktApiKey = ""
+# DRIVE_* vars are the Suvidha→Google Drive delivery config (service/drive.js): folder
+# override, retention, and the OAuth-as-folder-owner credentials. All optional — only
+# the ones present in .env are forwarded to the function env below.
+$driveVars = [ordered]@{}
 
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {
         if ($_ -match "^INTERAKT_API_KEY=(.*)") {
             $interaktApiKey = $Matches[1].Trim("`"", "'")
+        }
+        elseif ($_ -match "^(DRIVE_FOLDER_ID|DRIVE_KEEP_REPORTS|DRIVE_IMPERSONATE_USER|DRIVE_OAUTH_CLIENT_ID|DRIVE_OAUTH_CLIENT_SECRET|DRIVE_OAUTH_REFRESH_TOKEN)=(.*)") {
+            $val = $Matches[2].Trim("`"", "'")
+            if ($val) { $driveVars[$Matches[1]] = $val }
         }
     }
 }
@@ -35,12 +43,15 @@ $testRecipients = "+919083346516,+918882511472"
 # the existing IAM policy (no setIamPolicy call). To (re)create it private, an admin runs once:
 #   gcloud functions deploy daily-report ... --no-allow-unauthenticated
 Write-Host "Deploying $function to Google Cloud Functions ($region)..."
+$envVars = "^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=$interaktApiKey|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=$testRecipients"
+foreach ($k in $driveVars.Keys) { $envVars += "|$k=$($driveVars[$k])" }
+
 gcloud functions deploy $function `
   --project=bwi-cabswalle `
   --gen2 --region=$region --runtime=nodejs22 --source="$scriptDir" --entry-point=runDailyReport `
   --trigger-http `
   --service-account="$SA" --memory=1Gi --cpu=1 --timeout=1500s `
-  --set-env-vars="^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=$interaktApiKey|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=$testRecipients"
+  --set-env-vars="$envVars"
 
 # --- post-deploy smoke test: render the latest report and WhatsApp it to $testRecipients ---
 # Render-only (no rollup) so it never touches the shared rollup tables the morning job depends

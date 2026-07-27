@@ -3,7 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # --- read secrets from .env ---
-source <(grep -E '^INTERAKT_API_KEY=' .env)
+# DRIVE_* vars are the Suvidha→Google Drive delivery config (service/drive.js): folder
+# override, retention, and the OAuth-as-folder-owner credentials. All optional — only
+# the ones present in .env are forwarded to the function env below.
+source <(grep -E '^(INTERAKT_API_KEY|DRIVE_FOLDER_ID|DRIVE_KEEP_REPORTS|DRIVE_IMPERSONATE_USER|DRIVE_OAUTH_CLIENT_ID|DRIVE_OAUTH_CLIENT_SECRET|DRIVE_OAUTH_REFRESH_TOKEN)=' .env)
 
 SA="report-agent-sa@bwi-cabswalle.iam.gserviceaccount.com"
 REGION="asia-south1"
@@ -22,12 +25,18 @@ TEST_RECIPIENTS="+919083346516,+918882511472"
 # lack → 403). The function already exists and is already private, and omitting the flag PRESERVES
 # the existing IAM policy (no setIamPolicy call). To (re)create it private, an admin runs once:
 #   gcloud functions deploy daily-report ... --no-allow-unauthenticated
+ENV_VARS="^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=${INTERAKT_API_KEY}|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=${TEST_RECIPIENTS}"
+for v in DRIVE_FOLDER_ID DRIVE_KEEP_REPORTS DRIVE_IMPERSONATE_USER \
+         DRIVE_OAUTH_CLIENT_ID DRIVE_OAUTH_CLIENT_SECRET DRIVE_OAUTH_REFRESH_TOKEN; do
+  [ -n "${!v:-}" ] && ENV_VARS+="|${v}=${!v}"
+done
+
 gcloud functions deploy "$FUNCTION" \
   --project=bwi-cabswalle \
   --gen2 --region="$REGION" --runtime=nodejs22 --source=. --entry-point=runDailyReport \
   --trigger-http \
   --service-account="$SA" --memory=1Gi --cpu=1 --timeout=1500s \
-  --set-env-vars="^|^WHATSAPP_NOTIFY=true|INTERAKT_API_KEY=${INTERAKT_API_KEY}|OUT_DIR=/tmp|WHATSAPP_TEST_RECIPIENTS=${TEST_RECIPIENTS}"
+  --set-env-vars="$ENV_VARS"
 
 # --- post-deploy smoke test: render the latest report and WhatsApp it to TEST_RECIPIENTS ---
 # Render-only (no rollup) so it never touches the shared rollup tables the morning job depends
