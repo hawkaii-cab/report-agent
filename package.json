@@ -21,6 +21,7 @@
     "report:suvidha:monthly:run": "node reports/run-suvidha-monthly.js",
     "report:suvidha:pdf": "node service/render-suvidha.js",
     "report:suvidha:notify": "cross-env REPORT_TYPE=suvidha node service/notify.js",
+    "report:suvidha:drive": "node service/drive.js",
     "gcp:sheet": "node service/gcp-sheet.js",
     "deploy": "node deploy.js"
   },

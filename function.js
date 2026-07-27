@@ -13,6 +13,7 @@ const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
 const { renderPdf, MERGED_CFG } = require("./service/render");
 const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
+const { uploadSuvidhaReport, cleanupOldSuvidhaReports } = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
@@ -22,7 +23,9 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
 //   POST /                  → daily rollup + merged PDF + WhatsApp, THEN render the Suvidha
-//                             PDF and WhatsApp it to its own list (both delivered each morning)
+//                             PDF and upload it to the rolling Google Drive folder (the
+//                             business report's closing page links to it; Suvidha is NOT
+//                             WhatsApp'd anymore)
 //   POST /?date=2026-05-19  → backfill both reports for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
@@ -30,9 +33,10 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 //   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
 //   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
 //   POST /?test=true        → post-deploy smoke test: render the latest rolled-up day (NO
-//                             rollup) for BOTH the business and Suvidha reports and WhatsApp
-//                             them ONLY to WHATSAPP_TEST_RECIPIENTS. Never the exec/suvidha
-//                             lists. Fired automatically by deploy.sh / deploy.ps1 after deploy.
+//                             rollup), WhatsApp the business report ONLY to
+//                             WHATSAPP_TEST_RECIPIENTS (never the exec list), and exercise
+//                             the Suvidha render + Drive upload (no cleanup/deletes).
+//                             Fired automatically by deploy.sh / deploy.ps1 after deploy.
 functions.http("runDailyReport", async (req, res) => {
   const type = req.query.type || req.body?.type || "daily";
   const dateArg = req.query.date || req.body?.date || process.env.REPORT_DATE;
@@ -62,21 +66,24 @@ functions.http("runDailyReport", async (req, res) => {
       t = Date.now();
       const r = await notify(reportDate, OUT_DIR, "daily", testList);
       durations.notify = Date.now() - t;
-      // Also smoke-test the Suvidha report to the same test numbers. Isolated so a Suvidha
-      // failure surfaces in the response but never fails the business smoke test.
-      let suvidhaNotify = null;
+      // Also smoke-test the Suvidha → Drive path: render the latest day and upload it to
+      // the rolling folder. For an already-published day this overwrites the same file in
+      // place with identical content — harmless. No cleanup here: deletes stay exclusive
+      // to the 04:00 production run. Isolated so a Suvidha/Drive failure surfaces in the
+      // response but never fails the business smoke test.
+      let suvidhaDrive = null;
       try {
         t = Date.now();
         await renderSuvidhaPdf(reportDate, OUT_DIR);
         durations.suvidhaRender = Date.now() - t;
         t = Date.now();
-        suvidhaNotify = await notify(reportDate, OUT_DIR, "suvidha", testList);
-        durations.suvidhaNotify = Date.now() - t;
+        suvidhaDrive = await uploadSuvidhaReport(reportDate, OUT_DIR);
+        durations.suvidhaDrive = Date.now() - t;
       } catch (e) {
-        console.error("test suvidha send failed (non-fatal):", e.stack || e.message || e);
-        suvidhaNotify = { error: String(e.message || e) };
+        console.error("test suvidha drive upload failed (non-fatal):", e.stack || e.message || e);
+        suvidhaDrive = { error: String(e.message || e) };
       }
-      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaNotify });
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive });
     }
 
     if (type === "weekly") {
@@ -135,21 +142,25 @@ functions.http("runDailyReport", async (req, res) => {
     const r = await notify(reportDate, OUT_DIR);
     durations.notify = Date.now() - t;
 
-    // Suvidha report — delivered in the SAME daily run (same 04:00 schedule), to its own
-    // recipient list, via its own Interakt template (daily_suvidha_report). runRollup above already emitted every
-    // Suvidha metric into reporting.*, so we only render + send here. Isolated in try/catch so
-    // a Suvidha failure never blocks or fails the delivered business report.
-    let suvidhaNotify = null;
+    // Suvidha report — produced in the SAME daily run (same 04:00 schedule) but NO LONGER
+    // WhatsApp'd. It uploads to the rolling Google Drive folder the business report's
+    // closing page links to, then prunes the folder down to the newest 7 reports
+    // (service/drive.js). runRollup above already emitted every Suvidha metric into
+    // reporting.*, so we only render + upload here. Isolated in try/catch so a
+    // Suvidha/Drive failure never blocks or fails the delivered business report.
+    let suvidhaDrive = null;
     try {
       t = Date.now();
       await renderSuvidhaPdf(reportDate, OUT_DIR);
       durations.suvidhaRender = Date.now() - t;
       t = Date.now();
-      suvidhaNotify = await notify(reportDate, OUT_DIR, "suvidha");
-      durations.suvidhaNotify = Date.now() - t;
+      const up = await uploadSuvidhaReport(reportDate, OUT_DIR);
+      const cleanup = await cleanupOldSuvidhaReports();
+      durations.suvidhaDrive = Date.now() - t;
+      suvidhaDrive = { ...up, ...cleanup };
     } catch (e) {
-      console.error("SUVIDHA send failed (non-fatal):", e.stack || e.message || e);
-      suvidhaNotify = { error: String(e.message || e) };
+      console.error("SUVIDHA drive upload failed (non-fatal):", e.stack || e.message || e);
+      suvidhaDrive = { error: String(e.message || e) };
     }
 
     // GCP cloud cost -> Expenses sheet ("Tech exp" / "Google cloud"). Writes up to day-before-yesterday
@@ -174,7 +185,7 @@ functions.http("runDailyReport", async (req, res) => {
       totalMs: Date.now() - t0,
       durations,
       notify: r,
-      suvidhaNotify,
+      suvidhaDrive,
       gcpSheet,
     });
   } catch (e) {

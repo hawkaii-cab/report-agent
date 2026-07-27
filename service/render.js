@@ -18,6 +18,7 @@ const {
   miniTrendChart,
   fmtShort,
 } = require("./charts");
+const { FOLDER_URL: SUVIDHA_DRIVE_URL } = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
 // Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
@@ -1962,6 +1963,38 @@ function buildDoc({ metrics, series }, reportDate) {
       text: "Further charts and sections will be added in upcoming releases.",
       fontSize: 11,
       color: MUTED,
+    },
+  );
+
+  // Suvidha handoff — the detailed Suvidha report is no longer attached to the WhatsApp
+  // send; it is published to a rolling last-7-days Google Drive folder (service/drive.js).
+  // The folder URL is stable (contents rotate daily, the link never changes), so this
+  // printed link never goes stale.
+  content.push(
+    {
+      canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
+      margin: [0, 56, 0, 16],
+    },
+    { text: "Need the detailed Suvidha Report?", fontSize: 18, bold: true, color: INK },
+    {
+      text: "The daily Suvidha report is published to Google Drive — the folder always holds the latest 7 days of reports.",
+      fontSize: 11,
+      color: MUTED,
+      margin: [0, 12, 0, 10],
+    },
+    {
+      text: "View the latest reports here:",
+      fontSize: 11,
+      color: INK,
+      margin: [0, 0, 0, 4],
+    },
+    {
+      text: SUVIDHA_DRIVE_URL,
+      link: SUVIDHA_DRIVE_URL,
+      fontSize: 11,
+      bold: true,
+      color: CORAL,
+      decoration: "underline",
     },
   );
 

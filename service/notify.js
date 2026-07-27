@@ -115,9 +115,11 @@ const GRAINS = {
     bodyValues: (d) => [formatWeekRange(weekStartMonday(d), d)],
     recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS_WEEKLY),
   },
-  // Suvidha daily report. Its OWN Interakt template (body "Daily Suvidha Report for {{1}}",
-  // {{1}} = the report date) so the message reads "Suvidha" — not "Business". The PDF
-  // (suvidha-report-<date>.pdf) and the recipient list also differ from the daily grain.
+  // Suvidha daily report — RETIRED from the automated path. The 04:00 run now publishes
+  // the Suvidha PDF to a rolling Google Drive folder instead (service/drive.js); nothing
+  // in function.js calls this grain anymore. Kept only for a manual/emergency send via
+  // `npm run report:suvidha:notify`. Its OWN Interakt template (body "Daily Suvidha
+  // Report for {{1}}") and its own recipient list, distinct from the daily grain.
   suvidha: {
     filePrefix: "suvidha-report",
     templateName:

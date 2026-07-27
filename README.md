@@ -60,7 +60,7 @@ REPORT_DATE=2026-05-21 npm run report:run \
 
 `report:notify` is decoupled from `report:pdf` on purpose — re-rendering the PDF for a debug regen won't accidentally re-send. The script exits 0 (no-op) when `WHATSAPP_NOTIFY` is unset, so the cron line can carry it unconditionally and you flip the flag to enable.
 
-**Suvidha report delivery.** The daily Cloud Function run (04:00 IST) sends the business report and then renders + sends the focused **Suvidha** report to its own list (`grain: 'suvidha'` in `service/notify.js`, same Interakt template), all in the one invocation — no separate scheduler. The post-deploy smoke test (`?test=true`, fired by `deploy.ps1`/`deploy.sh`) sends **both** reports to `WHATSAPP_TEST_RECIPIENTS` only. Local Suvidha test: `REPORT_DATE=… npm run report:suvidha:run && npm run report:suvidha:pdf && WHATSAPP_NOTIFY=true WHATSAPP_RECIPIENTS_SUVIDHA=+91…<your test number> npm run report:suvidha:notify` — **always scope the override**, or it sends to the full Suvidha list.
+**Suvidha report delivery (Google Drive — no WhatsApp).** The daily Cloud Function run (04:00 IST) WhatsApps the business report, then renders the focused **Suvidha** report and uploads it to a rolling **Google Drive folder** (`service/drive.js`) — the Suvidha report is **no longer sent over WhatsApp**. The folder always holds only the newest 7 reports (`suvidha-report-<date>.pdf`; the run deletes anything older, ranked by the date in the filename), and the business report's closing page prints the stable folder link, so recipients never need a new URL. Re-runs/backfills overwrite the same day's file in place — no duplicates. Requirements: the Drive folder must be shared as **Editor** with the runtime identities — `report-agent-sa@bwi-cabswalle.iam.gserviceaccount.com` (prod) and `firebase-adminsdk-fgy4m@bwi-cabswalle.iam.gserviceaccount.com` (local dev) — and the **Google Drive API** must be enabled on `bwi-cabswalle`. Env: `DRIVE_FOLDER_ID` (default: the shared Suvidha folder), `DRIVE_KEEP_REPORTS` (default 7). The post-deploy smoke test (`?test=true`, fired by `deploy.ps1`/`deploy.sh`) WhatsApps the business report to `WHATSAPP_TEST_RECIPIENTS` only and exercises the Suvidha render + Drive upload (upload only — it never deletes). Local Suvidha test: `REPORT_DATE=… npm run report:suvidha:run && npm run report:suvidha:pdf && npm run report:suvidha:drive`. The old WhatsApp grain survives solely for manual/emergency sends (`npm run report:suvidha:notify`).
 
 ## Domain model
 
@@ -241,4 +241,5 @@ service/
   charts.js             ECharts SVG SSR — areaChart, areaBasicChart, stackedAreaChart, barChart
   render.js             pdfmake — SECTIONS array drives layout; reads reporting.* only
   notify.js             WhatsApp delivery — PDF → GCS signed URL → Interakt template POST
+  drive.js              Suvidha delivery — PDF → Google Drive folder, rolling last-7 cleanup
 ```
