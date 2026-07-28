@@ -206,7 +206,7 @@ Two side-by-side bar charts after the waterfall. **Population = the frozen expir
 
 | Chart (`metricKey`) | Logic |
 |---|---|
-| **By plan group** (`rr_plan_annual/quarterly/monthly`) | Groups by actual plan duration (median `durationDays` in `DriversMembershipHistory`): **Monthly** = `monthly` + `plusplan` (both 30-day), **Quarterly** = `quarterly` (90d), **Annual** = `halfyearly` + `yearly` (180/365d). `customoffer` (no fixed duration) is excluded. Bars ordered longest-plan-first. |
+| **By plan group** (`rr_plan_yearly/halfyearly/quarterly/monthly`) | Groups by actual plan duration (median `durationDays` in `DriversMembershipHistory`): **Yearly** = `yearly` (365d) and **Half-yearly** = `halfyearly` (180d) — kept as SEPARATE bars, they are distinct products; **Quarterly** = `quarterly` (90d); **Monthly** = `monthly` + `plusplan` (both 30-day products, so this merge IS correct). `customoffer` (no fixed duration) is excluded. Bars ordered longest-plan-first. Only Monthly & Quarterly are currently on sale — Yearly/Half-yearly bars reflect legacy cohorts. |
 | **By top cities** (`rr_city_1..5`) | City = `production.drivers.city` (current value; label = part before the comma; null/empty excluded). **Top 5 by RATE among cities with a pooled cohort ≥ 50 drivers** — the floor keeps tiny towns from posting misleading 100% rates. |
 
 `value` = rate in % (1dp). **`priorValue` = pooled cohort size** (display metadata shown in the caption under each chart — the same stash-a-rank precedent as the challan/agents sections, NOT a prior-day value; `pctDelta` stays null). Rows are chart-only (`rr_` prefix is excluded from the breakdown table).

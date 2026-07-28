@@ -1594,7 +1594,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // Explicit ordering — the breakdown array arrives in BigQuery result order, which
       // is arbitrary: plans longest-first (image convention), cities by their emitted
       // rank suffix (rate-descending from the rollup).
-      const rrPlanOrder = ["Annual", "Quarterly", "Monthly"];
+      const rrPlanOrder = ["Yearly", "Half-yearly", "Quarterly", "Monthly"];
       const rrPlans = breakdown.filter((m) => /^rr_plan_/.test(m.metricKey))
         .sort((a, b) => rrPlanOrder.indexOf(a.metricLabel) - rrPlanOrder.indexOf(b.metricLabel));
       const rrCities = breakdown.filter((m) => /^rr_city_/.test(m.metricKey))
@@ -1621,7 +1621,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
               columnGap: 12, margin: [12, 2, 0, 0],
             },
             {
-              text: "Plan groups by actual duration: Monthly = monthly + plusplan (30-day) · Quarterly = 90-day · Annual = halfyearly + yearly.",
+              text: "Plans by duration: Yearly = 12 mo · Half-yearly = 6 mo · Quarterly = 3 mo · Monthly = monthly + plusplan (both 30-day). Only Monthly & Quarterly are currently on sale — Yearly/Half-yearly reflect legacy cohorts.",
               fontSize: 7, color: MUTED, italics: true, margin: [14, 3, 0, 0],
             },
           ],

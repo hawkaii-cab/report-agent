@@ -233,8 +233,10 @@ async function build(reportDate) {
   // months), so a big promo cohort weighs in proportionally (April 2026's ~15k lapsed
   // plusplan wave is real and included).
   // Plan groups by actual duration (DriversMembershipHistory medians): Monthly =
-  // monthly + plusplan (both 30-day), Quarterly = quarterly (90d), Annual = halfyearly
-  // + yearly (180/365d); customoffer (no fixed duration) is excluded.
+  // monthly + plusplan (both 30-day products), Quarterly = quarterly (90d), and
+  // Half-yearly (180d) / Yearly (365d) kept SEPARATE — they are distinct products, not
+  // one "annual" bucket; customoffer (no fixed duration) is excluded. Only Monthly and
+  // Quarterly are currently on sale — Half-yearly/Yearly bars reflect legacy cohorts.
   // City = production.drivers.city (current value), label trimmed to the part before
   // the comma. Top 5 cities by RATE among cities with a pooled cohort ≥ 50 (the floor
   // keeps 2-driver towns from posting misleading 100% rates).
@@ -261,7 +263,8 @@ async function build(reportDate) {
     '  SELECT CASE ' +
     "    WHEN plan IN ('monthly', 'plusplan') THEN 'Monthly' " +
     "    WHEN plan = 'quarterly' THEN 'Quarterly' " +
-    "    WHEN plan IN ('halfyearly', 'yearly') THEN 'Annual' END AS label, " +
+    "    WHEN plan = 'halfyearly' THEN 'Half-yearly' " +
+    "    WHEN plan = 'yearly' THEN 'Yearly' END AS label, " +
     '  COUNT(*) AS cohort, SUM(renewed) AS renewed ' +
     '  FROM joined GROUP BY 1 HAVING label IS NOT NULL ), ' +
     'city_grp AS ( ' +
@@ -325,11 +328,12 @@ async function build(reportDate) {
   // Renewal-rate rows (chart-only, rr_ prefix keeps them out of the breakdown table).
   // Fixed keys for plans; positional keys for the top-5 cities (label carries the city).
   // priorValue = pooled cohort size (see the rr query comment) — no prior-day baseline.
-  const PLAN_ORDER = ['Annual', 'Quarterly', 'Monthly'];
+  const PLAN_ORDER = ['Yearly', 'Half-yearly', 'Quarterly', 'Monthly'];
   for (const label of PLAN_ORDER) {
     const r = rrRows.find((x) => x.kind === 'plan' && x.label === label);
     if (r) {
-      metrics.push({ ...mk('breakdown', `rr_plan_${label.toLowerCase()}`, label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
+      const key = `rr_plan_${label.toLowerCase().replace(/[^a-z]/g, '')}`;
+      metrics.push({ ...mk('breakdown', key, label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
     }
   }
   rrRows.filter((x) => x.kind === 'city')
