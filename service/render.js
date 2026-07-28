@@ -910,6 +910,13 @@ function groupHeading(group) {
   };
 }
 
+// Subsection registry for the dynamic index: every blockHeader() a section renders
+// registers itself here in render order, so the index can list sub-headings with live
+// page references. Populated as a side effect of reportSection() — which is why the
+// document assembly builds all section content into an array BEFORE constructing the
+// index table, then pushes that array into the flow at its usual position.
+const SUB_INDEX = []; // { section, label, id }
+
 // One report section: heading, headline number(s), breakdown table, trend chart.
 // `seriesRows` = every ReportTimeseries row for this report.
 function reportSection(sec, metrics, seriesRows, reportDate) {
@@ -1277,19 +1284,27 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
-    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
-    const blockHeader = (label, desc) => ({
-      columns: [
-        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-        {
-          width: "*", margin: [9, 0, 0, 0], stack: [
-            { text: label, fontSize: 12.5, bold: true, color: INK },
-            { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-          ]
-        },
-      ],
-      margin: [0, 5, 0, 3],
-    });
+    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
+    // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
+    // dynamic index lists it as an indented sub-row under this section.
+    const blockHeader = (label, desc) => {
+      const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+      SUB_INDEX.push({ section: sec.name, label, id });
+      return {
+        columns: [
+          { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+          {
+            width: "*", margin: [9, 0, 0, 0], stack: [
+              // The anchor id lives on the leaf TEXT node — pdfmake only records layout
+              // positions (which pageReference needs) for laid-out leaves, not wrappers.
+              { id, text: label, fontSize: 12.5, bold: true, color: INK },
+              { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+            ]
+          },
+        ],
+        margin: [0, 5, 0, 3],
+      };
+    };
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
     if (sec.components) {
@@ -1579,6 +1594,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         margin: [12, 8, 0, 3],
       };
       if (i > 0 && i % 2 === 0) title.id = `pb-chart-${sec.name}-${i}`;
+      // Register for the index's subsection rows (reuse the pb- id when one exists —
+      // a node has one id, and the page-break logic keys on the pb- prefix).
+      if (!title.id) title.id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+      SUB_INDEX.push({ section: sec.name, label: mc.title, id: title.id });
       block.push(title);
       const actual = seriesRows
         .filter((s) => s.seriesKey === mc.series && (s.kind == null || s.kind === "actual"))
@@ -1800,6 +1819,43 @@ function buildDoc({ metrics, series }, reportDate) {
     { text: "", pageBreak: "after" },
   ];
 
+  // Build every report section FIRST (into an array, not the flow) so blockHeader() has
+  // populated SUB_INDEX before the index table below is constructed. The content itself
+  // is pushed into the document at its usual position after the progress pages.
+  SUB_INDEX.length = 0;
+  const sectionContent = [];
+  for (const sec of SECTIONS) {
+    const rows = series.filter((s) => s.reportName === sec.name);
+    sectionContent.push(...reportSection(sec, metrics, rows, reportDate));
+    if (sec.name === "routes") {
+      sectionContent.push(routesSection(metrics.filter(m => m.reportName === "routes")));
+    }
+    if (sec.name === "payment_distribution") {
+      sectionContent.push(paymentDistributionSection(metrics.filter(m => m.reportName === "payment_distribution"), sec.color));
+    }
+    if (sec.name === "state_wise_payment_distribution") {
+      sectionContent.push(stateWisePaymentDistributionSection(metrics.filter(m => m.reportName === "state_wise_payment_distribution"), sec.color));
+    }
+    if (sec.name === "guaranteed_trips") {
+      sectionContent.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
+    }
+    if (sec.name === "club_analytics") {
+      sectionContent.push(clubAnalyticsSection(metrics.filter(m => m.reportName === "club_analytics"), sec.color));
+    }
+    if (sec.name === "guaranteed_booking_routes") {
+      sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
+    }
+    if (sec.name === "app_usage") {
+      sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
+    }
+    if (sec.name === "feature_time") {
+      sectionContent.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
+    }
+    if (sec.name === "support_tickets") {
+      sectionContent.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
+    }
+  }
+
   // Dynamic Index (Table of Contents)
   const skipIndex = new Set(["daily_arpu", "tech_expenses", "other_expenses"]);
   const formatIndexLabel = (name, defaultTitle) => {
@@ -1829,14 +1885,31 @@ function buildDoc({ metrics, series }, reportDate) {
     ]
   ];
 
+  // Row indices of subsection rows — rendered smaller and tighter than section rows.
+  const subIndexRows = new Set();
   for (const sec of SECTIONS) {
     if (skipIndex.has(sec.name)) continue;
     const title = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
+    const label = formatIndexLabel(sec.name, title);
     indexBody.push([
-      { text: formatIndexLabel(sec.name, title), color: INK, fontSize: 10, bold: true },
+      { text: label, color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: `ref-sec-${sec.name}`, color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]);
+    // Indented sub-rows: every blockHeader() this section rendered (chart blocks, expiry
+    // outlook, waterfall, …). Skip a sub that just repeats the section's own title —
+    // single-chart sections chart the section metric itself and add nothing to the index.
+    for (const sub of SUB_INDEX) {
+      if (sub.section !== sec.name) continue;
+      if (sub.label.trim().toLowerCase() === label.trim().toLowerCase()
+        || sub.label.trim().toLowerCase() === String(title).trim().toLowerCase()) continue;
+      subIndexRows.add(indexBody.length);
+      indexBody.push([
+        { text: sub.label, color: MUTED, fontSize: 8.5, margin: [16, 0, 0, 0] },
+        { text: " · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ", color: MUTED, fontSize: 8.5, alignment: "right", margin: [0, 0, 5, 0] },
+        { pageReference: sub.id, color: MUTED, fontSize: 8.5, alignment: "right" }
+      ]);
+    }
   }
 
   content.push(
@@ -1853,8 +1926,9 @@ function buildDoc({ metrics, series }, reportDate) {
         hLineColor: () => INK,
         paddingLeft: () => 0,
         paddingRight: () => 0,
-        paddingTop: () => 6,
-        paddingBottom: () => 6
+        // Subsection rows sit tight under their section; section rows keep the airy 6pt.
+        paddingTop: (i) => (subIndexRows.has(i) ? 1.5 : 6),
+        paddingBottom: (i) => (subIndexRows.has(i) ? 1.5 : 6)
       },
       margin: [12, 10, 12, 10]
     },
@@ -1938,38 +2012,9 @@ function buildDoc({ metrics, series }, reportDate) {
     }
   }
 
-  // one block per report section
-  for (const sec of SECTIONS) {
-    const rows = series.filter((s) => s.reportName === sec.name);
-    content.push(...reportSection(sec, metrics, rows, reportDate));
-    if (sec.name === "routes") {
-      content.push(routesSection(metrics.filter(m => m.reportName === "routes")));
-    }
-    if (sec.name === "payment_distribution") {
-      content.push(paymentDistributionSection(metrics.filter(m => m.reportName === "payment_distribution"), sec.color));
-    }
-    if (sec.name === "state_wise_payment_distribution") {
-      content.push(stateWisePaymentDistributionSection(metrics.filter(m => m.reportName === "state_wise_payment_distribution"), sec.color));
-    }
-    if (sec.name === "guaranteed_trips") {
-      content.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
-    }
-    if (sec.name === "club_analytics") {
-      content.push(clubAnalyticsSection(metrics.filter(m => m.reportName === "club_analytics"), sec.color));
-    }
-    if (sec.name === "guaranteed_booking_routes") {
-      content.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
-    }
-    if (sec.name === "app_usage") {
-      content.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
-    }
-    if (sec.name === "feature_time") {
-      content.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
-    }
-    if (sec.name === "support_tickets") {
-      content.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
-    }
-  }
+  // one block per report section — pre-built above (before the index) so SUB_INDEX was
+  // populated; pushed into the flow here, at the sections' usual position.
+  content.push(...sectionContent);
 
 
   // Closing disclaimer page — flags that the report is still under construction.
@@ -2992,7 +3037,20 @@ async function renderPdf(reportDate, outDir, cfg) {
 
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = path.join(outDir, `${CFG.filePrefix}-${reportDate}.pdf`);
-  await pdfmake.createPdf(buildDoc(data, reportDate)).write(outFile);
+  const doc = buildDoc(data, reportDate);
+  if (process.env.DEBUG_IDS === "true") {
+    const ids = new Set(), refs = new Set();
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (n.id) ids.add(n.id);
+      if (n.pageReference) refs.add(n.pageReference);
+      for (const k of ["content", "stack", "columns", "text", "ul", "ol"]) if (n[k]) walk(n[k]);
+      if (n.table && n.table.body) walk(n.table.body);
+    })(doc.content);
+    console.log("DEBUG_IDS missing:", [...refs].filter((r) => !ids.has(r)));
+  }
+  await pdfmake.createPdf(doc).write(outFile);
   console.log(`wrote ${outFile}`);
 }
 
