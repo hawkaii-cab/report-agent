@@ -7,6 +7,53 @@ const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'subscription';
 
+// Paid plans that count toward the expiry outlook (matched case-insensitively);
+// trials and any other plan value are excluded.
+const EXPIRY_PLANS = ['plusplan', 'quarterly', 'halfyearly', 'customoffer', 'monthly', 'yearly'];
+
+const SNAPSHOT_TABLE = '`bwi-cabswalle.reporting.SubscriptionExpirySnapshot`';
+
+// Frozen monthly expiry cohort — the anti-drift record for "Expiring <month>".
+// production.drivers is LIVE: every renewal pushes that driver's membershipEndDate
+// forward and silently drops them out of the current month's expiry bucket, so a live
+// count only shrinks through the month and can never answer "how many were due to
+// expire this month as of the 1st". Same drift problem CLAUDE.md documents for stock
+// metrics; same fix — a frozen snapshot.
+//
+// This runs on every rollup and captures the CURRENT IST month AT EXECUTION TIME
+// (not reportDate) if and only if that month has no rows yet: the drivers table is
+// read live, so the capture is only "as of the 1st" when it actually runs early in
+// the month — the first run of each month (the nightly rollup on the 1st) does the
+// freeze, and every later run is a no-op. driver-LEVEL rows (not just a count) so the
+// renewed-of-cohort join below can identify exactly who recharged.
+// July 2026 predates this mechanism and was backfilled with source='reconstructed'
+// (live still-expiring rows ∪ DriversMembershipHistory periods that ended in July and
+// were archived on/after Jul 1, i.e. renewals that happened during July).
+async function ensureExpirySnapshot() {
+  await query(
+    'CREATE TABLE IF NOT EXISTS ' + SNAPSHOT_TABLE + ' ( ' +
+    'snapshotMonth DATE NOT NULL, ' +   // first day of the expiry month
+    'driverId STRING NOT NULL, ' +
+    'membershipPlan STRING, ' +
+    'membershipEndDate DATE, ' +        // IST day the membership was due to end
+    "source STRING, " +                 // 'live' (frozen on the 1st) | 'reconstructed' (backfill)
+    'capturedAt TIMESTAMP )'
+  );
+  await query(
+    'INSERT INTO ' + SNAPSHOT_TABLE +
+    ' (snapshotMonth, driverId, membershipPlan, membershipEndDate, source, capturedAt) ' +
+    'SELECT DATE_TRUNC(CURRENT_DATE("Asia/Kolkata"), MONTH), driverId, LOWER(membershipPlan), ' +
+    'DATE(membershipEndDate, "Asia/Kolkata"), "live", CURRENT_TIMESTAMP() ' +
+    'FROM `bwi-cabswalle.production.drivers` ' +
+    'WHERE membershipEndDate IS NOT NULL ' +
+    "AND LOWER(IFNULL(membershipPlan, '')) IN UNNEST(@plans) " +
+    'AND DATE_TRUNC(DATE(membershipEndDate, "Asia/Kolkata"), MONTH) = DATE_TRUNC(CURRENT_DATE("Asia/Kolkata"), MONTH) ' +
+    'AND NOT EXISTS (SELECT 1 FROM ' + SNAPSHOT_TABLE +
+    ' WHERE snapshotMonth = DATE_TRUNC(CURRENT_DATE("Asia/Kolkata"), MONTH))',
+    { plans: EXPIRY_PLANS }
+  );
+}
+
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
@@ -41,17 +88,22 @@ async function build(reportDate) {
     value, priorValue, pctDelta: pctDelta(value, priorValue), unit, insightText: null,
   });
 
-  // Subscription expiry outlook — from production.drivers (LIVE current state): how many
-  // PAID memberships end in each of the next 4 IST months (report month + the following 3).
-  // Population = memberships on one of the explicit paid plans in EXPIRY_PLANS (matched
-  // case-insensitively, so 'halfyearly'/'halfYearly' both count); trials and any other
-  // plan value are excluded. The membershipActive flag is intentionally NOT applied, so a
-  // month's count includes paid subs that already lapsed earlier in that month (churn) as
-  // well as still-active upcoming ones — this keeps the current month comparable to future
-  // months. Whole calendar month. This is an as-of-now snapshot — production.drivers holds
-  // only each driver's CURRENT membership, so it is NOT historized: re-running an old
-  // reportDate reflects TODAY's live table, not that day's. No prior-day baseline (delta "—").
-  const EXPIRY_PLANS = ['plusplan', 'quarterly', 'halfyearly', 'customoffer', 'monthly', 'yearly'];
+  // Subscription expiry outlook — how many PAID memberships end in each of the next 4 IST
+  // months (report month + the following 3). Population = memberships on one of the explicit
+  // paid plans in EXPIRY_PLANS (matched case-insensitively, so 'halfyearly'/'halfYearly'
+  // both count); trials and any other plan value are excluded. The membershipActive flag is
+  // intentionally NOT applied, so a month's count includes paid subs that already lapsed
+  // earlier in that month (churn) as well as still-active upcoming ones — this keeps the
+  // current month comparable to future months. Whole calendar month.
+  //
+  // CURRENT MONTH (m0) is FROZEN: read from reporting.SubscriptionExpirySnapshot — the
+  // cohort captured on the month's first rollup (see ensureExpirySnapshot above) — so the
+  // number no longer shrinks as drivers renew; it answers "how many were due to expire this
+  // month as of the 1st". FUTURE months (m1–m3) stay live from production.drivers: they are
+  // an outlook, and each gets frozen in turn when its 1st arrives. Fallback: a month with no
+  // snapshot row (report re-runs for months predating the snapshot table) uses the live
+  // count, which for a past month reflects TODAY's drivers table — the old drifting
+  // behavior. No prior-day baseline on any of these (delta "—").
   const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const [ry, rm] = reportDate.split('-').map(Number);
   const expiryMonths = [];
@@ -65,6 +117,7 @@ async function build(reportDate) {
       label: `Expiring ${MONTH_ABBR[m - 1]} ${y}`,
     });
   }
+  await ensureExpirySnapshot();
   const expRows = await query(
     'SELECT CAST(DATE_TRUNC(DATE(membershipEndDate, "Asia/Kolkata"), MONTH) AS STRING) AS moStr, ' +
     'COUNT(*) AS cnt ' +
@@ -77,6 +130,27 @@ async function build(reportDate) {
     { m0: expiryMonths[0].moStr, plans: EXPIRY_PLANS }
   );
   const expCountOf = (moStr) => Number((expRows.find((r) => r.moStr === moStr) || {}).cnt || 0);
+
+  // Frozen m0 cohort + renewed-of-cohort in one query: cohortCount = drivers frozen into
+  // the report month's snapshot; renewedCount = how many of THOSE drivers made a
+  // subscription payment (businessDataset.Payments, category='subscription') at any time
+  // during that calendar month — i.e. of the ones due to expire, how many recharged again.
+  // (Payment-based on purpose: state-based "endDate moved past month-end" misses renewals
+  // that sync late or start after a lapse.) COUNT(DISTINCT p.driverId) counts only joined
+  // rows, so it is exactly the cohort∩payers size.
+  const [snapRow] = await query(
+    'SELECT COUNT(DISTINCT s.driverId) AS cohortCount, COUNT(DISTINCT p.driverId) AS renewedCount ' +
+    'FROM ' + SNAPSHOT_TABLE + ' s ' +
+    'LEFT JOIN ( SELECT DISTINCT driverId FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "  WHERE category = 'subscription' AND driverId IS NOT NULL " +
+    '  AND DATE_TRUNC(DATE(createdAt, "Asia/Kolkata"), MONTH) = DATE(@m0) ) p ' +
+    'ON p.driverId = s.driverId ' +
+    'WHERE s.snapshotMonth = DATE(@m0)',
+    { m0: expiryMonths[0].moStr }
+  );
+  const frozenCohort = Number((snapRow || {}).cohortCount || 0);
+  const cohortRenewed = Number((snapRow || {}).renewedCount || 0);
+  const hasSnapshot = frozenCohort > 0;
 
   // Recharge-again (renewal) payers for the CURRENT (report) month only — distinct drivers
   // who made a subscription payment (businessDataset.Payments, category='subscription') in
@@ -106,14 +180,22 @@ async function build(reportDate) {
     mk('breakdown', 'active_membership',     'Active Membership',     activeMembership,                   priorMembership,                'count'),
   ];
 
-  // Expiry-count row per month (report month + next 3). The current month (m0) is immediately
-  // followed by its recharge-again (renewal) count; later months show expiry only (renewals
-  // there would always be 0). No prior-day baseline on any of these (delta shown as "—").
+  // Expiry-count row per month (report month + next 3). The current month (m0) shows the
+  // FROZEN cohort (live fallback when no snapshot exists for it) and is immediately followed
+  // by two renewal rows: "Renewed of Expiring" = renewals out of that frozen cohort, and
+  // "Recharged" = ALL renewal payers in the month (any driver — the two answer different
+  // questions and neither is a subset of the other). Later months show expiry only.
+  // No prior-day baseline on any of these (delta shown as "—").
   for (let k = 0; k < expiryMonths.length; k++) {
     const em = expiryMonths[k];
-    metrics.push(mk('breakdown', em.key, em.label, expCountOf(em.moStr), null, 'count'));
+    const monthTag = em.label.replace('Expiring ', '');
+    metrics.push(mk('breakdown', em.key, em.label,
+      k === 0 && hasSnapshot ? frozenCohort : expCountOf(em.moStr), null, 'count'));
     if (k === 0) {
-      metrics.push(mk('breakdown', 'sub_renewed_m0', `Recharged ${em.label.replace('Expiring ', '')}`, currentMonthRenewals, null, 'count'));
+      if (hasSnapshot) {
+        metrics.push(mk('breakdown', 'sub_expiry_renewed_m0', `Renewed of Expiring ${monthTag}`, cohortRenewed, null, 'count'));
+      }
+      metrics.push(mk('breakdown', 'sub_renewed_m0', `Recharged ${monthTag}`, currentMonthRenewals, null, 'count'));
     }
   }
 

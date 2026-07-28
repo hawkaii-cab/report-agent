@@ -937,9 +937,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
   } else if (sec.name === "subscription") {
     // Revenue splits first, then Active Membership, then the expiry outlook (current month's
-    // expiry is followed by its recharge-again count; later months show expiry only).
+    // frozen expiry cohort is followed by its renewed-of-cohort count and the all-renewals
+    // recharge count; later months show expiry only).
     const breakOrder = ["new_user_subscription", "old_user_subscription", "active_membership",
-      "sub_expiry_m0", "sub_renewed_m0", "sub_expiry_m1", "sub_expiry_m2", "sub_expiry_m3"];
+      "sub_expiry_m0", "sub_expiry_renewed_m0", "sub_renewed_m0", "sub_expiry_m1", "sub_expiry_m2", "sub_expiry_m3"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "revenue") {
     const breakOrder = ["rev_subscription_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
@@ -1492,7 +1493,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       if (expRows.length) {
         block.push({
           stack: [
-            blockHeader("Subscription Expiry Outlook", "Paid memberships ending each month; current-month recharges"),
+            blockHeader("Subscription Expiry Outlook", "Current month frozen on the 1st; renewals out of that cohort; future months live"),
             {
               table: {
                 widths: ["*", "auto"],
