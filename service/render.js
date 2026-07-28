@@ -1561,6 +1561,24 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
               ]),
               margin: [12, 2, 0, 0],
             },
+            // What each bar means — kept on the page so the chart reads without the docs.
+            {
+              margin: [14, 4, 0, 0],
+              stack: [
+                ["New", "first-ever subscription payment made this month (driver was not due to expire this month)."],
+                ["Win-back", "driver whose plan expired in an EARLIER month and who paid again this month."],
+                ["Renewed", "driver due to expire THIS month (frozen 1st-of-month cohort) who paid again this month."],
+                ["Expired", "due to expire by the report date — gross count; the renewed ones are added back by the Renewed bar, so net churn = Expired − Renewed."],
+                ["Adj", "reconciliation remainder — the membership snapshot and the payment-based flows come from different sources, so the small gap is shown honestly instead of hidden."],
+              ].map(([term, def]) => ({
+                text: [
+                  { text: term + " — ", bold: true, color: INK },
+                  { text: def, color: MUTED },
+                ],
+                fontSize: 7,
+                margin: [0, 0.5, 0, 0],
+              })),
+            },
           ],
           margin: [12, 6, 0, 0],
           unbreakable: true,
