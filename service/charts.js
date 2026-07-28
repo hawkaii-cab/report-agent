@@ -363,4 +363,34 @@ function waterfallChart(steps, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, fmtShort };
+// Categorical percent bars (matches the style of the report's rounded bars): one bar
+// per item, single accent hue (identity is carried by the axis labels, not color),
+// every bar direct-labelled "NN%". Y axis fixed 0–max(40, data) so small rates don't
+// visually inflate.
+//   items = [{ label, value }]  (value in percent, 0–100)
+function pctBarChart(items, opts = {}) {
+  const { width = 250, height = 150, color = '#2563eb' } = opts;
+  const fill = vGrad([
+    { offset: 0, color: rgba(color, 0.95) }, { offset: 1, color: rgba(color, 0.55) }]);
+  const maxVal = Math.max(40, ...items.map((it) => Number(it.value) || 0));
+  return render(width, height, {
+    grid: { left: 6, right: 10, top: 22, bottom: 4, containLabel: true },
+    xAxis: {
+      type: 'category', data: items.map((it) => it.label),
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#666', fontSize: 8, interval: 0, hideOverlap: false },
+    },
+    yAxis: {
+      type: 'value', max: Math.ceil(maxVal / 10) * 10, splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 9, formatter: (v) => v + '%' },
+    },
+    series: [{
+      type: 'bar', barWidth: '55%',
+      data: items.map((it) => ({ value: Number(it.value) || 0, itemStyle: { color: fill, borderRadius: [3, 3, 0, 0] } })),
+      label: { show: true, position: 'top', fontSize: 9, fontWeight: 'bold', color: '#1f2937',
+        formatter: (o) => o.value + '%' },
+    }],
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, pctBarChart, fmtShort };

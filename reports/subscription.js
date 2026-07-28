@@ -224,6 +224,59 @@ async function build(reportDate) {
   const mwClosing = activeMembership;
   const mwDrift = mwClosing - (mwOpening + mwNew + mwRenewed + mwWinback - mwExpired);
 
+  // ── Renewal rate by plan group / by city — last 3 COMPLETED months ──
+  // Population = the frozen expiry cohorts of the 3 months before the report month
+  // (completed months only, so rates are final and don't drift through the month; the
+  // pre-mechanism months were backfilled by reconstruction). "Renewed" = the cohort
+  // driver made a subscription payment during their OWN expiry month — same rule as
+  // sub_expiry_renewed_m0. Rates are pooled (sum renewed ÷ sum cohort across the 3
+  // months), so a big promo cohort weighs in proportionally (April 2026's ~15k lapsed
+  // plusplan wave is real and included).
+  // Plan groups by actual duration (DriversMembershipHistory medians): Monthly =
+  // monthly + plusplan (both 30-day), Quarterly = quarterly (90d), Annual = halfyearly
+  // + yearly (180/365d); customoffer (no fixed duration) is excluded.
+  // City = production.drivers.city (current value), label trimmed to the part before
+  // the comma. Top 5 cities by RATE among cities with a pooled cohort ≥ 50 (the floor
+  // keeps 2-driver towns from posting misleading 100% rates).
+  // value = rate in % (1dp); priorValue = pooled cohort size (display metadata, same
+  // stash-a-rank precedent as the challan/agents sections — NOT a prior-day value).
+  const rrRows = await query(
+    'WITH cohorts AS ( ' +
+    '  SELECT snapshotMonth, driverId, LOWER(IFNULL(membershipPlan, "")) AS plan ' +
+    '  FROM ' + SNAPSHOT_TABLE + ' ' +
+    '  WHERE snapshotMonth BETWEEN DATE_SUB(DATE(@m0), INTERVAL 3 MONTH) ' +
+    '    AND DATE_SUB(DATE(@m0), INTERVAL 1 MONTH) ), ' +
+    'payers AS ( ' +
+    '  SELECT DISTINCT DATE_TRUNC(DATE(createdAt, "Asia/Kolkata"), MONTH) AS pm, driverId ' +
+    '  FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "  WHERE category = 'subscription' AND driverId IS NOT NULL " +
+    '  AND DATE(createdAt, "Asia/Kolkata") >= DATE_SUB(DATE(@m0), INTERVAL 3 MONTH) ' +
+    '  AND DATE(createdAt, "Asia/Kolkata") < DATE(@m0) ), ' +
+    'joined AS ( ' +
+    '  SELECT c.plan, d.city, IF(p.driverId IS NOT NULL, 1, 0) AS renewed ' +
+    '  FROM cohorts c ' +
+    '  LEFT JOIN payers p ON p.driverId = c.driverId AND p.pm = c.snapshotMonth ' +
+    '  LEFT JOIN `bwi-cabswalle.production.drivers` d ON d.driverId = c.driverId ), ' +
+    'plan_grp AS ( ' +
+    '  SELECT CASE ' +
+    "    WHEN plan IN ('monthly', 'plusplan') THEN 'Monthly' " +
+    "    WHEN plan = 'quarterly' THEN 'Quarterly' " +
+    "    WHEN plan IN ('halfyearly', 'yearly') THEN 'Annual' END AS label, " +
+    '  COUNT(*) AS cohort, SUM(renewed) AS renewed ' +
+    '  FROM joined GROUP BY 1 HAVING label IS NOT NULL ), ' +
+    'city_grp AS ( ' +
+    '  SELECT TRIM(SPLIT(city, ",")[OFFSET(0)]) AS label, ' +
+    '  COUNT(*) AS cohort, SUM(renewed) AS renewed ' +
+    '  FROM joined WHERE city IS NOT NULL AND TRIM(city) != "" ' +
+    '  GROUP BY 1 HAVING cohort >= 50 ' +
+    '  ORDER BY SAFE_DIVIDE(renewed, cohort) DESC LIMIT 5 ) ' +
+    "SELECT 'plan' AS kind, label, cohort, renewed FROM plan_grp " +
+    'UNION ALL ' +
+    "SELECT 'city', label, cohort, renewed FROM city_grp",
+    { m0: mtdStart }
+  );
+  const rrRate = (r) => Math.round((r.cohort ? (Number(r.renewed) / Number(r.cohort)) * 100 : 0) * 10) / 10;
+
   const metrics = [
     mk('headline',  'subscription_revenue',  'Subscription Revenue',  val(reportDate, 'revenue'),          val(prior, 'revenue'),          'inr'),
     mk('breakdown', 'new_user_subscription', 'New User Subscription Revenue', val(reportDate, 'new_user_revenue'), val(prior, 'new_user_revenue'), 'inr'),
@@ -268,6 +321,22 @@ async function build(reportDate) {
       mk('breakdown', 'mw_closing', `Active at ${dayTag}`,                 mwClosing, null, 'count'),
     );
   }
+
+  // Renewal-rate rows (chart-only, rr_ prefix keeps them out of the breakdown table).
+  // Fixed keys for plans; positional keys for the top-5 cities (label carries the city).
+  // priorValue = pooled cohort size (see the rr query comment) — no prior-day baseline.
+  const PLAN_ORDER = ['Annual', 'Quarterly', 'Monthly'];
+  for (const label of PLAN_ORDER) {
+    const r = rrRows.find((x) => x.kind === 'plan' && x.label === label);
+    if (r) {
+      metrics.push({ ...mk('breakdown', `rr_plan_${label.toLowerCase()}`, label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
+    }
+  }
+  rrRows.filter((x) => x.kind === 'city')
+    .sort((a, b) => rrRate(b) - rrRate(a))
+    .forEach((r, i) => {
+      metrics.push({ ...mk('breakdown', `rr_city_${i + 1}`, r.label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
+    });
 
   const series = [];
   for (let i = 6; i >= 0; i--) {

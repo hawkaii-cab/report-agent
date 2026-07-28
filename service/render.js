@@ -17,6 +17,7 @@ const {
   areaBasicChart,
   miniTrendChart,
   waterfallChart,
+  pctBarChart,
   fmtShort,
 } = require("./charts");
 const { FOLDER_URL: SUVIDHA_DRIVE_URL } = require("./drive");
@@ -1104,9 +1105,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         : (sec.name === "consumption" || sec.name === "trips")
           ? breakdown
           : breakdown.filter((m) => !chartedKeys.includes(m.metricKey))
-      // Subscription expiry/recharge rows and membership-waterfall (mw_) rows are rendered
-      // in their own blocks at the END of the section, so keep them out of this top table.
-      ).filter((m) => !/^(sub_(expiry|renewed)|mw)_/.test(m.metricKey));
+      // Subscription expiry/recharge rows, membership-waterfall (mw_) rows and
+      // renewal-rate (rr_) rows are rendered in their own blocks at the END of the
+      // section, so keep them out of this top table.
+      ).filter((m) => !/^(sub_(expiry|renewed)|mw|rr)_/.test(m.metricKey));
       if (tableRows.length) {
         // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
         // marketing expense lists), the 3-scope table is just a long column of dashes that
@@ -1578,6 +1580,49 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
                 fontSize: 7,
                 margin: [0, 0.5, 0, 0],
               })),
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+
+      // Renewal rate by plan group / by top cities — pooled over the last 3 COMPLETED
+      // months' frozen expiry cohorts (rates are final, they don't drift through the
+      // month). Bar values are % (rr_ rows); each row's priorValue carries the pooled
+      // cohort size for the caption. Cities = top 5 by rate among cohorts ≥ 50 drivers.
+      // Explicit ordering — the breakdown array arrives in BigQuery result order, which
+      // is arbitrary: plans longest-first (image convention), cities by their emitted
+      // rank suffix (rate-descending from the rollup).
+      const rrPlanOrder = ["Annual", "Quarterly", "Monthly"];
+      const rrPlans = breakdown.filter((m) => /^rr_plan_/.test(m.metricKey))
+        .sort((a, b) => rrPlanOrder.indexOf(a.metricLabel) - rrPlanOrder.indexOf(b.metricLabel));
+      const rrCities = breakdown.filter((m) => /^rr_city_/.test(m.metricKey))
+        .sort((a, b) => Number(a.metricKey.slice(8)) - Number(b.metricKey.slice(8)));
+      if (rrPlans.length || rrCities.length) {
+        const items = (rows) => rows.map((m) => ({ label: m.metricLabel, value: m.value }));
+        const cohortNote = (rows) => rows.map((m) => `${m.metricLabel} ${num(m.priorValue)}`).join(" · ");
+        const chartCol = (title, rows) => ({
+          width: 247, stack: [
+            { text: title, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] },
+            { svg: pctBarChart(items(rows), { width: 247, height: 150, color: sec.color }), width: 247 },
+            { text: "expiring drivers: " + cohortNote(rows), fontSize: 6.5, color: MUTED, italics: true, margin: [0, 2, 0, 0] },
+          ],
+        });
+        block.push({
+          stack: [
+            blockHeader("Renewal Rate — Last 3 Completed Months",
+              "renewed = expiring-cohort driver who paid again within their expiry month; pooled across the 3 monthly cohorts"),
+            {
+              columns: [
+                ...(rrPlans.length ? [chartCol("BY PLAN GROUP", rrPlans)] : []),
+                ...(rrCities.length ? [chartCol("BY TOP CITIES · best rate, cohort ≥ 50", rrCities)] : []),
+              ],
+              columnGap: 12, margin: [12, 2, 0, 0],
+            },
+            {
+              text: "Plan groups by actual duration: Monthly = monthly + plusplan (30-day) · Quarterly = 90-day · Annual = halfyearly + yearly.",
+              fontSize: 7, color: MUTED, italics: true, margin: [14, 3, 0, 0],
             },
           ],
           margin: [12, 6, 0, 0],
