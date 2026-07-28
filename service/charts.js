@@ -304,4 +304,63 @@ function miniTrendChart(points, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, fmtShort };
+// Month-to-date membership waterfall — floating-step bar bridge from an opening total
+// through signed flow steps to a closing total. ECharts' standard waterfall recipe:
+// an invisible "base" stack lifts each visible bar to its running-total position.
+//   steps = [{ label, value, kind: 'total' | 'pos' | 'neg' | 'adj' }]
+//     total — full bar from 0 (opening/closing), slate;
+//     pos/neg — inflow/outflow step (value's sign is applied by kind), blue/orange;
+//     adj — signed reconciliation step (net adjustment / drift), gray.
+// Polarity palette validated with the dataviz six-checks (blue↔orange ΔE 31+ under CVD;
+// slate/gray are the deliberate neutral anchors) — every bar carries a direct ± value
+// label, so identity is never color-alone.
+function waterfallChart(steps, opts = {}) {
+  const { width = 515, height = 190 } = opts;
+  const COLOR = { total: '#334155', pos: '#2563eb', neg: '#ea580c', adj: '#94a3b8' };
+  let running = 0;
+  const base = [], bars = [], deltas = [];
+  for (const s of steps) {
+    const raw = Number(s.value) || 0;
+    if (s.kind === 'total') {
+      base.push(0);
+      bars.push({ value: raw, itemStyle: { color: COLOR.total, borderRadius: [3, 3, 0, 0] } });
+      deltas.push(null);           // totals labelled with the plain value
+      running = raw;
+    } else {
+      const signed = s.kind === 'neg' ? -Math.abs(raw) : raw;
+      const start = running;
+      running += signed;
+      base.push(Math.min(start, running));
+      bars.push({
+        value: Math.abs(signed),
+        itemStyle: { color: COLOR[s.kind], borderRadius: signed >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3] },
+      });
+      deltas.push(signed);
+    }
+  }
+  return render(width, height, {
+    grid: { left: 6, right: 12, top: 26, bottom: 6, containLabel: true },
+    xAxis: {
+      type: 'category', data: steps.map((s) => s.label),
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#666', fontSize: 8, interval: 0 },
+    },
+    yAxis: {
+      type: 'value', splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 9, formatter: fmtShort },
+    },
+    series: [
+      { type: 'bar', stack: 'wf', data: base, silent: true,
+        itemStyle: { color: 'transparent' } },
+      { type: 'bar', stack: 'wf', data: bars, barWidth: '55%',
+        label: { show: true, position: 'top', fontSize: 9, fontWeight: 'bold', color: '#1f2937',
+          formatter: (o) => {
+            const d = deltas[o.dataIndex];
+            if (d === null) return fmtShort(o.value);
+            return (d >= 0 ? '+' : '−') + fmtShort(Math.abs(d));
+          } } },
+    ],
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, fmtShort };

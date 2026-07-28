@@ -173,6 +173,57 @@ async function build(reportDate) {
   );
   const currentMonthRenewals = Number((renewRow || {}).renewals || 0);
 
+  // ── Membership Waterfall (month-to-date) ──
+  // Bridges the active-membership stock across the report month:
+  //   Opening (1st) + New + Win-backs + Renewed-of-expiring − Expired-so-far ± Adj = Closing.
+  // The three payer buckets are DISJOINT partitions of "distinct subscription payers in
+  // [month start .. reportDate]" by two facts: is the driver in the month's frozen expiry
+  // cohort, and was this their first-ever payment?
+  //   new      = first-ever payment in window AND not in cohort (a cohort member's "first"
+  //              payment is a renewal in substance — their membership predates Payments rows);
+  //   renewed  = any payer in the cohort (matches sub_expiry_renewed_m0, window-capped);
+  //   winback  = repeat payer not in cohort (expired in an earlier month, came back).
+  // expired = ALL cohort members due by reportDate (gross expiry wave), renewed added back
+  // as the recovery — net churn = expired − renewed. The bridge does NOT force-balance:
+  // Opening/Closing come from the frozen membershipActive snapshot while the flows come from
+  // payments/cohort joins (different definitions — the CLAUDE.md flag-vs-paid seam), and
+  // real movements outside the buckets exist (mid-month cancellations of later-month plans,
+  // early renewers not yet due). The remainder is emitted honestly as mw_drift and rendered
+  // as a "±Adj" bar, so the chart always closes and the gap stays visible and debuggable.
+  const mtdStart = expiryMonths[0].moStr;
+  const [openRow] = await query(
+    'SELECT active_count FROM `bwi-cabswalle.reporting.v_membership_daily` ' +
+    'WHERE istDate = DATE(@m0)',
+    { m0: mtdStart }
+  );
+  const [wf] = await query(
+    'WITH sub AS ( ' +
+    '  SELECT driverId, DATE(createdAt, "Asia/Kolkata") AS d ' +
+    '  FROM `bwi-cabswalle.businessDataset.Payments` ' +
+    "  WHERE category = 'subscription' AND driverId IS NOT NULL ), " +
+    'firsts AS ( SELECT driverId, MIN(d) AS firstDate FROM sub GROUP BY driverId ), ' +
+    'win_payers AS ( ' +
+    '  SELECT DISTINCT s.driverId, f.firstDate FROM sub s JOIN firsts f USING (driverId) ' +
+    '  WHERE s.d BETWEEN DATE(@m0) AND DATE(@d) ), ' +
+    'cohort AS ( SELECT driverId, membershipEndDate FROM ' + SNAPSHOT_TABLE +
+    '  WHERE snapshotMonth = DATE(@m0) ) ' +
+    'SELECT ' +
+    '  (SELECT COUNT(*) FROM win_payers w LEFT JOIN cohort c USING (driverId) ' +
+    '    WHERE c.driverId IS NULL AND w.firstDate >= DATE(@m0)) AS new_members, ' +
+    '  (SELECT COUNT(*) FROM win_payers w JOIN cohort c USING (driverId)) AS renewed, ' +
+    '  (SELECT COUNT(*) FROM win_payers w LEFT JOIN cohort c USING (driverId) ' +
+    '    WHERE c.driverId IS NULL AND w.firstDate < DATE(@m0)) AS winbacks, ' +
+    '  (SELECT COUNT(*) FROM cohort WHERE membershipEndDate <= DATE(@d)) AS expired_due ',
+    { m0: mtdStart, d: reportDate }
+  );
+  const mwOpening = Number((openRow || {}).active_count || 0);
+  const mwNew = Number((wf || {}).new_members || 0);
+  const mwRenewed = Number((wf || {}).renewed || 0);
+  const mwWinback = Number((wf || {}).winbacks || 0);
+  const mwExpired = Number((wf || {}).expired_due || 0);
+  const mwClosing = activeMembership;
+  const mwDrift = mwClosing - (mwOpening + mwNew + mwRenewed + mwWinback - mwExpired);
+
   const metrics = [
     mk('headline',  'subscription_revenue',  'Subscription Revenue',  val(reportDate, 'revenue'),          val(prior, 'revenue'),          'inr'),
     mk('breakdown', 'new_user_subscription', 'New User Subscription Revenue', val(reportDate, 'new_user_revenue'), val(prior, 'new_user_revenue'), 'inr'),
@@ -197,6 +248,25 @@ async function build(reportDate) {
       }
       metrics.push(mk('breakdown', 'sub_renewed_m0', `Recharged ${monthTag}`, currentMonthRenewals, null, 'count'));
     }
+  }
+
+  // Membership-waterfall rows (month-to-date). Consumed by the render layer's waterfall
+  // chart (keys are positional; the mw_ prefix keeps them out of the breakdown table).
+  // Signs live in the RENDERER (expired drawn as an outflow); values here are raw counts
+  // except mw_drift, which is signed. No prior-day baseline on any of these.
+  {
+    const monthTag = expiryMonths[0].label.replace('Expiring ', '');
+    const [, mm, dd] = reportDate.split('-');
+    const dayTag = `${Number(dd)} ${MONTH_ABBR[Number(mm) - 1]}`;
+    metrics.push(
+      mk('breakdown', 'mw_opening', `Active at 1 ${MONTH_ABBR[Number(mm) - 1]} (${monthTag})`, mwOpening, null, 'count'),
+      mk('breakdown', 'mw_new',     `Waterfall: new members MTD`,          mwNew,     null, 'count'),
+      mk('breakdown', 'mw_winback', `Waterfall: win-backs MTD`,            mwWinback, null, 'count'),
+      mk('breakdown', 'mw_renewed', `Waterfall: renewed of expiring MTD`,  mwRenewed, null, 'count'),
+      mk('breakdown', 'mw_expired', `Waterfall: expired so far ${monthTag}`, mwExpired, null, 'count'),
+      mk('breakdown', 'mw_drift',   `Waterfall: net adjustment`,           mwDrift,   null, 'count'),
+      mk('breakdown', 'mw_closing', `Active at ${dayTag}`,                 mwClosing, null, 'count'),
+    );
   }
 
   const series = [];

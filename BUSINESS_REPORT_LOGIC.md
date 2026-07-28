@@ -184,6 +184,22 @@ View: `reporting.v_subscription_daily` ← `businessDataset.Payments WHERE categ
 | **Renewed of Expiring `<Mon YYYY>`** (`sub_expiry_renewed_m0`) | Of the **frozen expiring cohort** above, how many recharged: `COUNT(DISTINCT driverId)` of snapshot drivers (`snapshotMonth = current month`) who made **any** subscription payment (`businessDataset.Payments`, `category='subscription'`) during that calendar month. Payment-based on purpose — a state-based test ("endDate now past month-end") misses renewals that sync late or start after a lapse. **A true subset of Expiring `<current month>`** — the renewal rate of the cohort is this ÷ the frozen count. Only emitted when a snapshot exists for the month. No prior-day baseline (delta "—"). |
 | **Recharged `<Mon YYYY>`** (`sub_renewed_m0`) | **ALL** recharge-again (renewal) payers for the current (report) month — any driver, not just the expiring cohort. `COUNT(DISTINCT driverId)` from `businessDataset.Payments` (`category = 'subscription'`, `driverId IS NOT NULL`) of drivers who made a subscription payment in that month **on a day *after* their first-ever subscription payment** (a renewal, not a first-timer). `firstDate = MIN(payment day) OVER (PARTITION BY driverId)` is computed over **all** history before the month filter, so the new-vs-renewal split is correct. **NOT a subset of the Expiring bucket** (it includes renewals by drivers expiring in later months); it answers "total renewal activity", while **Renewed of Expiring** answers "of those due this month, how many came back". Only the current month is shown. No prior-day baseline (delta "—"). |
 
+### Membership Waterfall (month-to-date) — `mw_*` rows → waterfall chart
+
+Bridges the active-membership stock across the report month: **Opening + New + Win-backs + Renewed − Expired ± Adj = Closing** (always closes — Adj is the computed remainder). Rendered as a floating-step bar chart at the end of the subscription section; the `mw_` rows are excluded from the breakdown table (chart-only). Window = 1st of the report month → report date.
+
+| Bar (`metricKey`) | Logic |
+|---|---|
+| **Opening** (`mw_opening`) | `v_membership_daily.active_count` on the **1st of the report month** (frozen `DriverDailySnapshot` midnight count — the state at month start). |
+| **+ New** (`mw_new`) | Distinct subscription payers in the window whose **first-ever** payment day falls in the window AND who are **NOT** in the month's frozen expiry cohort. (A cohort member's "first" payment is a renewal in substance — their membership predates the payment record — so they land in Renewed instead.) |
+| **+ Win-backs** (`mw_winback`) | Distinct **repeat** payers in the window (first-ever payment before month start) NOT in the cohort — drivers who expired in an earlier month and came back. |
+| **+ Renewed** (`mw_renewed`) | Distinct cohort drivers with any subscription payment in the window — `sub_expiry_renewed_m0` capped at `payment day ≤ reportDate`. The three payer buckets are a **disjoint partition** of all window payers (split by in-cohort? × first-ever-in-window?). |
+| **− Expired** (`mw_expired`) | **GROSS** expiry wave: ALL cohort drivers whose snapshotted `membershipEndDate ≤ reportDate` — including the ones who renewed (they're added back by the Renewed bar). Net churn = Expired − Renewed. |
+| **± Adj** (`mw_drift`) | `Closing − (Opening + New + Win-backs + Renewed − Expired)`. Deliberate drift line: opening/closing come from the `membershipActive` flag snapshot while flows come from payments/cohort joins (the flag-vs-paid seam), and movements outside the buckets exist (mid-month cancellations of later-month plans, early renewers not yet due). Kept visible rather than force-balanced so it stays debuggable (~+200 on 2026-07). |
+| **Closing** (`mw_closing`) | `active_membership` on the report date (same frozen snapshot as the Active Membership row). |
+
+Chart colors (CVD-validated): slate totals `#334155`, blue inflows `#2563eb`, orange outflow `#ea580c`, gray adjustment `#94a3b8`; every bar direct-labeled with its signed value.
+
 Series only: `subscription_count` = raw payment count per day (no metric row).
 
 ---

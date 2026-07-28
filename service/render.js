@@ -16,6 +16,7 @@ const {
   stackedAreaChart,
   areaBasicChart,
   miniTrendChart,
+  waterfallChart,
   fmtShort,
 } = require("./charts");
 const { FOLDER_URL: SUVIDHA_DRIVE_URL } = require("./drive");
@@ -1096,9 +1097,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         : (sec.name === "consumption" || sec.name === "trips")
           ? breakdown
           : breakdown.filter((m) => !chartedKeys.includes(m.metricKey))
-      // Subscription expiry/recharge rows are rendered in their own block at the END of the
-      // section (after the Active Membership chart), so keep them out of this top table.
-      ).filter((m) => !/^sub_(expiry|renewed)_/.test(m.metricKey));
+      // Subscription expiry/recharge rows and membership-waterfall (mw_) rows are rendered
+      // in their own blocks at the END of the section, so keep them out of this top table.
+      ).filter((m) => !/^(sub_(expiry|renewed)|mw)_/.test(m.metricKey));
       if (tableRows.length) {
         // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
         // marketing expense lists), the 3-scope table is just a long column of dashes that
@@ -1513,6 +1514,37 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
                 paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
               },
               margin: [12, 0, 0, 8],
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+
+      // Membership Waterfall — month-to-date bridge of the active-membership stock:
+      // Opening (1st) + New + Win-backs + Renewed-of-expiring − Expired ± Adj = Closing.
+      // Expired is the GROSS cohort due so far (renewed added back separately), so net
+      // churn = Expired − Renewed. Adj reconciles the flag-based opening/closing snapshot
+      // against the payment/cohort-based flows (different sources — deliberate drift line).
+      const mw = (k) => byKey[k] && byKey[k].value != null ? Number(byKey[k].value) : null;
+      if (mw("mw_opening") != null && mw("mw_closing") != null) {
+        const openLbl = (byKey.mw_opening.metricLabel.match(/1 [A-Za-z]{3}/) || ["Open"])[0];
+        const closeLbl = (byKey.mw_closing.metricLabel.match(/\d+ [A-Za-z]{3}/) || ["Now"])[0];
+        block.push({
+          stack: [
+            blockHeader("Membership Waterfall (month-to-date)",
+              "Active members bridged 1st → today; expired is gross (renewals added back); Adj = source drift"),
+            {
+              svg: waterfallChart([
+                { label: openLbl,      value: mw("mw_opening"), kind: "total" },
+                { label: "New",        value: mw("mw_new"),     kind: "pos" },
+                { label: "Win-back",   value: mw("mw_winback"), kind: "pos" },
+                { label: "Renewed",    value: mw("mw_renewed"), kind: "pos" },
+                { label: "Expired",    value: mw("mw_expired"), kind: "neg" },
+                { label: "Adj",        value: mw("mw_drift"),   kind: "adj" },
+                { label: closeLbl,     value: mw("mw_closing"), kind: "total" },
+              ]),
+              margin: [12, 2, 0, 0],
             },
           ],
           margin: [12, 6, 0, 0],
