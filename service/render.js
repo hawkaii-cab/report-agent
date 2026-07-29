@@ -1599,6 +1599,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         .sort((a, b) => rrPlanOrder.indexOf(a.metricLabel) - rrPlanOrder.indexOf(b.metricLabel));
       const rrCities = breakdown.filter((m) => /^rr_city_/.test(m.metricKey))
         .sort((a, b) => Number(a.metricKey.slice(8)) - Number(b.metricKey.slice(8)));
+      const rrDutyOrder = ["rr_duty_0", "rr_duty_1_2", "rr_duty_3_5", "rr_duty_6p"];
+      const rrDuties = breakdown.filter((m) => /^rr_duty_/.test(m.metricKey))
+        .sort((a, b) => rrDutyOrder.indexOf(a.metricKey) - rrDutyOrder.indexOf(b.metricKey));
       if (rrPlans.length || rrCities.length) {
         const items = (rows) => rows.map((m) => ({ label: m.metricLabel, value: m.value }));
         const cohortNote = (rows) => rows.map((m) => `${m.metricLabel} ${num(m.priorValue)}`).join(" · ");
@@ -1620,6 +1623,12 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
               ],
               columnGap: 12, margin: [12, 2, 0, 0],
             },
+            // Third chart on its own row: renewal rate vs duties (customer connections via
+            // TripsConfirmed) the driver received in the calendar month BEFORE expiry.
+            ...(rrDuties.length ? [{
+              columns: [chartCol("BY DUTIES RECEIVED · month before expiry", rrDuties)],
+              margin: [12, 6, 0, 0],
+            }] : []),
             {
               text: "Plans by duration: Yearly = 12 mo · Half-yearly = 6 mo · Quarterly = 3 mo · Monthly = monthly + plusplan (both 30-day). Only Monthly & Quarterly are currently on sale — Yearly/Half-yearly reflect legacy cohorts.",
               fontSize: 7, color: MUTED, italics: true, margin: [14, 3, 0, 0],

@@ -240,6 +240,10 @@ async function build(reportDate) {
   // City = production.drivers.city (current value), label trimmed to the part before
   // the comma. Top 5 cities by RATE among cities with a pooled cohort ≥ 50 (the floor
   // keeps 2-driver towns from posting misleading 100% rates).
+  // Duties = businessDataset.TripsConfirmed (a row = a phone-number exchange, i.e. the
+  // driver actually RECEIVED a customer connection; the driver column is partnerId).
+  // Each cohort driver is bucketed by duties received in the CALENDAR MONTH BEFORE
+  // their expiry month (0 / 1–2 / 3–5 / 6+) — the value-received → renewal correlation.
   // value = rate in % (1dp); priorValue = pooled cohort size (display metadata, same
   // stash-a-rank precedent as the challan/agents sections — NOT a prior-day value).
   const rrRows = await query(
@@ -255,7 +259,8 @@ async function build(reportDate) {
     '  AND DATE(createdAt, "Asia/Kolkata") >= DATE_SUB(DATE(@m0), INTERVAL 3 MONTH) ' +
     '  AND DATE(createdAt, "Asia/Kolkata") < DATE(@m0) ), ' +
     'joined AS ( ' +
-    '  SELECT c.plan, d.city, IF(p.driverId IS NOT NULL, 1, 0) AS renewed ' +
+    '  SELECT c.driverId, c.snapshotMonth, c.plan, d.city, ' +
+    '  IF(p.driverId IS NOT NULL, 1, 0) AS renewed ' +
     '  FROM cohorts c ' +
     '  LEFT JOIN payers p ON p.driverId = c.driverId AND p.pm = c.snapshotMonth ' +
     '  LEFT JOIN `bwi-cabswalle.production.drivers` d ON d.driverId = c.driverId ), ' +
@@ -272,10 +277,23 @@ async function build(reportDate) {
     '  COUNT(*) AS cohort, SUM(renewed) AS renewed ' +
     '  FROM joined WHERE city IS NOT NULL AND TRIM(city) != "" ' +
     '  GROUP BY 1 HAVING cohort >= 50 ' +
-    '  ORDER BY SAFE_DIVIDE(renewed, cohort) DESC LIMIT 5 ) ' +
+    '  ORDER BY SAFE_DIVIDE(renewed, cohort) DESC LIMIT 5 ), ' +
+    'duty_grp AS ( ' +
+    '  SELECT CASE WHEN IFNULL(du.n, 0) = 0 THEN "0" WHEN du.n <= 2 THEN "1-2" ' +
+    '    WHEN du.n <= 5 THEN "3-5" ELSE "6+" END AS label, ' +
+    '  COUNT(*) AS cohort, SUM(j.renewed) AS renewed ' +
+    '  FROM joined j ' +
+    '  LEFT JOIN ( ' +
+    '    SELECT partnerId AS driverId, DATE_TRUNC(DATE(createdAt, "Asia/Kolkata"), MONTH) AS dm, COUNT(*) AS n ' +
+    '    FROM `bwi-cabswalle.businessDataset.TripsConfirmed` ' +
+    '    WHERE partnerId IS NOT NULL GROUP BY 1, 2 ' +
+    '  ) du ON du.driverId = j.driverId AND du.dm = DATE_SUB(j.snapshotMonth, INTERVAL 1 MONTH) ' +
+    '  GROUP BY 1 ) ' +
     "SELECT 'plan' AS kind, label, cohort, renewed FROM plan_grp " +
     'UNION ALL ' +
-    "SELECT 'city', label, cohort, renewed FROM city_grp",
+    "SELECT 'city', label, cohort, renewed FROM city_grp " +
+    'UNION ALL ' +
+    "SELECT 'duty', label, cohort, renewed FROM duty_grp",
     { m0: mtdStart }
   );
   const rrRate = (r) => Math.round((r.cohort ? (Number(r.renewed) / Number(r.cohort)) * 100 : 0) * 10) / 10;
@@ -341,6 +359,14 @@ async function build(reportDate) {
     .forEach((r, i) => {
       metrics.push({ ...mk('breakdown', `rr_city_${i + 1}`, r.label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
     });
+  // Duty buckets — fixed keys, ascending duty-count order (labels carry the range).
+  const DUTY_ORDER = [['0', 'rr_duty_0'], ['1-2', 'rr_duty_1_2'], ['3-5', 'rr_duty_3_5'], ['6+', 'rr_duty_6p']];
+  for (const [label, key] of DUTY_ORDER) {
+    const r = rrRows.find((x) => x.kind === 'duty' && x.label === label);
+    if (r) {
+      metrics.push({ ...mk('breakdown', key, label, rrRate(r), null, 'pct'), priorValue: Number(r.cohort) });
+    }
+  }
 
   const series = [];
   for (let i = 6; i >= 0; i--) {
