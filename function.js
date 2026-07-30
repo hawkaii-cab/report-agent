@@ -10,10 +10,13 @@ const { runMonthlyRollup } = require("./reports/run-monthly");
 const { runSuvidhaRollup } = require("./reports/run-suvidha");
 const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
 const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
-const { renderPdf, MERGED_CFG } = require("./service/render");
+const { renderPdf, MERGED_CFG, PRODUCT_CFG } = require("./service/render");
 const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
-const { uploadSuvidhaReport, cleanupOldSuvidhaReports } = require("./service/drive");
+const {
+  uploadSuvidhaReport, cleanupOldSuvidhaReports,
+  uploadProductReport, cleanupOldProductReports,
+} = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
@@ -23,9 +26,9 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
 //   POST /                  → daily rollup + merged PDF + WhatsApp, THEN render the Suvidha
-//                             PDF and upload it to the rolling Google Drive folder (the
-//                             business report's closing page links to it; Suvidha is NOT
-//                             WhatsApp'd anymore)
+//                             and Product PDFs and upload each to its rolling Google Drive
+//                             folder (the business report's closing-page buttons link to
+//                             them; neither is WhatsApp'd)
 //   POST /?date=2026-05-19  → backfill both reports for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
@@ -83,7 +86,20 @@ functions.http("runDailyReport", async (req, res) => {
         console.error("test suvidha drive upload failed (non-fatal):", e.stack || e.message || e);
         suvidhaDrive = { error: String(e.message || e) };
       }
-      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive });
+      // Same smoke test for the Product → Drive path (no cleanup here either).
+      let productDrive = null;
+      try {
+        t = Date.now();
+        await renderPdf(reportDate, OUT_DIR, PRODUCT_CFG);
+        durations.productRender = Date.now() - t;
+        t = Date.now();
+        productDrive = await uploadProductReport(reportDate, OUT_DIR);
+        durations.productDrive = Date.now() - t;
+      } catch (e) {
+        console.error("test product drive upload failed (non-fatal):", e.stack || e.message || e);
+        productDrive = { error: String(e.message || e) };
+      }
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive, productDrive });
     }
 
     if (type === "weekly") {
@@ -163,6 +179,25 @@ functions.http("runDailyReport", async (req, res) => {
       suvidhaDrive = { error: String(e.message || e) };
     }
 
+    // Product report — same pattern as Suvidha: rendered from the SAME rolled-up
+    // reporting.* data (product sections only), uploaded to its own rolling Drive
+    // folder, linked from the business report's closing-page button. Isolated so a
+    // Product/Drive failure never blocks or fails the delivered business report.
+    let productDrive = null;
+    try {
+      t = Date.now();
+      await renderPdf(reportDate, OUT_DIR, PRODUCT_CFG);
+      durations.productRender = Date.now() - t;
+      t = Date.now();
+      const up = await uploadProductReport(reportDate, OUT_DIR);
+      const cleanup = await cleanupOldProductReports();
+      durations.productDrive = Date.now() - t;
+      productDrive = { ...up, ...cleanup };
+    } catch (e) {
+      console.error("PRODUCT drive upload failed (non-fatal):", e.stack || e.message || e);
+      productDrive = { error: String(e.message || e) };
+    }
+
     // GCP cloud cost -> Expenses sheet ("Tech exp" / "Google cloud"). Writes up to day-before-yesterday
     // (yesterday's billing isn't settled). Skipped on dated backfills (dateArg) — it always syncs the
     // latest real days, not the backfilled one. Isolated so a Sheets/billing failure never fails the report.
@@ -186,6 +221,7 @@ functions.http("runDailyReport", async (req, res) => {
       durations,
       notify: r,
       suvidhaDrive,
+      productDrive,
       gcpSheet,
     });
   } catch (e) {

@@ -20,7 +20,12 @@ const {
   pctBarChart,
   fmtShort,
 } = require("./charts");
-const { FOLDER_URL: SUVIDHA_DRIVE_URL, getLatestReportUrl } = require("./drive");
+const {
+  FOLDER_URL: SUVIDHA_DRIVE_URL,
+  PRODUCT_FOLDER_URL: PRODUCT_DRIVE_URL,
+  getLatestReportUrl,
+  getLatestProductReportUrl,
+} = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
 // Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
@@ -135,6 +140,13 @@ const DEFAULT_CFG = {
   // chart per section (primary metric), with a dashed week-/month-to-date point on flows.
   mergedHorizons: false,
   includeYearPage: false, // year-to-date KPI page (reportName 'year_progress')
+  // null -> all SECTIONS / all COVER_KPIS groups. An array filters the report down to
+  // those section names / KPI-group titles (the Product Report uses both).
+  sectionNames: null,
+  kpiGroups: null,
+  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
+  // The detail reports themselves turn this off so they don't link to each other.
+  includeDetailHandoff: true,
   // Daily-chart heights (pt). The merged report shrinks these to make room for the
   // weekly/monthly mini-charts beneath each section.
   chartHeights: { single: 280, multi: 240, stacked: 280 },
@@ -1833,7 +1845,7 @@ const COVER_KPIS = [
 // On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
 COVER_KPIS.forEach((g, i) => { g.color = GROUP_PALETTE[i % GROUP_PALETTE.length]; });
 
-function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIVE_URL) {
+function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
   const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
   const resolveKpi = (def) => {
@@ -1895,8 +1907,16 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
   // populated SUB_INDEX before the index table below is constructed. The content itself
   // is pushed into the document at its usual position after the progress pages.
   SUB_INDEX.length = 0;
+  // Sections/KPI groups this render includes (CFG.sectionNames / CFG.kpiGroups filter
+  // the full business layout down — e.g. the Product Report).
+  const activeSections = CFG.sectionNames
+    ? SECTIONS.filter((s) => CFG.sectionNames.includes(s.name))
+    : SECTIONS;
+  const activeKpiGroups = CFG.kpiGroups
+    ? COVER_KPIS.filter((g) => CFG.kpiGroups.includes(g.title))
+    : COVER_KPIS;
   const sectionContent = [];
-  for (const sec of SECTIONS) {
+  for (const sec of activeSections) {
     const rows = series.filter((s) => s.reportName === sec.name);
     sectionContent.push(...reportSection(sec, metrics, rows, reportDate));
     if (sec.name === "routes") {
@@ -1959,7 +1979,7 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
 
   // Row indices of subsection rows — rendered smaller and tighter than section rows.
   const subIndexRows = new Set();
-  for (const sec of SECTIONS) {
+  for (const sec of activeSections) {
     if (skipIndex.has(sec.name)) continue;
     const title = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
     const label = formatIndexLabel(sec.name, title);
@@ -2020,7 +2040,7 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
   // One labelled group per row of KPIs — heading above each card row. Wrap each
   // (heading + grid) so the heading never orphans at the foot of a page. Box titles
   // take their group's palette colour (overriding the per-report section colour).
-  for (const group of COVER_KPIS) {
+  for (const group of activeKpiGroups) {
     content.push({
       unbreakable: true,
       stack: [
@@ -2045,7 +2065,7 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
     content.push(
       ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
     );
-    for (const group of COVER_KPIS) {
+    for (const group of activeKpiGroups) {
       if (group.title === "Users") continue;
       content.push({
         unbreakable: true,
@@ -2072,7 +2092,7 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
     content.push(
       ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
     );
-    for (const group of COVER_KPIS) {
+    for (const group of activeKpiGroups) {
       if (group.title === "Users") continue;
       content.push({
         unbreakable: true,
@@ -2116,34 +2136,24 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
     },
   );
 
-  // Suvidha handoff — the detailed Suvidha report is no longer attached to the WhatsApp
-  // send; it is published to Google Drive (service/drive.js). The printed link opens
-  // suvidha-report-latest.pdf DIRECTLY — a stable fileId whose content is replaced in
-  // place every day, so the link never goes stale and never lands on a folder listing.
-  // Falls back to the folder URL only before the -latest file's first upload (or when
-  // Drive is unreachable at render time).
-  content.push(
-    {
-      canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
-      margin: [0, 56, 0, 16],
-    },
-    { text: "Need the detailed Suvidha Report?", fontSize: 18, bold: true, color: INK },
-    {
-      text: "The daily Suvidha report is published to Google Drive — the button below always opens the latest report.",
-      fontSize: 11,
-      color: MUTED,
-      margin: [0, 12, 0, 10],
-    },
+  // Detail-report handoff — the Suvidha and Product reports are not WhatsApp'd; they
+  // are published to Google Drive (service/drive.js). Each button opens that report's
+  // <prefix>-latest.pdf DIRECTLY — a stable fileId whose content is replaced in place
+  // every day, so the link never goes stale and never lands on a folder listing. Falls
+  // back to the folder URL only before the -latest file's first upload (or when Drive
+  // is unreachable at render time). The detail reports themselves render with
+  // includeDetailHandoff:false so they don't cross-link each other.
+  if (CFG.includeDetailHandoff) {
     // Button-styled link (single borderless cell, brand fill, white label) — the label
     // text carries the link, so tapping the button opens the PDF.
-    {
+    const linkButton = (label, url) => ({
       table: {
         widths: ["auto"],
         body: [
           [
             {
-              text: "Suvidha Detailed Report  →",
-              link: suvidhaLinkUrl,
+              text: `${label}  →`,
+              link: url,
               fontSize: 12,
               bold: true,
               color: "#ffffff",
@@ -2155,9 +2165,29 @@ function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIV
         ],
       },
       layout: "noBorders",
-      margin: [0, 6, 0, 0],
-    },
-  );
+    });
+    content.push(
+      {
+        canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
+        margin: [0, 56, 0, 16],
+      },
+      { text: "Need more detail?", fontSize: 18, bold: true, color: INK },
+      {
+        text: "The daily Suvidha and Product reports are published to Google Drive — each button below always opens the latest report.",
+        fontSize: 11,
+        color: MUTED,
+        margin: [0, 12, 0, 10],
+      },
+      {
+        columns: [
+          { width: "auto", ...linkButton("Suvidha Detailed Report", detailLinks.suvidha || SUVIDHA_DRIVE_URL) },
+          { width: "auto", ...linkButton("Product Detailed Report", detailLinks.product || PRODUCT_DRIVE_URL) },
+        ],
+        columnGap: 14,
+        margin: [0, 6, 0, 0],
+      },
+    );
+  }
 
   // --- Check for missing pageReferences ---
   const ids = new Set();
@@ -3120,16 +3150,23 @@ async function renderPdf(reportDate, outDir, cfg) {
 
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = path.join(outDir, `${CFG.filePrefix}-${reportDate}.pdf`);
-  // Direct link to the always-current Suvidha PDF on Drive; folder URL only as a
-  // fallback (first-ever run before -latest exists, or Drive unreachable) so a Drive
-  // hiccup can never fail the business render.
-  let suvidhaLinkUrl = SUVIDHA_DRIVE_URL;
-  try {
-    suvidhaLinkUrl = (await getLatestReportUrl()) || SUVIDHA_DRIVE_URL;
-  } catch (e) {
-    console.warn(`suvidha latest-link lookup failed — falling back to folder URL: ${e.message || e}`);
+  // Direct links to the always-current Suvidha / Product PDFs on Drive; folder URLs
+  // only as a fallback (first-ever run before -latest exists, or Drive unreachable)
+  // so a Drive hiccup can never fail the business render.
+  const detailLinks = {};
+  if (CFG.includeDetailHandoff) {
+    const resolve = async (label, lookup) => {
+      try {
+        return await lookup();
+      } catch (e) {
+        console.warn(`${label} latest-link lookup failed — falling back to folder URL: ${e.message || e}`);
+        return null;
+      }
+    };
+    detailLinks.suvidha = await resolve("suvidha", getLatestReportUrl);
+    detailLinks.product = await resolve("product", getLatestProductReportUrl);
   }
-  const doc = buildDoc(data, reportDate, suvidhaLinkUrl);
+  const doc = buildDoc(data, reportDate, detailLinks);
   if (process.env.DEBUG_IDS === "true") {
     const ids = new Set(), refs = new Set();
     (function walk(n) {
@@ -3155,10 +3192,28 @@ const MERGED_CFG = {
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 
+// The "Product Report": the business report's product-analytics sections only (same
+// merged 3-horizon layout, same section content — the business report keeps them too).
+// Published to its own Drive folder (service/drive.js) and linked from the business
+// report's closing-page button; no cross-links from this report (includeDetailHandoff).
+const PRODUCT_CFG = {
+  mergedHorizons: true,
+  heroTitle: "PRODUCT REPORT",
+  filePrefix: "product-report",
+  sectionNames: ["users", "active_users", "app_usage", "feature_time", "support_tickets"],
+  kpiGroups: ["Users"],
+  includeMonthPage: false,
+  includeYearPage: false,
+  includeDetailHandoff: false,
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
-  // MERGED=true → the merged Business Report; otherwise the plain daily layout.
-  const cfg = process.env.MERGED === "true" ? MERGED_CFG : undefined;
+  // MERGED=true → the merged Business Report; PRODUCT=true → the Product Report;
+  // otherwise the plain daily layout.
+  const cfg = process.env.PRODUCT === "true" ? PRODUCT_CFG
+    : process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
   } catch (e) {
@@ -3168,4 +3223,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf, MERGED_CFG };
+module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG };
