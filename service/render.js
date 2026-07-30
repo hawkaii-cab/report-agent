@@ -410,6 +410,7 @@ const fmtDuration = (secs) => {
 };
 const fmtValue = (v, unit) => {
   if (unit === "months") return (Number(v) || 0).toFixed(1) + " mo";
+  if (unit === "seconds") return fmtDuration(v);
   return (unit === "inr" ? "₹" : "") + num(v);
 };
 
@@ -2049,6 +2050,29 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       ],
     });
   }
+  // Product report: the previous day's top-3 features by engagement count and by average
+  // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
+  // feature_time rows), unlike the static COVER_KPIS key lists.
+  if (CFG.topFeatureKpis) {
+    const top3 = (reportName, key) => metrics
+      .filter((m) => m.reportName === reportName && m.metricKey === key)
+      .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+      .slice(0, 3);
+    const featureGroups = [
+      { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
+      { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
+    ];
+    for (const g of featureGroups) {
+      if (!g.cards.length) continue;
+      content.push({
+        unbreakable: true,
+        stack: [
+          groupHeading(g),
+          kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
+        ],
+      });
+    }
+  }
   // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
   // is summed over the current month (from reportName 'month_progress'). Only the fully
   // summable money groups are shown (the Users group is day-only and dropped here).
@@ -3200,8 +3224,10 @@ const PRODUCT_CFG = {
   mergedHorizons: true,
   heroTitle: "PRODUCT REPORT",
   filePrefix: "product-report",
-  sectionNames: ["users", "active_users", "app_usage", "feature_time", "support_tickets"],
+  // support_tickets deliberately absent — it belongs to the (future) support report.
+  sectionNames: ["users", "active_users", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
+  topFeatureKpis: true,
   includeMonthPage: false,
   includeYearPage: false,
   includeDetailHandoff: false,
