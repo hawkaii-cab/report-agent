@@ -1,14 +1,19 @@
 // Google Drive delivery of the daily Suvidha PDF — replaces the old Interakt/WhatsApp send.
 // Pipeline:  out/suvidha-report-<date>.pdf → Drive folder (rolling last-7 history).
 //
-// The business report's closing page prints the folder URL (stable — contents rotate,
-// the link never changes). Every run uploads the day's PDF (overwriting in place on
-// re-runs/backfills, so no duplicates) and then deletes everything beyond the newest
-// KEEP_COUNT reports, ranked by the DATE IN THE FILENAME — not createdTime — so a
-// re-uploaded old day can never shadow a newer report out of the folder.
+// The business report's closing page links DIRECTLY to suvidha-report-latest.pdf — a
+// stable file in the same folder whose CONTENT is overwritten in place on every upload
+// of the newest day (same fileId forever, so the printed link never goes stale and
+// always opens the freshest PDF instead of the folder listing). Backfills of older
+// dates upload their dated file but leave -latest alone. Every run uploads the day's
+// PDF (overwriting in place on re-runs/backfills, so no duplicates) and then deletes
+// everything beyond the newest KEEP_COUNT reports, ranked by the DATE IN THE
+// FILENAME — not createdTime — so a re-uploaded old day can never shadow a newer
+// report out of the folder.
 //
 // Cleanup only ever touches files matching suvidha-report-YYYY-MM-DD.pdf; anything else
-// a human drops into the folder is left alone.
+// in the folder (including suvidha-report-latest.pdf and files a human drops in) is
+// left alone.
 //
 // Auth: same resolution as gcp-sheet.js — local key file (dev) → ADC (the function's
 // runtime service account) in prod. Either identity must have Editor access to the
@@ -46,6 +51,7 @@ const FOLDER_ID = process.env.DRIVE_FOLDER_ID || "1V9yZpBF8T7oXsFg-diHENd5xYYOPW
 const FOLDER_URL = `https://drive.google.com/drive/folders/${FOLDER_ID}`;
 const KEEP_COUNT = Number(process.env.DRIVE_KEEP_REPORTS || 7);
 const NAME_RE = /^suvidha-report-(\d{4}-\d{2}-\d{2})\.pdf$/;
+const LATEST_NAME = "suvidha-report-latest.pdf";
 
 function driveClient() {
   // OAuth-as-user first: Google gives service accounts zero storage quota, so SA uploads
@@ -91,9 +97,31 @@ async function listReports(drive) {
   return files.filter((f) => NAME_RE.test(f.name));
 }
 
+// The suvidha-report-latest.pdf file in the folder (or null if not created yet).
+async function findLatestFile(drive) {
+  const res = await drive.files.list({
+    q: `'${FOLDER_ID}' in parents and name = '${LATEST_NAME}' and trashed = false`,
+    fields: "files(id, name)",
+    pageSize: 1,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  return (res.data.files || [])[0] || null;
+}
+
+// Direct-open URL of suvidha-report-latest.pdf, or null before its first upload.
+// The fileId is stable (content is updated in place), so the URL printed in one
+// day's business report keeps opening the newest PDF on every later day too.
+async function getLatestReportUrl() {
+  const latest = await findLatestFile(driveClient());
+  return latest ? `https://drive.google.com/file/d/${latest.id}/view` : null;
+}
+
 // Upload out/suvidha-report-<date>.pdf into the folder. Idempotent: if that day's file
 // already exists (re-run, backfill, post-deploy smoke test) its CONTENT is replaced in
 // place — same fileId, no duplicate names, existing share links keep working.
+// When reportDate is the newest day in the folder, suvidha-report-latest.pdf is
+// upserted with the same content (backfills of older days skip this).
 async function uploadSuvidhaReport(reportDate, outDir) {
   outDir = outDir || path.join(__dirname, "..", "out");
   const name = `suvidha-report-${reportDate}.pdf`;
@@ -103,20 +131,48 @@ async function uploadSuvidhaReport(reportDate, outDir) {
   }
   const drive = driveClient();
   const media = { mimeType: "application/pdf", body: fs.createReadStream(pdfPath) };
-  const existing = (await listReports(drive)).find((f) => f.name === name);
+  const reports = await listReports(drive);
+  const existing = reports.find((f) => f.name === name);
+  let out;
   if (existing) {
     await drive.files.update({ fileId: existing.id, media, supportsAllDrives: true });
     console.log(`  drive: updated ${name} (${existing.id})`);
-    return { fileId: existing.id, name, action: "updated" };
+    out = { fileId: existing.id, name, action: "updated" };
+  } else {
+    const res = await drive.files.create({
+      requestBody: { name, parents: [FOLDER_ID] },
+      media,
+      fields: "id",
+      supportsAllDrives: true,
+    });
+    console.log(`  drive: uploaded ${name} (${res.data.id})`);
+    out = { fileId: res.data.id, name, action: "created" };
   }
-  const res = await drive.files.create({
-    requestBody: { name, parents: [FOLDER_ID] },
-    media,
-    fields: "id",
-    supportsAllDrives: true,
-  });
-  console.log(`  drive: uploaded ${name} (${res.data.id})`);
-  return { fileId: res.data.id, name, action: "created" };
+
+  // Refresh the stable -latest copy, but never let a backfill of an old day clobber
+  // it: only when reportDate is >= every dated report already in the folder.
+  const isNewest = reports.every((f) => f.name.slice(15, 25) <= reportDate);
+  if (isNewest) {
+    const latestMedia = { mimeType: "application/pdf", body: fs.createReadStream(pdfPath) };
+    const latest = await findLatestFile(drive);
+    if (latest) {
+      await drive.files.update({ fileId: latest.id, media: latestMedia, supportsAllDrives: true });
+      console.log(`  drive: refreshed ${LATEST_NAME} (${latest.id})`);
+      out.latestFileId = latest.id;
+    } else {
+      const res = await drive.files.create({
+        requestBody: { name: LATEST_NAME, parents: [FOLDER_ID] },
+        media: latestMedia,
+        fields: "id",
+        supportsAllDrives: true,
+      });
+      console.log(`  drive: created ${LATEST_NAME} (${res.data.id})`);
+      out.latestFileId = res.data.id;
+    }
+  } else {
+    console.log(`  drive: ${LATEST_NAME} untouched — ${reportDate} is a backfill, not the newest day`);
+  }
+  return out;
 }
 
 // Keep the KEEP_COUNT newest reports (by filename date), permanently delete the rest.
@@ -158,4 +214,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { uploadSuvidhaReport, cleanupOldSuvidhaReports, FOLDER_ID, FOLDER_URL };
+module.exports = {
+  uploadSuvidhaReport,
+  cleanupOldSuvidhaReports,
+  getLatestReportUrl,
+  FOLDER_ID,
+  FOLDER_URL,
+};

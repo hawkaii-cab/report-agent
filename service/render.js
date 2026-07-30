@@ -20,7 +20,7 @@ const {
   pctBarChart,
   fmtShort,
 } = require("./charts");
-const { FOLDER_URL: SUVIDHA_DRIVE_URL } = require("./drive");
+const { FOLDER_URL: SUVIDHA_DRIVE_URL, getLatestReportUrl } = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
 // Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
@@ -1833,7 +1833,7 @@ const COVER_KPIS = [
 // On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
 COVER_KPIS.forEach((g, i) => { g.color = GROUP_PALETTE[i % GROUP_PALETTE.length]; });
 
-function buildDoc({ metrics, series }, reportDate) {
+function buildDoc({ metrics, series }, reportDate, suvidhaLinkUrl = SUVIDHA_DRIVE_URL) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
   const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
   const resolveKpi = (def) => {
@@ -2117,9 +2117,11 @@ function buildDoc({ metrics, series }, reportDate) {
   );
 
   // Suvidha handoff — the detailed Suvidha report is no longer attached to the WhatsApp
-  // send; it is published to a rolling last-7-days Google Drive folder (service/drive.js).
-  // The folder URL is stable (contents rotate daily, the link never changes), so this
-  // printed link never goes stale.
+  // send; it is published to Google Drive (service/drive.js). The printed link opens
+  // suvidha-report-latest.pdf DIRECTLY — a stable fileId whose content is replaced in
+  // place every day, so the link never goes stale and never lands on a folder listing.
+  // Falls back to the folder URL only before the -latest file's first upload (or when
+  // Drive is unreachable at render time).
   content.push(
     {
       canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
@@ -2127,24 +2129,33 @@ function buildDoc({ metrics, series }, reportDate) {
     },
     { text: "Need the detailed Suvidha Report?", fontSize: 18, bold: true, color: INK },
     {
-      text: "The daily Suvidha report is published to Google Drive — the folder always holds the latest 7 days of reports.",
+      text: "The daily Suvidha report is published to Google Drive — the button below always opens the latest report.",
       fontSize: 11,
       color: MUTED,
       margin: [0, 12, 0, 10],
     },
+    // Button-styled link (single borderless cell, brand fill, white label) — the label
+    // text carries the link, so tapping the button opens the PDF.
     {
-      text: "View the latest reports here:",
-      fontSize: 11,
-      color: INK,
-      margin: [0, 0, 0, 4],
-    },
-    {
-      text: SUVIDHA_DRIVE_URL,
-      link: SUVIDHA_DRIVE_URL,
-      fontSize: 11,
-      bold: true,
-      color: CORAL,
-      decoration: "underline",
+      table: {
+        widths: ["auto"],
+        body: [
+          [
+            {
+              text: "Suvidha Detailed Report  →",
+              link: suvidhaLinkUrl,
+              fontSize: 12,
+              bold: true,
+              color: "#ffffff",
+              fillColor: CORAL,
+              margin: [18, 9, 18, 9],
+              noWrap: true,
+            },
+          ],
+        ],
+      },
+      layout: "noBorders",
+      margin: [0, 6, 0, 0],
     },
   );
 
@@ -3109,7 +3120,16 @@ async function renderPdf(reportDate, outDir, cfg) {
 
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = path.join(outDir, `${CFG.filePrefix}-${reportDate}.pdf`);
-  const doc = buildDoc(data, reportDate);
+  // Direct link to the always-current Suvidha PDF on Drive; folder URL only as a
+  // fallback (first-ever run before -latest exists, or Drive unreachable) so a Drive
+  // hiccup can never fail the business render.
+  let suvidhaLinkUrl = SUVIDHA_DRIVE_URL;
+  try {
+    suvidhaLinkUrl = (await getLatestReportUrl()) || SUVIDHA_DRIVE_URL;
+  } catch (e) {
+    console.warn(`suvidha latest-link lookup failed — falling back to folder URL: ${e.message || e}`);
+  }
+  const doc = buildDoc(data, reportDate, suvidhaLinkUrl);
   if (process.env.DEBUG_IDS === "true") {
     const ids = new Set(), refs = new Set();
     (function walk(n) {
