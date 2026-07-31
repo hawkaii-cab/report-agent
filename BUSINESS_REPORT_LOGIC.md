@@ -398,25 +398,62 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 ## 23b. Challan Drop-off Funnel (`reports/challan-funnel.js` → `challan_funnel`; PDF title "Challan Drop-off Funnel")
 
-Source: **`production.driverAppScreenCountEvents`** only. The in-app journey of the **new** challan screen, two steps in fixed order:
+**One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–8) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
 
-| Rank | Step label | `screenName` | Meaning |
+| Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
-| 1 | Challan feature opened | `challanNew` | driver tapped the challan icon |
-| 2 | Vehicle number checked | `challan_new_check_challan_submitted` | driver tapped "Check Challan" with a valid form |
+| 1 | Challan feature opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challanNew'` |
+| 2 | Vehicle number checked | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challan_new_check_challan_submitted'` |
+| 3 | Drivers who paid | `bridge` | `COUNT(DISTINCT partnerDetails_id)` on `SubChallanRequests` — **no bar**, caption only |
+| 4 | Pay Now tapped (payment initiated) | `challans` | `SubChallanRequests`, `TRUE` — i.e. `COUNT(*)` |
+| 5 | Payment received (pending) | `challans` | `st != 'paymentinitiated'` |
+| 6 | Processing | `challans` | `st NOT IN ('paymentinitiated','pending')` |
+| 7 | Completed | `challans` | `st = 'completed'` |
+| 8 | Cancelled / refunded / expired | `leak` | `st IN ('cancelled','refunded','expired')` — terminal, red callout, no bar |
 
-Per step, both units are emitted over three windows — prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement:
+`st` = `LOWER(subStatus)`. Sources: **`production.driverAppScreenCountEvents`** (ranks 1–2) and **`businessDataset.SubChallanRequests`** (ranks 3–8).
 
-- **drivers** = `COUNT(DISTINCT driverId)`, computed **per window** (never summed from daily counts — a driver active on several days must count once). This is the funnel unit and what the bars are scaled on.
-- **events** = `COUNT(*)`, the raw screen-hit count. Always ≥ drivers because of retries.
+### Why the unit changes, and how the seam is crossed
 
-Metric keys `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` / `prev_day_events` / `this_week_events` / `this_month_events`, section `funnel`. `metricLabel` = step label, `priorValue` = step rank, `insightText` = the caption printed under the step. Steps are emitted even at zero so the funnel keeps its shape on a quiet day.
+A driver can have one challan completed and another refunded, so per driver the payment stages **overlap** (30 completed + 14 leaked > 41 who paid) and distinct drivers stops being a funnel. A sub-challan has exactly one `subStatus`, so it is the honest unit from rank 4 on.
 
-Step retention (`n / n-1`, shown under each label) and the drop-off callout are computed **in the renderer** from the this-month drivers figures; they are not stored.
+Rank 3 (`bridge`) carries the driver count across the seam. It is **not drawn as a bar** — as one it would rise (41 drivers → 125 challans) and read as growth inside a strictly shrinking funnel. Instead the renderer uses it as the numerator for rank 4's retention, so the funnel never divides a challan count by a driver count: rank 4 reads *"1.1% of previous step (41 drivers)"*, not `125 / 3,600`.
 
-⚠ **Cutover:** `challanNew` replaced `challanSuvidhaNew` between **2026-07-13 and 2026-07-15**. Windows reaching before that date under-report the funnel — the traffic was still on the old screen (`challanSuvidhaNew` + `challan_suvidha_new_check_challan_submitted`, which this report does **not** count).
+### Payment stages are cumulative reached-counts
 
-⚠ **App-side steps only.** The payment steps (payment initiated → pending → processing → completed / cancelled) are **not** in this section. `businessDataset.SubChallanRequests` has no `paymentInitiated` — its earliest `subStatus` is `pending` — and the new flow's parent request collection is not synced to BigQuery. The old flow's parent (`production.challanRequests`, `status = 'paymentInitiated'`) stopped receiving rows on **2026-07-17** at the cutover, so it cannot fill the gap. See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for what the payment side does cover today. When the parent collection lands, `partnerDetails_id` on `SubChallanRequests` is the `driverId` (joins `production.drivers.driverId`) and links the payment steps back to these screen steps.
+The lifecycle is **strictly sequential**:
+
+> payment initiated → pending → processing → completed / cancelled / expired / refunded
+
+`subStatus` stores only where a row is **now**, so each stage counts every row that has *reached* it: a row sitting at `completed` necessarily passed through processing, pending and paymentInitiated, and is counted at each. Hence `processing` = challans currently processing **plus** every one that has moved past it. The clauses are written as NOT-IN of the **earlier** states rather than equality on the current one — that is what makes them cumulative.
+
+**"Pay Now tapped" is rank 4, not a gap.** Tapping Pay Now fires no screen event — it triggers the backend, which stamps `paymentInitiated`. A sub-challan row exists *only because* that happened, so every row counts and the stage total is simply `COUNT(*)`. The value `paymentinitiated` is still matched explicitly in ranks 5–6, so a row caught still sitting at it is excluded from stages it has not yet reached.
+
+**Arithmetic that must hold:** completed + leak + still-in-flight = payment initiated. On 2026-07-30 (MTD): 77 + 34 + 14 = 125. ✔
+
+### Callouts (renderer-computed, nothing stored)
+
+- **Drop-off** (red) — emitted for `drivers` steps only, where a fall is a genuine like-for-like exit.
+- **Still in progress** (amber) — for the payment stages a fall between steps is *not* a loss; the challans are still queued. Current occupancy is the difference between consecutive cumulative stages: `awaiting processing = pending − processing`, `processing now = processing − completed − leak`, `in flight = initiated − completed − leak`.
+- **Cancelled / refunded / expired** (red) — the terminal outcome row.
+
+### Windows, keys, conventions
+
+Prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement. Distinct-driver counts are computed **per window**, never summed from daily counts (a driver active on several days must count once). App steps also emit **events** = `COUNT(*)` (raw screen hits, always ≥ drivers because of retries); payment steps have no such notion and show "—".
+
+Metric keys are the same on every step — `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` / `prev_day_events` / `this_week_events` / `this_month_events` — with `metricLabel` = step label, `priorValue` = **funnel position 1–8**, `insightText` = the caption printed under the step, and `unit` doing double duty as row-kind **and** unit word: `drivers` / `challans` (a bar), `bridge` (caption only), `leak` (red callout). Steps are emitted even at zero so the funnel keeps its shape on a quiet day. (The `_drivers` key name is historical — from rank 4 on it carries sub-challans.)
+
+Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, so their bars are a few points wide and the count prints beside the bar instead of inside it (below 46pt). That smallness is the finding, not a rendering defect. Retention (one decimal below 10%, so 41 of 3,600 reads 1.1% not 1%) and all bar geometry are computed in the renderer.
+
+### Caveats
+
+⚠ **Observed `subStatus` values** are `completed`, `refunded`, `processing`, `cancelled`, `pending` (verified by dumping every column of all 125 rows). `paymentinitiated` and `expired` are handled in the clauses above but have not appeared in the data — rows are visible from `pending` onward and the sync is a nightly snapshot of current state, so a status lasting seconds would essentially never be captured. This does **not** affect rank 4, whose count is `COUNT(*)` and therefore complete regardless.
+
+⚠ **`statusUpdateHistory` is unusable** — it arrives with `beforeStatus` and `afterStatus` NULL on all 173 entries (only `at` is populated), which looks like a sync field-mapping bug. It is not needed for the stage counts above (sequence + current status is sufficient), but fixing it would give true per-row transition timestamps and let the funnel report time-in-stage.
+
+⚠ **Cutover:** `challanNew` replaced `challanSuvidhaNew` between **2026-07-13 and 2026-07-15**, and the first sub-challan row is **2026-07-09**. Windows reaching before those dates under-report the funnel — the traffic was still on the old screen (`challanSuvidhaNew` + `challan_suvidha_new_check_challan_submitted`, which this report does **not** count) and the old request table (`production.challanRequests`, which stopped receiving rows on 2026-07-17 and whose `docId` matches **zero** `SubChallanRequests.requestId`).
+
+`partnerDetails_id` on `SubChallanRequests` **is** the driverId (119 of 125 rows join `production.drivers.driverId`; 39 of the 41 payer drivers also have `challanNew` events), which is what makes rank 3 a valid bridge between the two halves. See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for the money-side view of the same table.
 
 ---
 

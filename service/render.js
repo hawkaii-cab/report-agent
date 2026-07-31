@@ -2587,92 +2587,139 @@ function guaranteedBookingRoutesSection(metrics, color) {
     margin: [0, 10, 0, 0]
   };
 }
-// Challan Drop-off Funnel — the in-app journey of the new challan screen, one horizontal bar
-// per step. Bars are scaled on THIS MONTH distinct drivers (the widest, least noisy window);
-// the caption under each step gives its retention against the previous step, and a callout
-// row marks where drivers leave. The three-window table beneath carries the raw counts.
+
+// Challan Drop-off Funnel — ONE continuous funnel: the app steps and the payment stages on a
+// single shared scale, so the collapse from feature-open to paid challan is visible in the bar
+// widths rather than split across two charts.
+//
+// The measurement unit changes partway down (distinct drivers -> sub-challans; see
+// reports/challan-funnel.js for why it must), so every bar carries its unit word, and the step
+// where it changes uses the `bridge` row's driver count for its retention — the funnel never
+// divides a challan count by a driver count.
+//
+// Because the payment stages are ~3% of the opening step, their bars are only a few points
+// wide on the shared scale. That is the finding, not a defect: the count is printed beside the
+// bar whenever the bar is too narrow to hold it.
 //
 // Reads reporting.ReportMetrics rows written by reports/challan-funnel.js: metricLabel is the
-// step name, priorValue the step's rank, insightText the step's caption.
+// step name, priorValue its position in the funnel, insightText its caption, and unit the row
+// kind — 'drivers' / 'challans' (a bar, unit word as shown), 'bridge' (caption only, no bar)
+// or 'leak' (terminal outcome, red callout).
 function challanFunnelSection(metrics, color) {
   const accent = color || INDIGO;
+
   const byStep = {};
-  metrics.forEach((m) => {
+  metrics.filter((m) => m.section === "funnel").forEach((m) => {
     const s = (byStep[m.metricLabel] ||= {
-      label: m.metricLabel, note: m.insightText, rank: m.priorValue,
-      prev: 0, week: 0, month: 0, evPrev: 0, evWeek: 0, evMonth: 0,
+      label: m.metricLabel, note: m.insightText, rank: m.priorValue, kind: m.unit,
+      prev: 0, week: 0, month: 0, evMonth: 0,
     });
     if (m.metricKey === "prev_day_drivers") s.prev = m.value;
     if (m.metricKey === "this_week_drivers") s.week = m.value;
     if (m.metricKey === "this_month_drivers") s.month = m.value;
-    if (m.metricKey === "prev_day_events") s.evPrev = m.value;
-    if (m.metricKey === "this_week_events") s.evWeek = m.value;
     if (m.metricKey === "this_month_events") s.evMonth = m.value;
   });
 
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
   if (!steps.length) return { text: "" };
 
-  // Bar geometry: the first step is the 100% reference and gets the full track.
-  const TRACK = 300;   // pt available to the widest bar
-  const MIN_BAR = 44;  // keeps the count legible when a step collapses to near zero
-  const top = steps[0].month || 0;
+  const bridge = steps.find((s) => s.kind === "bridge");
+  const bars = steps.filter((s) => s.kind !== "bridge" && s.kind !== "leak");
+  const leak = steps.find((s) => s.kind === "leak");
 
-  // Step colours walk from the section accent toward a lighter tint, so the eye follows
-  // the funnel downward the way it does in the source mock.
-  const STEP_FILLS = [accent, "#6D5FBF", "#8B7FD1"];
+  const TRACK = 290;    // pt available to the widest bar
+  const MIN_BAR = 7;    // a sliver, so a tiny stage stays proportional instead of being padded
+  const INSIDE_MIN = 46; // below this the count is printed beside the bar, not inside it
+  const LABEL_W = 190;
+  const top = bars.length ? bars[0].month : 0;
+
+  // Bars walk from the section accent toward a lighter tint so the eye follows the funnel down.
+  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1"];
 
   const rows = [];
-  steps.forEach((s, i) => {
-    const prevStep = i > 0 ? steps[i - 1] : null;
-    const retention = prevStep && prevStep.month
-      ? Math.round((s.month / prevStep.month) * 100)
-      : null;
-    const barW = top > 0
-      ? Math.max(MIN_BAR, Math.round((s.month / top) * TRACK))
-      : MIN_BAR;
+  let prevBar = null;
+
+  bars.forEach((s, i) => {
+    // Retention. Where the unit changes (drivers -> challans) comparing the raw values would
+    // divide challans by drivers, so use the bridge's driver count for that one step.
+    let retention = null;
+    let retentionNote = "entry — 100%";
+    if (prevBar) {
+      const unitChanged = prevBar.kind !== s.kind;
+      const numerator = unitChanged && bridge ? bridge.month : s.month;
+      if (prevBar.month) {
+        retention = (numerator / prevBar.month) * 100;
+        retentionNote =
+          (retention < 10 ? retention.toFixed(1) : String(Math.round(retention))) +
+          "% of previous step" +
+          (unitChanged && bridge ? ` (${num(bridge.month)} drivers)` : "");
+      } else {
+        retentionNote = "";
+      }
+    }
+
+    const barW = top > 0 ? Math.max(MIN_BAR, Math.round((s.month / top) * TRACK)) : MIN_BAR;
+    const inside = barW >= INSIDE_MIN;
+    const countText = [
+      { text: num(s.month), bold: true, fontSize: 11 },
+      { text: " " + s.kind, fontSize: 7 },
+    ];
+
+    const barCell = {
+      table: {
+        widths: [barW],
+        body: [[{
+          text: inside ? countText : "",
+          color: "#FFFFFF", alignment: "left",
+          margin: inside ? [10, 6, 10, 6] : [0, 9, 0, 9],
+          fillColor: FILLS[Math.min(i, FILLS.length - 1)],
+        }]],
+      },
+      layout: "noBorders",
+      width: "auto",
+    };
+
+    const right = inside
+      ? [barCell]
+      : [barCell, {
+          width: "auto",
+          text: countText.map((t) => ({ ...t, color: INK })),
+          margin: [6, 5, 0, 0],
+        }];
 
     rows.push({
       columns: [
         {
-          width: 190,
+          width: LABEL_W,
           stack: [
             { text: s.label, fontSize: 10, bold: true, color: INK },
             { text: s.note || "", fontSize: 7, color: MUTED, margin: [0, 1, 0, 0] },
-            {
-              text: retention == null ? "entry — 100%" : retention + "% of previous step",
-              fontSize: 7, bold: true, color: accent, margin: [0, 1, 0, 0],
-            },
+            { text: retentionNote, fontSize: 7, bold: true, color: accent, margin: [0, 1, 0, 0] },
           ],
         },
-        {
-          width: "*",
-          table: {
-            widths: [barW],
-            body: [[{
-              text: num(s.month), color: "#FFFFFF", bold: true, fontSize: 11,
-              alignment: "left", margin: [10, 6, 10, 6], fillColor: STEP_FILLS[i % STEP_FILLS.length],
-            }]],
-          },
-          layout: "noBorders",
-        },
+        ...right,
+        { width: "*", text: "" },
       ],
-      columnGap: 8,
+      columnGap: 0,
       margin: [0, 0, 0, 6],
     });
 
-    // Drop-off callout — only where drivers actually leave, so it stays a signal.
-    const lost = prevStep ? prevStep.month - s.month : 0;
+    // Drop-off callout — drivers only. Across the seam the "(N drivers)" in the retention note
+    // carries the loss instead. On the payment stages a fall between steps is NOT a drop-off:
+    // the stages are cumulative, so a challan missing from the next one is either still queued
+    // or ended in the leak row — both are accounted for by the two callouts below.
+    const lost = prevBar && prevBar.kind === s.kind && s.kind === "drivers"
+      ? prevBar.month - s.month : 0;
     if (lost > 0) {
       rows.push({
         columns: [
-          { width: 190, text: "" },
+          { width: LABEL_W, text: "" },
           {
             width: "auto",
             table: {
               widths: ["auto"],
               body: [[{
-                text: `Drop-off — ${num(lost)} drivers left after "${prevStep.label.toLowerCase()}"`,
+                text: `Drop-off — ${num(lost)} ${s.kind} left after "${prevBar.label.toLowerCase()}"`,
                 fontSize: 7.5, color: "#b91c1c", bold: true,
                 margin: [8, 4, 8, 4], fillColor: "#fee2e2",
               }]],
@@ -2684,14 +2731,74 @@ function challanFunnelSection(metrics, color) {
         margin: [0, -2, 0, 8],
       });
     }
+
+    prevBar = s;
   });
 
-  // Three-window counts. Drivers is the funnel unit (a driver counts once per window);
-  // events is the raw screen-hit count, always >= drivers because of retries.
+  // Still-in-flight callout. The payment stages are cumulative reached-counts, so the current
+  // occupancy of each stage is the difference between consecutive ones — that is where the
+  // challans missing from "Completed" actually are, and it is not a loss.
+  const challanBars = bars.filter((s) => s.kind === "challans");
+  if (challanBars.length >= 3 && leak) {
+    const [initiated, pending, processing] = challanBars;
+    const completed = challanBars[challanBars.length - 1];
+    const awaiting = pending.month - processing.month;
+    const inProcessing = processing.month - completed.month - leak.month;
+    const inFlight = initiated.month - completed.month - leak.month;
+    if (inFlight > 0) {
+      rows.push({
+        columns: [
+          { width: LABEL_W, text: "" },
+          {
+            width: "auto",
+            table: {
+              widths: ["auto"],
+              body: [[{
+                text: `Still in progress — ${num(inFlight)} challans ` +
+                  `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
+                  `${num(Math.max(inProcessing, 0))} processing)`,
+                fontSize: 7.5, color: "#92400e", bold: true,
+                margin: [8, 4, 8, 4], fillColor: "#fef3c7",
+              }]],
+            },
+            layout: "noBorders",
+          },
+        ],
+        columnGap: 8,
+        margin: [0, -2, 0, 6],
+      });
+    }
+  }
+
+  // Terminal outcome — a red callout carrying its own count, not a funnel bar.
+  if (leak) {
+    rows.push({
+      columns: [
+        { width: LABEL_W, text: "" },
+        {
+          width: "auto",
+          table: {
+            widths: ["auto"],
+            body: [[{
+              text: `${leak.label}: ${num(leak.month)}  ·  ${leak.note || ""}`,
+              fontSize: 7.5, color: "#b91c1c", bold: true,
+              margin: [8, 4, 8, 4], fillColor: "#fee2e2",
+            }]],
+          },
+          layout: "noBorders",
+        },
+      ],
+      columnGap: 8,
+      margin: [0, 0, 0, 6],
+    });
+  }
+
+  // Three-window counts for every step, including the bridge and the leak.
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
   const tableBody = [[
     { text: "STEP", ...headerStyle, alignment: "left" },
+    { text: "UNIT", ...headerStyle, alignment: "left" },
     { text: "PREV DAY", ...headerStyle, alignment: "right" },
     { text: "THIS WEEK", ...headerStyle, alignment: "right" },
     { text: "THIS MONTH", ...headerStyle, alignment: "right" },
@@ -2700,28 +2807,36 @@ function challanFunnelSection(metrics, color) {
   steps.forEach((s) => {
     tableBody.push([
       { text: s.label, ...cellStyle },
+      {
+        text: s.kind === "leak" ? "challans" : s.kind === "bridge" ? "drivers" : s.kind,
+        ...cellStyle, fontSize: 8, color: MUTED,
+      },
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
       { text: num(s.week), ...cellStyle, bold: true, alignment: "right" },
       { text: num(s.month), ...cellStyle, bold: true, alignment: "right" },
-      { text: num(s.evMonth), ...cellStyle, alignment: "right", color: MUTED },
+      { text: s.evMonth ? num(s.evMonth) : "—", ...cellStyle, alignment: "right", color: MUTED },
     ]);
   });
 
   return {
     stack: [
       {
-        text: "Each step as a share of the drivers who opened the feature. Counts are distinct " +
-          "drivers; bars are scaled on this month.",
+        text: "One funnel, opening the feature through to a paid challan. All bars share the " +
+          "same scale, so the payment stages are genuinely this small next to the app steps.",
         fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
       },
       { stack: rows, margin: [12, 0, 0, 4] },
       {
-        table: { headerRows: 1, widths: ["*", "auto", "auto", "auto", "auto"], body: tableBody },
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+          body: tableBody,
+        },
         layout: {
           hLineWidth: (i) => (i === 1 ? 1.2 : 0),
           vLineWidth: () => 0,
           hLineColor: () => accent,
-          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingLeft: (i) => (i === 0 ? 0 : 12),
           paddingRight: () => 0,
           paddingTop: () => 4,
           paddingBottom: () => 4,
@@ -2729,8 +2844,12 @@ function challanFunnelSection(metrics, color) {
         margin: [12, 6, 0, 3],
       },
       {
-        text: "App-side steps only. The payment steps (payment initiated, pending, processing, " +
-          "completed / cancelled) are not yet available in BigQuery and will be added later.",
+        text: "The unit changes at the payment steps: a driver can have one challan completed " +
+          "and another refunded, so payment is counted per sub-challan, not per driver — " +
+          "\"Drivers who paid\" carries the driver count across that seam. Payment stages are " +
+          "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
+          "then completed / cancelled / expired / refunded), so a challan counts at every " +
+          "stage it has passed through — the completed ones are counted in processing too.",
         fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0],
       },
     ],
