@@ -396,6 +396,30 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 ---
 
+## 23b. Challan Drop-off Funnel (`reports/challan-funnel.js` → `challan_funnel`; PDF title "Challan Drop-off Funnel")
+
+Source: **`production.driverAppScreenCountEvents`** only. The in-app journey of the **new** challan screen, two steps in fixed order:
+
+| Rank | Step label | `screenName` | Meaning |
+|---|---|---|---|
+| 1 | Challan feature opened | `challanNew` | driver tapped the challan icon |
+| 2 | Vehicle number checked | `challan_new_check_challan_submitted` | driver tapped "Check Challan" with a valid form |
+
+Per step, both units are emitted over three windows — prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement:
+
+- **drivers** = `COUNT(DISTINCT driverId)`, computed **per window** (never summed from daily counts — a driver active on several days must count once). This is the funnel unit and what the bars are scaled on.
+- **events** = `COUNT(*)`, the raw screen-hit count. Always ≥ drivers because of retries.
+
+Metric keys `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` / `prev_day_events` / `this_week_events` / `this_month_events`, section `funnel`. `metricLabel` = step label, `priorValue` = step rank, `insightText` = the caption printed under the step. Steps are emitted even at zero so the funnel keeps its shape on a quiet day.
+
+Step retention (`n / n-1`, shown under each label) and the drop-off callout are computed **in the renderer** from the this-month drivers figures; they are not stored.
+
+⚠ **Cutover:** `challanNew` replaced `challanSuvidhaNew` between **2026-07-13 and 2026-07-15**. Windows reaching before that date under-report the funnel — the traffic was still on the old screen (`challanSuvidhaNew` + `challan_suvidha_new_check_challan_submitted`, which this report does **not** count).
+
+⚠ **App-side steps only.** The payment steps (payment initiated → pending → processing → completed / cancelled) are **not** in this section. `businessDataset.SubChallanRequests` has no `paymentInitiated` — its earliest `subStatus` is `pending` — and the new flow's parent request collection is not synced to BigQuery. The old flow's parent (`production.challanRequests`, `status = 'paymentInitiated'`) stopped receiving rows on **2026-07-17** at the cutover, so it cannot fill the gap. See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for what the payment side does cover today. When the parent collection lands, `partnerDetails_id` on `SubChallanRequests` is the `driverId` (joins `production.drivers.driverId`) and links the payment steps back to these screen steps.
+
+---
+
 ## 24. Feature Engagement (`reports/app-usage.js` → `app_usage`; PDF title "Feature Engagement")
 
 Source: **`production.driverAppScreenCountEvents`**. `COUNT(DISTINCT driverId)` per feature — unique drivers, not event counts. Windows: prev day / **week-to-date** (Mon → report day) / **month-to-date**.

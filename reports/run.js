@@ -45,6 +45,7 @@ const REPORTS = [
   require('./guaranteed-booking-routes'),
   require('./club-analytics'),
   require('./challan-analytics'),
+  require('./challan-funnel'),
   require('./app-usage'),
   require('./feature-time'),
   require('./support-tickets'),

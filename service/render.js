@@ -370,6 +370,11 @@ const SECTIONS = [
     color: "#0d9488",
   },
   {
+    name: "challan_funnel",
+    title: "Challan Drop-off Funnel",
+    color: "#4338ca",
+  },
+  {
     name: "app_usage",
     title: "Feature Engagement",
     color: "#4f46e5",
@@ -1032,7 +1037,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1938,6 +1943,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "guaranteed_booking_routes") {
       sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
+    if (sec.name === "challan_funnel") {
+      sectionContent.push(challanFunnelSection(metrics.filter(m => m.reportName === "challan_funnel"), sec.color));
+    }
     if (sec.name === "app_usage") {
       sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
     }
@@ -2245,7 +2253,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2579,6 +2587,157 @@ function guaranteedBookingRoutesSection(metrics, color) {
     margin: [0, 10, 0, 0]
   };
 }
+// Challan Drop-off Funnel — the in-app journey of the new challan screen, one horizontal bar
+// per step. Bars are scaled on THIS MONTH distinct drivers (the widest, least noisy window);
+// the caption under each step gives its retention against the previous step, and a callout
+// row marks where drivers leave. The three-window table beneath carries the raw counts.
+//
+// Reads reporting.ReportMetrics rows written by reports/challan-funnel.js: metricLabel is the
+// step name, priorValue the step's rank, insightText the step's caption.
+function challanFunnelSection(metrics, color) {
+  const accent = color || INDIGO;
+  const byStep = {};
+  metrics.forEach((m) => {
+    const s = (byStep[m.metricLabel] ||= {
+      label: m.metricLabel, note: m.insightText, rank: m.priorValue,
+      prev: 0, week: 0, month: 0, evPrev: 0, evWeek: 0, evMonth: 0,
+    });
+    if (m.metricKey === "prev_day_drivers") s.prev = m.value;
+    if (m.metricKey === "this_week_drivers") s.week = m.value;
+    if (m.metricKey === "this_month_drivers") s.month = m.value;
+    if (m.metricKey === "prev_day_events") s.evPrev = m.value;
+    if (m.metricKey === "this_week_events") s.evWeek = m.value;
+    if (m.metricKey === "this_month_events") s.evMonth = m.value;
+  });
+
+  const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
+  if (!steps.length) return { text: "" };
+
+  // Bar geometry: the first step is the 100% reference and gets the full track.
+  const TRACK = 300;   // pt available to the widest bar
+  const MIN_BAR = 44;  // keeps the count legible when a step collapses to near zero
+  const top = steps[0].month || 0;
+
+  // Step colours walk from the section accent toward a lighter tint, so the eye follows
+  // the funnel downward the way it does in the source mock.
+  const STEP_FILLS = [accent, "#6D5FBF", "#8B7FD1"];
+
+  const rows = [];
+  steps.forEach((s, i) => {
+    const prevStep = i > 0 ? steps[i - 1] : null;
+    const retention = prevStep && prevStep.month
+      ? Math.round((s.month / prevStep.month) * 100)
+      : null;
+    const barW = top > 0
+      ? Math.max(MIN_BAR, Math.round((s.month / top) * TRACK))
+      : MIN_BAR;
+
+    rows.push({
+      columns: [
+        {
+          width: 190,
+          stack: [
+            { text: s.label, fontSize: 10, bold: true, color: INK },
+            { text: s.note || "", fontSize: 7, color: MUTED, margin: [0, 1, 0, 0] },
+            {
+              text: retention == null ? "entry — 100%" : retention + "% of previous step",
+              fontSize: 7, bold: true, color: accent, margin: [0, 1, 0, 0],
+            },
+          ],
+        },
+        {
+          width: "*",
+          table: {
+            widths: [barW],
+            body: [[{
+              text: num(s.month), color: "#FFFFFF", bold: true, fontSize: 11,
+              alignment: "left", margin: [10, 6, 10, 6], fillColor: STEP_FILLS[i % STEP_FILLS.length],
+            }]],
+          },
+          layout: "noBorders",
+        },
+      ],
+      columnGap: 8,
+      margin: [0, 0, 0, 6],
+    });
+
+    // Drop-off callout — only where drivers actually leave, so it stays a signal.
+    const lost = prevStep ? prevStep.month - s.month : 0;
+    if (lost > 0) {
+      rows.push({
+        columns: [
+          { width: 190, text: "" },
+          {
+            width: "auto",
+            table: {
+              widths: ["auto"],
+              body: [[{
+                text: `Drop-off — ${num(lost)} drivers left after "${prevStep.label.toLowerCase()}"`,
+                fontSize: 7.5, color: "#b91c1c", bold: true,
+                margin: [8, 4, 8, 4], fillColor: "#fee2e2",
+              }]],
+            },
+            layout: "noBorders",
+          },
+        ],
+        columnGap: 8,
+        margin: [0, -2, 0, 8],
+      });
+    }
+  });
+
+  // Three-window counts. Drivers is the funnel unit (a driver counts once per window);
+  // events is the raw screen-hit count, always >= drivers because of retries.
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+  const tableBody = [[
+    { text: "STEP", ...headerStyle, alignment: "left" },
+    { text: "PREV DAY", ...headerStyle, alignment: "right" },
+    { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+    { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    { text: "EVENTS (MONTH)", ...headerStyle, alignment: "right" },
+  ]];
+  steps.forEach((s) => {
+    tableBody.push([
+      { text: s.label, ...cellStyle },
+      { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.month), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.evMonth), ...cellStyle, alignment: "right", color: MUTED },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        text: "Each step as a share of the drivers who opened the feature. Counts are distinct " +
+          "drivers; bars are scaled on this month.",
+        fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
+      },
+      { stack: rows, margin: [12, 0, 0, 4] },
+      {
+        table: { headerRows: 1, widths: ["*", "auto", "auto", "auto", "auto"], body: tableBody },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => accent,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 6, 0, 3],
+      },
+      {
+        text: "App-side steps only. The payment steps (payment initiated, pending, processing, " +
+          "completed / cancelled) are not yet available in BigQuery and will be added later.",
+        fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0],
+      },
+    ],
+    margin: [0, 10, 0, 0],
+  };
+}
+
 function appUsageSection(metrics, color) {
   const byFeature = {};
   metrics.forEach(m => {
@@ -3225,7 +3384,7 @@ const PRODUCT_CFG = {
   heroTitle: "PRODUCT REPORT",
   filePrefix: "product-report",
   // support_tickets deliberately absent — it belongs to the (future) support report.
-  sectionNames: ["users", "active_users", "app_usage", "feature_time"],
+  sectionNames: ["users", "active_users", "challan_funnel", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
   topFeatureKpis: true,
   includeMonthPage: false,
