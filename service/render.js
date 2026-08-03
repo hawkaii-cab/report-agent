@@ -1811,6 +1811,10 @@ const COVER_KPIS = [
       { key: "rev_subscription_revenue", label: "Subscription Revenue" },
       { key: "rev_booking_revenue", label: "Booking Revenue" },
       { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
+      // Vendor Revenue — subscription payments with no driverId and amount > Rs.5,000
+      // (GST-excluded). A SUBSET of Subscription Revenue above, shown for visibility only;
+      // the group's cards therefore do not sum to Total Revenue.
+      { key: "rev_vendor_revenue", label: "Vendor Revenue" },
     ]
   },
   {

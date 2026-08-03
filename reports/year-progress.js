@@ -19,6 +19,7 @@ const LABELS = {
   rev_booking_revenue: 'Booking Revenue',
   suvidha_total_revenue: 'Suvidha Revenue',
   rev_guaranteed_trips_revenue: 'Guaranteed Trips Revenue',
+  rev_vendor_revenue: 'Vendor Revenue',
   total_profit: 'Total Profit',
   profit_total_expense: 'Total Expense',
   total_expense: 'Marketing Expense',
@@ -96,6 +97,14 @@ async function build(reportDate) {
     '  GROUP BY istDate ' +
     ') gt ON s.istDate = gt.istDate ' +
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d)',
+    p);
+
+  // Vendor revenue (YTD) — mirrors revenue.js: v_vendor_revenue_daily, already GST-excluded.
+  // A subset of rev_subscription_revenue above (same category='subscription' payments), so it
+  // is reported alongside the revenue splits, never summed into total_revenue.
+  const [ven] = await query(
+    'SELECT IFNULL(SUM(revenue), 0) AS rev_vendor_revenue ' +
+    'FROM `bwi-cabswalle.reporting.v_vendor_revenue_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
   // Suvidha revenue — mirrors suvidha.js (serviceCharge / 1.18, split by grp).
@@ -208,7 +217,7 @@ async function build(reportDate) {
     suvidha_revenue_collection: split.revenue,
   };
 
-  const v = { ...col, ...rev, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, driver_wallet_balance };
+  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, driver_wallet_balance };
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'ytd', metricKey: k, metricLabel: LABELS[k],

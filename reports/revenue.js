@@ -22,7 +22,8 @@ async function build(reportDate) {
     '  IFNULL(s.revenue, 0) AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
     '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
-    '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
+    '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue, ' +
+    '  IFNULL(v.revenue, 0) AS vendor_revenue ' +
     'FROM spine sp ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_daily` s ON s.istDate = sp.istDate ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON b.istDate = sp.istDate ' +
@@ -36,6 +37,7 @@ async function build(reportDate) {
     '  WHERE status = \'completed\' ' +
     '  GROUP BY istDate ' +
     ') gt ON gt.istDate = sp.istDate ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_vendor_revenue_daily` v ON v.istDate = sp.istDate ' +
     'ORDER BY sp.istDate',
     { start: windowStart, d: reportDate }
   );
@@ -47,6 +49,11 @@ async function build(reportDate) {
   const suv = Number(day(reportDate).suvidha_revenue || 0);
   const gt = Number(day(reportDate).guaranteed_revenue || 0) / 1.18;
   const total = sub + book + suv + gt;
+  // Vendor revenue — already GST-excluded by the view. NOT added to `total`: these payments
+  // are category='subscription', so v_subscription_daily already counts them inside `sub`.
+  // It is a read-out of the vendor slice, not a new revenue stream.
+  const vendor = Number(day(reportDate).vendor_revenue || 0);
+  const vendorPrior = Number(day(prior).vendor_revenue || 0);
 
   const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
   const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
@@ -65,6 +72,9 @@ async function build(reportDate) {
     mk('breakdown', 'rev_booking_revenue', 'Booking Revenue', book, bookPrior, 'inr'),
     mk('breakdown', 'rev_suvidha_revenue', 'Suvidha Revenue', suv, suvPrior, 'inr'),
     mk('breakdown', 'rev_guaranteed_trips_revenue', 'Guaranteed Trips Revenue', gt, gtPrior, 'inr'),
+    // section 'summary' — render only picks up 'headline'/'breakdown' for the Revenue
+    // section body, so this row surfaces ONLY as a KEY METRICS / MTD / YTD KPI card.
+    mk('summary', 'rev_vendor_revenue', 'Vendor Revenue', vendor, vendorPrior, 'inr'),
   ];
 
   const series = [];

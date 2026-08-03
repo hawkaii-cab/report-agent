@@ -66,6 +66,29 @@ Cabswale's net take, four streams LEFT-joined onto a **generated date spine**
 | **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`) | `businessDataset.guaranteedTrips` | `SUM(advanceAmount)` where `status = 'completed'`, by `createdAt` day, `÷ 1.18`. |
 | **Total Revenue** (`total_revenue`) | — | exact sum of the four above. |
 
+### Vendor Revenue (`rev_vendor_revenue`) — KPI card only
+
+| Number | Source | Logic |
+|---|---|---|
+| **Vendor Revenue** (`rev_vendor_revenue`) | `reporting.v_vendor_revenue_daily` ← `businessDataset.Payments` | `SUM(amount) ÷ 1.18` where `category = 'subscription'` **AND** `driverId IS NULL` **AND** `amount > 5000`, bucketed by `DATE(createdAt,'Asia/Kolkata')`. |
+
+Subscription money paid by **vendors** rather than individual drivers. A vendor payment is
+identified by *both* conditions together: `driverId IS NULL` (not attached to a driver
+account) **and** `amount > 5000` (above every individual driver plan). `driverId IS NULL`
+alone sweeps in ~4.9k tiny historical rows down to ₹1; `amount > 5000` alone would misread a
+driver plan above ₹5,000 as vendor money if one ever launches.
+
+⚠ **Not a fifth stream — a subset.** These payments are `category='subscription'`, so
+`v_subscription_daily` already counts them inside **Subscription Revenue** and therefore
+inside **Total Revenue**. Vendor Revenue is reported *alongside* the four streams for
+visibility and is **never added** to `total_revenue`; the Revenue KPI group consequently
+does not sum to Total Revenue.
+
+Emitted with `section = 'summary'` (not `'headline'`/`'breakdown'`), so it renders **only**
+as a KPI card — on KEY METRICS (prev-day, from `revenue`), MONTH-TO-DATE (from
+`month_progress`) and YEAR-TO-DATE (from `year_progress`). It has no row in the Revenue
+section table, no trend chart and no forecast series.
+
 ⚠ **Each stream zeroes independently.** The spine must stay generated. Previously the query
 was driven `FROM v_subscription_daily`, so a day with no subscription row dropped the whole
 row and reported booking, suvidha, guaranteed *and* total as ₹0. This fired for real on
