@@ -89,7 +89,7 @@ const PAYMENT_STAGES = [
   },
 ];
 
-// App steps: distinct drivers AND raw events, over prev day / week-to-date / month-to-date.
+// App steps: distinct drivers over prev day / week-to-date / month-to-date.
 // COUNT(DISTINCT driverId) is computed per window, never summed from daily counts — a driver
 // active on several days must count once.
 const appQuery = `
@@ -105,11 +105,8 @@ const appQuery = `
   SELECT
     s.rank_,
     s.screen_name,
-    COUNTIF(e.d = @reportDate)                                                AS events_prev,
     COUNT(DISTINCT IF(e.d = @reportDate, e.driverId, NULL))                   AS drivers_prev,
-    COUNTIF(e.d BETWEEN @wStart AND @reportDate)                              AS events_week,
     COUNT(DISTINCT IF(e.d BETWEEN @wStart AND @reportDate, e.driverId, NULL)) AS drivers_week,
-    COUNT(e.d)                                                                AS events_month,
     COUNT(DISTINCT e.driverId)                                                AS drivers_month
   FROM steps s
   LEFT JOIN ev e ON e.screenName = s.screen_name
@@ -186,16 +183,12 @@ async function build(reportDate) {
     row('prev_day_drivers', vals.prev);
     row('this_week_drivers', vals.week);
     row('this_month_drivers', vals.month);
-    row('prev_day_events', vals.evPrev);
-    row('this_week_events', vals.evWeek);
-    row('this_month_events', vals.evMonth);
   };
 
   APP_STEPS.forEach((step) => {
     const r = byScreen[step.screen] || {};
     push(step, 'drivers', {
       prev: r.drivers_prev, week: r.drivers_week, month: r.drivers_month,
-      evPrev: r.events_prev, evWeek: r.events_week, evMonth: r.events_month,
     });
   });
 

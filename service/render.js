@@ -2614,12 +2614,11 @@ function challanFunnelSection(metrics, color) {
   metrics.filter((m) => m.section === "funnel" && m.unit !== "bridge").forEach((m) => {
     const s = (byStep[m.metricLabel] ||= {
       label: m.metricLabel, note: m.insightText, rank: m.priorValue, kind: m.unit,
-      prev: 0, week: 0, month: 0, evMonth: 0,
+      prev: 0, week: 0, month: 0,
     });
     if (m.metricKey === "prev_day_drivers") s.prev = m.value;
     if (m.metricKey === "this_week_drivers") s.week = m.value;
     if (m.metricKey === "this_month_drivers") s.month = m.value;
-    if (m.metricKey === "this_month_events") s.evMonth = m.value;
   });
 
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
@@ -2803,7 +2802,6 @@ function challanFunnelSection(metrics, color) {
     { text: "PREV DAY", ...headerStyle, alignment: "right" },
     { text: "THIS WEEK", ...headerStyle, alignment: "right" },
     { text: "THIS MONTH", ...headerStyle, alignment: "right" },
-    { text: "EVENTS (MONTH)", ...headerStyle, alignment: "right" },
   ]];
   steps.forEach((s) => {
     tableBody.push([
@@ -2815,7 +2813,6 @@ function challanFunnelSection(metrics, color) {
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
       { text: num(s.week), ...cellStyle, bold: true, alignment: "right" },
       { text: num(s.month), ...cellStyle, bold: true, alignment: "right" },
-      { text: s.evMonth ? num(s.evMonth) : "—", ...cellStyle, alignment: "right", color: MUTED },
     ]);
   });
 
@@ -2830,7 +2827,7 @@ function challanFunnelSection(metrics, color) {
       {
         table: {
           headerRows: 1,
-          widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+          widths: ["*", "auto", "auto", "auto", "auto"],
           body: tableBody,
         },
         layout: {

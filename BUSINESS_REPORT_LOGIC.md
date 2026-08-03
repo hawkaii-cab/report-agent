@@ -438,11 +438,13 @@ The lifecycle is **strictly sequential**:
 
 ### Windows, keys, conventions
 
-Prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement. Distinct-driver counts are computed **per window**, never summed from daily counts (a driver active on several days must count once). App steps also emit **events** = `COUNT(*)` (raw screen hits, always ≥ drivers because of retries); payment steps have no such notion and show "—".
+Prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement. Distinct-driver counts are computed **per window**, never summed from daily counts (a driver active on several days must count once).
 
-Metric keys are the same on every step — `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` / `prev_day_events` / `this_week_events` / `this_month_events` — with `metricLabel` = step label, `priorValue` = **funnel position 1–8**, `insightText` = the caption printed under the step, and `unit` doing double duty as row-kind **and** unit word: `drivers` / `challans` (a bar), `bridge` (caption only), `leak` (red callout). Steps are emitted even at zero so the funnel keeps its shape on a quiet day. (The `_drivers` key name is historical — from rank 4 on it carries sub-challans.)
+Metric keys are the same on every step — `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` — with `metricLabel` = step label, `priorValue` = **funnel position 1–7**, `insightText` = the caption printed under the step, and `unit` doing double duty as row-kind **and** unit word: `drivers` / `challans` (a bar), `leak` (red callout). Steps are emitted even at zero so the funnel keeps its shape on a quiet day. (The `_drivers` key name is historical — from rank 3 on it carries sub-challans.)
 
-Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, so their bars are a few points wide and the count prints beside the bar instead of inside it (below 46pt). That smallness is the finding, not a rendering defect. Retention (one decimal below 10%, so 41 of 3,600 reads 1.1% not 1%) and all bar geometry are computed in the renderer.
+A raw-event count (`COUNT(*)` of screen hits, always ≥ drivers because of retries) was emitted for the app steps as `prev_day_events` / `this_week_events` / `this_month_events` and shown as an "EVENTS (MONTH)" table column. Both the column and the three keys were **removed on 2026-08-03**; the funnel is distinct-driver / sub-challan counts only.
+
+Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, so their bars are a few points wide and the count prints beside the bar instead of inside it (below 46pt). That smallness is the finding, not a rendering defect. Retention (one decimal below 10%) and all bar geometry are computed in the renderer.
 
 ### Caveats
 
