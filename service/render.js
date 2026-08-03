@@ -2594,8 +2594,7 @@ function guaranteedBookingRoutesSection(metrics, color) {
 //
 // The measurement unit changes partway down (distinct drivers -> sub-challans; see
 // reports/challan-funnel.js for why it must), so every bar carries its unit word, and the step
-// where it changes uses the `bridge` row's driver count for its retention — the funnel never
-// divides a challan count by a driver count.
+// where it changes prints no retention percentage — challans over drivers is not a ratio.
 //
 // Because the payment stages are ~3% of the opening step, their bars are only a few points
 // wide on the shared scale. That is the finding, not a defect: the count is printed beside the
@@ -2603,13 +2602,16 @@ function guaranteedBookingRoutesSection(metrics, color) {
 //
 // Reads reporting.ReportMetrics rows written by reports/challan-funnel.js: metricLabel is the
 // step name, priorValue its position in the funnel, insightText its caption, and unit the row
-// kind — 'drivers' / 'challans' (a bar, unit word as shown), 'bridge' (caption only, no bar)
-// or 'leak' (terminal outcome, red callout).
+// kind — 'drivers' / 'challans' (a bar, unit word as shown) or 'leak' (terminal outcome,
+// red callout).
 function challanFunnelSection(metrics, color) {
   const accent = color || INDIGO;
 
+  // `bridge` ("Drivers who paid") was dropped from the funnel on 2026-08-03, but rows for
+  // dates rolled up before then are still in ReportMetrics — skip them so re-rendering an
+  // older date does not resurrect the step as a bar.
   const byStep = {};
-  metrics.filter((m) => m.section === "funnel").forEach((m) => {
+  metrics.filter((m) => m.section === "funnel" && m.unit !== "bridge").forEach((m) => {
     const s = (byStep[m.metricLabel] ||= {
       label: m.metricLabel, note: m.insightText, rank: m.priorValue, kind: m.unit,
       prev: 0, week: 0, month: 0, evMonth: 0,
@@ -2623,8 +2625,7 @@ function challanFunnelSection(metrics, color) {
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
   if (!steps.length) return { text: "" };
 
-  const bridge = steps.find((s) => s.kind === "bridge");
-  const bars = steps.filter((s) => s.kind !== "bridge" && s.kind !== "leak");
+  const bars = steps.filter((s) => s.kind !== "leak");
   const leak = steps.find((s) => s.kind === "leak");
 
   const TRACK = 290;    // pt available to the widest bar
@@ -2640,19 +2641,19 @@ function challanFunnelSection(metrics, color) {
   let prevBar = null;
 
   bars.forEach((s, i) => {
-    // Retention. Where the unit changes (drivers -> challans) comparing the raw values would
-    // divide challans by drivers, so use the bridge's driver count for that one step.
+    // Retention. Only meaningful between two steps sharing a unit — across the
+    // drivers -> challans seam the ratio would divide challans by drivers, so it is
+    // suppressed and the unit change is stated instead.
     let retention = null;
     let retentionNote = "entry — 100%";
     if (prevBar) {
-      const unitChanged = prevBar.kind !== s.kind;
-      const numerator = unitChanged && bridge ? bridge.month : s.month;
-      if (prevBar.month) {
-        retention = (numerator / prevBar.month) * 100;
+      if (prevBar.kind !== s.kind) {
+        retentionNote = `unit changes to ${s.kind} — not comparable to the step above`;
+      } else if (prevBar.month) {
+        retention = (s.month / prevBar.month) * 100;
         retentionNote =
           (retention < 10 ? retention.toFixed(1) : String(Math.round(retention))) +
-          "% of previous step" +
-          (unitChanged && bridge ? ` (${num(bridge.month)} drivers)` : "");
+          "% of previous step";
       } else {
         retentionNote = "";
       }
@@ -2793,7 +2794,7 @@ function challanFunnelSection(metrics, color) {
     });
   }
 
-  // Three-window counts for every step, including the bridge and the leak.
+  // Three-window counts for every step, including the leak.
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
   const tableBody = [[
@@ -2808,7 +2809,7 @@ function challanFunnelSection(metrics, color) {
     tableBody.push([
       { text: s.label, ...cellStyle },
       {
-        text: s.kind === "leak" ? "challans" : s.kind === "bridge" ? "drivers" : s.kind,
+        text: s.kind === "leak" ? "challans" : s.kind,
         ...cellStyle, fontSize: 8, color: MUTED,
       },
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
@@ -2846,7 +2847,7 @@ function challanFunnelSection(metrics, color) {
       {
         text: "The unit changes at the payment steps: a driver can have one challan completed " +
           "and another refunded, so payment is counted per sub-challan, not per driver — " +
-          "\"Drivers who paid\" carries the driver count across that seam. Payment stages are " +
+          "those steps are not a percentage of the driver steps above them. Payment stages are " +
           "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
           "then completed / cancelled / expired / refunded), so a challan counts at every " +
           "stage it has passed through — the completed ones are counted in processing too.",

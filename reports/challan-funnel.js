@@ -7,11 +7,11 @@
 //   steps 3-6  unit = sub-challans      (businessDataset.SubChallanRequests)
 //
 // It has to change. A driver can have one challan completed and another refunded, so per driver
-// the payment stages overlap (30 completed + 14 leaked > 41 who paid) and "distinct drivers"
-// stops being a funnel. A sub-challan has exactly one subStatus, so it is the honest unit there.
-// The `bridge` row (drivers who paid) carries the driver-unit count across the seam, which is
-// what makes the drivers -> challans transition legible: it is the number the renderer uses for
-// that step's retention, so the funnel never divides a challan count by a driver count.
+// the payment stages overlap and "distinct drivers" stops being a funnel. A sub-challan has
+// exactly one subStatus, so it is the honest unit there.
+//
+// Nothing carries a driver-unit count across the seam, so there is no meaningful retention
+// percentage at the drivers -> challans transition; the renderer prints the unit change instead.
 //
 // Cutover note: `challanNew` replaced `challanSuvidhaNew` between 2026-07-13 and 2026-07-15,
 // and the first sub-challan row is 2026-07-09. Windows reaching before that under-report the
@@ -89,15 +89,6 @@ const PAYMENT_STAGES = [
   },
 ];
 
-// Carries the driver-unit count across the drivers -> challans seam. Rendered as a caption on
-// the "Pay Now tapped" step rather than as its own bar: as a bar it would rise (41 drivers ->
-// 125 challans) and read as growth in what is a strictly shrinking funnel.
-const BRIDGE_STEP = {
-  label: 'Drivers who paid',
-  note: 'reached payment — at least one sub-challan created',
-  unit: 'bridge',
-};
-
 // App steps: distinct drivers AND raw events, over prev day / week-to-date / month-to-date.
 // COUNT(DISTINCT driverId) is computed per window, never summed from daily counts — a driver
 // active on several days must count once.
@@ -126,8 +117,7 @@ const appQuery = `
   ORDER BY s.rank_;
 `;
 
-// One scalar row carrying every payment stage × window in sub-challans, plus the bridge step's
-// distinct-driver count. partnerDetails_id is the driverId (it joins production.drivers.driverId).
+// One scalar row carrying every payment stage × window, counted in sub-challans.
 function paymentQuery() {
   const parts = [];
   PAYMENT_STAGES.forEach(({ key, where }) => {
@@ -137,16 +127,10 @@ function paymentQuery() {
       `COUNTIF(d BETWEEN @mStart AND @reportDate AND (${where})) AS ${key}_month`
     );
   });
-  parts.push(
-    'COUNT(DISTINCT IF(d = @reportDate, driverId, NULL))                   AS payers_prev',
-    'COUNT(DISTINCT IF(d BETWEEN @wStart AND @reportDate, driverId, NULL)) AS payers_week',
-    'COUNT(DISTINCT IF(d BETWEEN @mStart AND @reportDate, driverId, NULL)) AS payers_month'
-  );
   return `
     WITH x AS (
       SELECT DATE(createdAt, 'Asia/Kolkata') AS d,
-             LOWER(subStatus)                AS st,
-             partnerDetails_id               AS driverId
+             LOWER(subStatus)                AS st
       FROM ${SC}
     )
     SELECT ${parts.join(',\n           ')} FROM x;
@@ -181,8 +165,8 @@ async function build(reportDate) {
   // One continuous ranked list. Every step is emitted even at zero, so the funnel keeps its
   // shape on a quiet day.
   //   priorValue  — position in the funnel, 1..n
-  //   unit        — row kind AND unit word: 'drivers' / 'challans' (bar), 'bridge' (caption
-  //                 only, no bar), 'leak' (terminal outcome, red callout)
+  //   unit        — row kind AND unit word: 'drivers' / 'challans' (bar), 'leak' (terminal
+  //                 outcome, red callout)
   //   insightText — the caption printed under the step label
   let rank = 0;
   const push = (step, unit, vals) => {
@@ -213,12 +197,6 @@ async function build(reportDate) {
       prev: r.drivers_prev, week: r.drivers_week, month: r.drivers_month,
       evPrev: r.events_prev, evWeek: r.events_week, evMonth: r.events_month,
     });
-  });
-
-  // The seam: drivers who reached payment. Ranked between the app steps and the payment
-  // stages so the renderer can find it, but drawn as a caption, not a bar.
-  push(BRIDGE_STEP, 'bridge', {
-    prev: pay.payers_prev, week: pay.payers_week, month: pay.payers_month,
   });
 
   PAYMENT_STAGES.forEach((stage) => {

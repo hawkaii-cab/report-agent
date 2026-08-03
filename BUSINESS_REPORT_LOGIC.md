@@ -398,26 +398,25 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 ## 23b. Challan Drop-off Funnel (`reports/challan-funnel.js` → `challan_funnel`; PDF title "Challan Drop-off Funnel")
 
-**One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–8) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
+**One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–7) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
 
 | Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
 | 1 | Challan feature opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challanNew'` |
 | 2 | Vehicle number checked | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challan_new_check_challan_submitted'` |
-| 3 | Drivers who paid | `bridge` | `COUNT(DISTINCT partnerDetails_id)` on `SubChallanRequests` — **no bar**, caption only |
-| 4 | Pay Now tapped (payment initiated) | `challans` | `SubChallanRequests`, `TRUE` — i.e. `COUNT(*)` |
-| 5 | Payment received (pending) | `challans` | `st != 'paymentinitiated'` |
-| 6 | Processing | `challans` | `st NOT IN ('paymentinitiated','pending')` |
-| 7 | Completed | `challans` | `st = 'completed'` |
-| 8 | Cancelled / refunded / expired | `leak` | `st IN ('cancelled','refunded','expired')` — terminal, red callout, no bar |
+| 3 | Pay Now tapped (payment initiated) | `challans` | `SubChallanRequests`, `TRUE` — i.e. `COUNT(*)` |
+| 4 | Payment received (pending) | `challans` | `st != 'paymentinitiated'` |
+| 5 | Processing | `challans` | `st NOT IN ('paymentinitiated','pending')` |
+| 6 | Completed | `challans` | `st = 'completed'` |
+| 7 | Cancelled / refunded / expired | `leak` | `st IN ('cancelled','refunded','expired')` — terminal, red callout, no bar |
 
-`st` = `LOWER(subStatus)`. Sources: **`production.driverAppScreenCountEvents`** (ranks 1–2) and **`businessDataset.SubChallanRequests`** (ranks 3–8).
+`st` = `LOWER(subStatus)`. Sources: **`production.driverAppScreenCountEvents`** (ranks 1–2) and **`businessDataset.SubChallanRequests`** (ranks 3–7).
 
-### Why the unit changes, and how the seam is crossed
+### Why the unit changes, and what happens at the seam
 
-A driver can have one challan completed and another refunded, so per driver the payment stages **overlap** (30 completed + 14 leaked > 41 who paid) and distinct drivers stops being a funnel. A sub-challan has exactly one `subStatus`, so it is the honest unit from rank 4 on.
+A driver can have one challan completed and another refunded, so per driver the payment stages **overlap** (30 completed + 14 leaked across only 41 distinct drivers) and distinct drivers stops being a funnel. A sub-challan has exactly one `subStatus`, so it is the honest unit from rank 3 on.
 
-Rank 3 (`bridge`) carries the driver count across the seam. It is **not drawn as a bar** — as one it would rise (41 drivers → 125 challans) and read as growth inside a strictly shrinking funnel. Instead the renderer uses it as the numerator for rank 4's retention, so the funnel never divides a challan count by a driver count: rank 4 reads *"1.1% of previous step (41 drivers)"*, not `125 / 3,600`.
+Nothing carries a driver-unit count across the seam. Rank 3 therefore prints **no retention percentage** — `125 challans / 3,600 drivers` is not a ratio — and shows *"unit changes to challans — not comparable to the step above"* instead. Retention percentages are only emitted between two steps that share a unit. (A `bridge` row, "Drivers who paid" = `COUNT(DISTINCT partnerDetails_id)`, previously sat at rank 3 and supplied that numerator; it was removed on request 2026-08-03.)
 
 ### Payment stages are cumulative reached-counts
 
