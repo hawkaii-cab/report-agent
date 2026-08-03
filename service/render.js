@@ -144,6 +144,11 @@ const DEFAULT_CFG = {
   // those section names / KPI-group titles (the Product Report uses both).
   sectionNames: null,
   kpiGroups: null,
+  // Sections dropped from this report. Only consulted when `sectionNames` is null, so a
+  // report that lists its sections explicitly (the Product Report) is unaffected.
+  // The challan funnel is product analytics, not a business number — it lives in the
+  // Product Report only (removed from the business report 2026-08-03).
+  excludeSectionNames: ["challan_funnel"],
   // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
@@ -1931,7 +1936,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // the full business layout down — e.g. the Product Report).
   const activeSections = CFG.sectionNames
     ? SECTIONS.filter((s) => CFG.sectionNames.includes(s.name))
-    : SECTIONS;
+    : SECTIONS.filter((s) => !(CFG.excludeSectionNames || []).includes(s.name));
   const activeKpiGroups = CFG.kpiGroups
     ? COVER_KPIS.filter((g) => CFG.kpiGroups.includes(g.title))
     : COVER_KPIS;
