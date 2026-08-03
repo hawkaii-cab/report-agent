@@ -146,9 +146,9 @@ const DEFAULT_CFG = {
   kpiGroups: null,
   // Sections dropped from this report. Only consulted when `sectionNames` is null, so a
   // report that lists its sections explicitly (the Product Report) is unaffected.
-  // The challan funnel is product analytics, not a business number — it lives in the
+  // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
-  excludeSectionNames: ["challan_funnel"],
+  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel"],
   // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,

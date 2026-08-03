@@ -451,7 +451,7 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 ## 23b. Challan Drop-off Funnel (`reports/challan-funnel.js` → `challan_funnel`; PDF title "Challan Drop-off Funnel")
 
-📄 **Product Report only** (removed from the business report 2026-08-03 — it is product analytics, not a business number). Implemented as `DEFAULT_CFG.excludeSectionNames`, which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion does not reach it. The rollup still runs on every `report:run` — only the rendering is scoped.
+📄 **Product Report only** (removed from the business report 2026-08-03 — it is product analytics, not a business number). Same for §23c and §23d; see "Shared funnel renderer" below for how the scoping works.
 
 **One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–7) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
 
@@ -564,7 +564,7 @@ MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
 
 ### Shared funnel renderer
 
-⚠ **Where each funnel appears.** §23b (challan) is **Product Report only**. §23c (border tax) and §23d (state tax) currently render in **both** the Product Report and the business/merged report, because those reports have no section allow-list and only `challan_funnel` is on `excludeSectionNames`. To scope the tax funnels the same way, add their names to that array.
+📄 **All three funnels are Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames = ["challan_funnel", "border_tax_funnel", "state_tax_funnel"]`, which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
 
 All three funnels are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the two tax funnels.
 
