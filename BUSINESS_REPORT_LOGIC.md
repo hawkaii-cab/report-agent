@@ -55,39 +55,61 @@ Gross money in. View: `reporting.v_collection_daily` = all of `businessDataset.P
 
 ## 3. Revenue (`reports/revenue.js` → `revenue`)
 
-Cabswale's net take, four streams LEFT-joined onto a **generated date spine**
+Cabswale's net take, five streams LEFT-joined onto a **generated date spine**
 (`GENERATE_DATE_ARRAY` over the 7-day window) — not onto any component view.
 
 | Number | Source | Logic |
 |---|---|---|
-| **Subscription Revenue** (`rev_subscription_revenue`) | `businessDataset.Payments` `category='subscription'` | `SUM(amount) ÷ 1.18` |
+| **Subscription Revenue** (`rev_subscription_revenue`) | `v_subscription_daily` ← `businessDataset.Payments` `category='subscription'` **AND `driverId IS NOT NULL`** | `SUM(amount) ÷ 1.18` |
 | **Booking Revenue** (`rev_booking_revenue`) | `businessDataset.TripsConfirmed` | `SUM(amount) ÷ 1.18` |
 | **Suvidha Revenue** (`rev_suvidha_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` — already net inside the view (see SUVIDHA_LOGIC §1.1, incl. the special challan formula). |
 | **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`) | `businessDataset.guaranteedTrips` | `SUM(advanceAmount)` where `status = 'completed'`, by `createdAt` day, `÷ 1.18`. |
-| **Total Revenue** (`total_revenue`) | — | exact sum of the four above. |
-
-### Vendor Revenue (`rev_vendor_revenue`) — KPI card only
-
-| Number | Source | Logic |
-|---|---|---|
 | **Vendor Revenue** (`rev_vendor_revenue`) | `reporting.v_vendor_revenue_daily` ← `businessDataset.Payments` | `SUM(amount) ÷ 1.18` where `category = 'subscription'` **AND** `driverId IS NULL` **AND** `amount > 5000`, bucketed by `DATE(createdAt,'Asia/Kolkata')`. |
+| **Total Revenue** (`total_revenue`) | — | exact sum of the five above. |
+
+### Vendor Revenue (`rev_vendor_revenue`) — the fifth stream
 
 Subscription money paid by **vendors** rather than individual drivers. A vendor payment is
 identified by *both* conditions together: `driverId IS NULL` (not attached to a driver
-account) **and** `amount > 5000` (above every individual driver plan). `driverId IS NULL`
-alone sweeps in ~4.9k tiny historical rows down to ₹1; `amount > 5000` alone would misread a
-driver plan above ₹5,000 as vendor money if one ever launches.
+account) **and** `amount > 5000` (above every individual driver plan). `amount > 5000` alone
+would misread a driver plan above ₹5,000 as vendor money if one ever launches.
 
-⚠ **Not a fifth stream — a subset.** These payments are `category='subscription'`, so
-`v_subscription_daily` already counts them inside **Subscription Revenue** and therefore
-inside **Total Revenue**. Vendor Revenue is reported *alongside* the four streams for
-visibility and is **never added** to `total_revenue`; the Revenue KPI group consequently
-does not sum to Total Revenue.
+**Subscription and vendor do not overlap** (changed 2026-08-03). `v_subscription_daily` now
+excludes every `driverId IS NULL` row, and vendor payments are by definition driver-less, so
+the two streams partition the payments cleanly:
 
-Emitted with `section = 'summary'` (not `'headline'`/`'breakdown'`), so it renders **only**
-as a KPI card — on KEY METRICS (prev-day, from `revenue`), MONTH-TO-DATE (from
-`month_progress`) and YEAR-TO-DATE (from `year_progress`). It has no row in the Revenue
-section table, no trend chart and no forecast series.
+```
+rev_subscription_revenue = SUM(amount) ÷ 1.18   where driverId IS NOT NULL
+rev_vendor_revenue       = SUM(amount) ÷ 1.18   where driverId IS NULL AND amount > 5000
+total_revenue            = subscription + vendor + booking + suvidha + guaranteed
+```
+
+⚠ **Add the vendor stream; never subtract it out of subscription first.** Subscription no
+longer contains it, so a "carve-out" would remove the money twice. Equally, never re-admit
+`driverId IS NULL` rows to `v_subscription_daily` while vendor is summed separately — that is
+the double-count in the other direction.
+
+⚠ **Driver-less payments at or below ₹5,000 are now dropped from revenue entirely** — they
+are neither subscription (no driver) nor vendor (too small). FY-to-date that is 32 payments,
+₹12,802 gross / ₹10,849 net, none of them in the last 8 days. This is deliberate: a
+subscription attached to no driver is not driver revenue.
+
+Applies identically in `reports/revenue.js`, `month-progress.js`, `year-progress.js` and
+`reporting.v_profit_daily` (§4) — so Revenue and Profit never disagree about revenue.
+Renders as a breakdown row in the Revenue section **and** as a KPI card in the Revenue group
+on KEY METRICS / MONTH-TO-DATE / YEAR-TO-DATE. No trend chart, no forecast series.
+
+⚠ **Both spines must carry the vendor view.** `v_subscription_daily` no longer has a row on a
+day whose subscription payments were *all* driver-less, so a vendor day is no longer implied
+by a subscription day. `v_profit_daily`'s spine therefore `UNION DISTINCT`s the vendor view,
+and `month-progress.js` / `year-progress.js` query vendor **standalone** instead of joining it
+onto the subscription-driven query — a join there would silently drop that day's vendor money.
+
+⚠ **Not yet applied to the weekly and monthly reports.** `v_subscription_weekly` /
+`v_subscription_monthly` are `SUM` wrappers over `v_subscription_daily`, so they inherit the
+driver-less exclusion automatically — but `reports/weekly/*` and `reports/monthly/*` do not
+add the vendor stream back. Their Total Revenue is therefore *lower* than the daily report's
+by the vendor amount (₹75,424 FY-to-date). Fix by mirroring §3 there.
 
 ⚠ **Each stream zeroes independently.** The spine must stay generated. Previously the query
 was driven `FROM v_subscription_daily`, so a day with no subscription row dropped the whole
@@ -109,7 +131,7 @@ View: `reporting.v_profit_daily`.
 
 | Number | Logic |
 |---|---|
-| **Total Revenue** (`profit_revenue`) | `subscription÷1.18 + booking÷1.18 + suvidha net_revenue (no extra ÷) + guaranteed completed advance÷1.18` — same streams as §3. |
+| **Total Revenue** (`profit_revenue`) | `subscription÷1.18 + vendor÷1.18 + booking÷1.18 + suvidha net_revenue (no extra ÷) + guaranteed completed advance÷1.18` — the same five non-overlapping streams as §3. Equals §3's `total_revenue` exactly. |
 | **Total Expense** (`profit_total_expense`) | marketing `total_expense` (§12) + `total_tech_expense` (§13) + `total_other_expense` (§14). |
 | **Total Profit** (`total_profit`) | Revenue − Expense (exact). |
 
@@ -195,7 +217,15 @@ Same view & streams as §7.
 
 ## 9. Subscription (`reports/subscription.js` → `subscription`)
 
-View: `reporting.v_subscription_daily` ← `businessDataset.Payments WHERE category='subscription'`, by `createdAt` IST day. "First day" per driver = their earliest-ever subscription payment day.
+View: `reporting.v_subscription_daily` ← `businessDataset.Payments WHERE category='subscription' AND driverId IS NOT NULL`, by `createdAt` IST day. "First day" per driver = their earliest-ever subscription payment day.
+
+⚠ **`driverId IS NULL` rows are excluded** (2026-08-03). A subscription attached to no driver
+is not a driver subscription: the large ones (> ₹5,000) are vendor money and are reported as
+**Vendor Revenue** in §3, the rest (32 rows, ₹12,802 gross FY-to-date) are dropped. This also
+repairs New vs Old above — `PARTITION BY driverId` used to lump every driver-less payment into
+a single `NULL` partition, counting one as "new" and the rest as renewals of a nonexistent
+driver. `v_subscription_weekly` / `v_subscription_monthly` are `SUM` wrappers over this view
+and inherit the exclusion.
 
 | Number | Logic |
 |---|---|

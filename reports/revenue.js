@@ -44,22 +44,25 @@ async function build(reportDate) {
 
   const day = (ds) => rows.find((r) => r.istDate === ds) || {};
 
-  const sub = Number(day(reportDate).subscription_revenue || 0) / 1.18;
+  // Vendor revenue is a FIFTH stream, and the two never overlap: v_subscription_daily now
+  // excludes every driverId IS NULL row, which is exactly where vendor payments live. So
+  // subscription is already vendor-free here — do NOT subtract the vendor gross again.
+  // See BUSINESS_REPORT_LOGIC §3.
+  const subOf = (ds) => Number(day(ds).subscription_revenue || 0) / 1.18;
+
+  const sub = subOf(reportDate);
   const book = Number(day(reportDate).booking_revenue || 0) / 1.18;
   const suv = Number(day(reportDate).suvidha_revenue || 0);
   const gt = Number(day(reportDate).guaranteed_revenue || 0) / 1.18;
-  const total = sub + book + suv + gt;
-  // Vendor revenue — already GST-excluded by the view. NOT added to `total`: these payments
-  // are category='subscription', so v_subscription_daily already counts them inside `sub`.
-  // It is a read-out of the vendor slice, not a new revenue stream.
   const vendor = Number(day(reportDate).vendor_revenue || 0);
-  const vendorPrior = Number(day(prior).vendor_revenue || 0);
+  const total = sub + book + suv + gt + vendor;
 
-  const subPrior = Number(day(prior).subscription_revenue || 0) / 1.18;
+  const subPrior = subOf(prior);
   const bookPrior = Number(day(prior).booking_revenue || 0) / 1.18;
   const suvPrior = Number(day(prior).suvidha_revenue || 0);
   const gtPrior = Number(day(prior).guaranteed_revenue || 0) / 1.18;
-  const totalPrior = subPrior + bookPrior + suvPrior + gtPrior;
+  const vendorPrior = Number(day(prior).vendor_revenue || 0);
+  const totalPrior = subPrior + bookPrior + suvPrior + gtPrior + vendorPrior;
 
   const mk = (section, key, label, value, priorValue, unit) => ({
     reportName: REPORT_NAME, section, metricKey: key, metricLabel: label,
@@ -72,20 +75,25 @@ async function build(reportDate) {
     mk('breakdown', 'rev_booking_revenue', 'Booking Revenue', book, bookPrior, 'inr'),
     mk('breakdown', 'rev_suvidha_revenue', 'Suvidha Revenue', suv, suvPrior, 'inr'),
     mk('breakdown', 'rev_guaranteed_trips_revenue', 'Guaranteed Trips Revenue', gt, gtPrior, 'inr'),
-    // section 'summary' — render only picks up 'headline'/'breakdown' for the Revenue
-    // section body, so this row surfaces ONLY as a KEY METRICS / MTD / YTD KPI card.
-    mk('summary', 'rev_vendor_revenue', 'Vendor Revenue', vendor, vendorPrior, 'inr'),
+    // A real component of Total Revenue since 2026-08-03, so it belongs in the breakdown
+    // table too — with it left out, the four remaining rows would visibly not sum to the
+    // headline total.
+    mk('breakdown', 'rev_vendor_revenue', 'Vendor Revenue', vendor, vendorPrior, 'inr'),
   ];
 
   const series = [];
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     const d = day(ds);
-    const s = Number(d.subscription_revenue || 0) / 1.18;
+    // Same five-stream split as the metrics above. The vendor carve-out and the vendor
+    // stream cancel, so the trend line is unchanged by the split — kept explicit so the
+    // series can never drift from the headline it charts.
+    const s = subOf(ds);
     const b = Number(d.booking_revenue || 0) / 1.18;
     const sv = Number(d.suvidha_revenue || 0);
     const g = Number(d.guaranteed_revenue || 0) / 1.18;
-    series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv + g });
+    const vn = Number(d.vendor_revenue || 0);
+    series.push({ reportName: REPORT_NAME, seriesKey: 'total_revenue', pointDate: ds, value: s + b + sv + g + vn });
   }
 
   return { metrics, series };

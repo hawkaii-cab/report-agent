@@ -78,12 +78,14 @@ async function build(reportDate) {
     'FROM `bwi-cabswalle.reporting.v_collection_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
-  // Revenue — mirrors revenue.js ((subscription + booking + suvidha-net + guaranteed) / 1.18).
+  // Revenue — mirrors revenue.js: five streams, all GST-excluded. Subscription and vendor
+  // never overlap (v_subscription_daily excludes driverId IS NULL, which is where vendor
+  // payments live), so vendor is added as its own stream with nothing subtracted.
   const [rev] = await query(
     'SELECT SUM(s.revenue) / 1.18 AS rev_subscription_revenue, ' +
     'SUM(IFNULL(b.booking_revenue, 0)) / 1.18 AS rev_booking_revenue, ' +
     'SUM(IFNULL(gt.guaranteed_revenue, 0)) / 1.18 AS rev_guaranteed_trips_revenue, ' +
-    'SUM(s.revenue) / 1.18 + SUM(IFNULL(b.booking_revenue, 0)) / 1.18 + SUM(IFNULL(su.net_revenue, 0)) + SUM(IFNULL(gt.guaranteed_revenue, 0)) / 1.18 AS total_revenue ' +
+    'SUM(IFNULL(su.net_revenue, 0)) AS rev_suvidha_net ' +
     'FROM `bwi-cabswalle.reporting.v_subscription_daily` s ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON s.istDate = b.istDate ' +
     'LEFT JOIN ( ' +
@@ -99,9 +101,10 @@ async function build(reportDate) {
     'WHERE s.istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
-  // Vendor revenue (YTD) — mirrors revenue.js: v_vendor_revenue_daily, already GST-excluded.
-  // A subset of rev_subscription_revenue above (same category='subscription' payments), so it
-  // is reported alongside the revenue splits, never summed into total_revenue.
+  // Vendor revenue (YTD) — the fifth revenue stream, already GST-excluded by the view.
+  // Queried standalone rather than joined into `rev` above: `rev` is driven FROM
+  // v_subscription_daily, which no longer has a row on a day whose subscription payments were
+  // all driver-less — the join would silently drop that day's vendor money from the total.
   const [ven] = await query(
     'SELECT IFNULL(SUM(revenue), 0) AS rev_vendor_revenue ' +
     'FROM `bwi-cabswalle.reporting.v_vendor_revenue_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
@@ -218,6 +221,11 @@ async function build(reportDate) {
   };
 
   const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, driver_wallet_balance };
+  // Total = the five streams, summed here rather than in SQL so the vendor term comes from
+  // its own query and cannot be lost to a missing subscription row (see `ven` above).
+  v.total_revenue = Number(rev.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)
+    + Number(rev.rev_suvidha_net || 0) + Number(rev.rev_guaranteed_trips_revenue || 0)
+    + Number(ven.rev_vendor_revenue || 0);
 
   const metrics = Object.keys(LABELS).map((k) => ({
     reportName: REPORT_NAME, section: 'ytd', metricKey: k, metricLabel: LABELS[k],

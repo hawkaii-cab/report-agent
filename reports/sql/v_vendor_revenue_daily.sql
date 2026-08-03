@@ -10,9 +10,11 @@
 -- ever launches.
 --
 -- `revenue` is GST-excluded (gross / 1.18), matching every other revenue metric.
--- NOTE: these payments are ALSO inside v_subscription_daily (which filters on
--- category='subscription' only), so vendor revenue is a SUBSET of Subscription Revenue
--- and of Total Revenue — it is reported alongside them, never added to them.
+--
+-- Vendor revenue is the FIFTH stream of Total Revenue and does not overlap the others:
+-- v_subscription_daily excludes every driverId IS NULL row, and vendor payments are by
+-- definition driver-less, so subscription and vendor partition the payments cleanly. Add the
+-- stream; never subtract it out of subscription first (that would remove it twice).
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_vendor_revenue_daily` AS
 SELECT
   DATE(createdAt, 'Asia/Kolkata') AS istDate,

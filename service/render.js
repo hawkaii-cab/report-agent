@@ -970,7 +970,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       "sub_expiry_m0", "sub_expiry_renewed_m0", "sub_renewed_m0", "sub_expiry_m1", "sub_expiry_m2", "sub_expiry_m3"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "revenue") {
-    const breakOrder = ["rev_subscription_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
+    const breakOrder = ["rev_subscription_revenue", "rev_vendor_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
     breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else if (sec.name === "consumption") {
     const breakOrder = ["booking_consumption", "suvidha_consumption", "guaranteed_hold_amount", "others_consumption"];
@@ -1812,8 +1812,8 @@ const COVER_KPIS = [
       { key: "rev_booking_revenue", label: "Booking Revenue" },
       { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
       // Vendor Revenue — subscription payments with no driverId and amount > Rs.5,000
-      // (GST-excluded). A SUBSET of Subscription Revenue above, shown for visibility only;
-      // the group's cards therefore do not sum to Total Revenue.
+      // (GST-excluded). A fifth stream of Total Revenue, carved OUT of Subscription Revenue
+      // above rather than added on top, so the streams still sum to the total.
       { key: "rev_vendor_revenue", label: "Vendor Revenue" },
     ]
   },
