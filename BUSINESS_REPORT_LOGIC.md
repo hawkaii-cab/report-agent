@@ -507,7 +507,62 @@ Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, 
 
 ⚠ **Cutover:** `challanNew` replaced `challanSuvidhaNew` between **2026-07-13 and 2026-07-15**, and the first sub-challan row is **2026-07-09**. Windows reaching before those dates under-report the funnel — the traffic was still on the old screen (`challanSuvidhaNew` + `challan_suvidha_new_check_challan_submitted`, which this report does **not** count) and the old request table (`production.challanRequests`, which stopped receiving rows on 2026-07-17 and whose `docId` matches **zero** `SubChallanRequests.requestId`).
 
-`partnerDetails_id` on `SubChallanRequests` **is** the driverId (119 of 125 rows join `production.drivers.driverId`; 39 of the 41 payer drivers also have `challanNew` events), which is what makes rank 3 a valid bridge between the two halves. See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for the money-side view of the same table.
+`partnerDetails_id` on `SubChallanRequests` **is** the driverId (119 of 125 rows join `production.drivers.driverId`; 39 of the 41 payer drivers also have `challanNew` events). See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for the money-side view of the same table.
+
+---
+
+## 23c. Border Tax Drop-off Funnel (`reports/border-tax-funnel.js` → `border_tax_funnel`)
+
+**One continuous funnel**, same section/row contract as §23b, but **every step is counted in distinct drivers** — there is no unit seam, so every retention percentage is a true share of the step above.
+
+| Rank | Step label | Unit | Source / condition |
+|---|---|---|---|
+| 1 | Border tax opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'borderTaxNew'` |
+| 2 | Payment screen reached | `drivers` | `driverAppScreenCountEvents`, `screenName = 'parentPaymentStatus'` |
+| 3 | Request created | `drivers` | `businessDataset.SuvidhaBorderTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
+| 4 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
+
+MTD 2026-07-30: 11,162 → 4,755 (43%) → 3,482 (73%) → 3,458 (99%).
+
+**Scope = the `borderTaxNew` module only.** A legacy `borderTax` screen also exists (~1,595 drivers/month) and is **excluded** — a different module with a different flow, so merging them yields a drop-off nobody can act on. The `border_tax_*` custom events (`border_tax_pay_tapped` 406 drivers, `border_tax_upi_payment_selected` 200, `border_tax_wallet_payment_selected` 123, `border_tax_otp_submitted` 2) are **also excluded**: they fire from both modules in equal measure (193 of the 406 `pay_tapped` drivers saw `borderTaxNew`, and exactly 193 saw the legacy screen), so they are a clean subset of neither.
+
+⚠ **No payment lifecycle.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD). There is nothing to chart between "created" and "completed"; the entire drop-off is in the app steps.
+
+⚠ **The payment flow is one route.** Per the app analytics audit, QR shown / waiting / receipt / payment-not-received all render **inside** `parentPaymentStatus`, so drop-off within payment is invisible. Rank 2 is a single counter for the whole payment stage.
+
+⚠ **Not a strict subset chain.** 363 of the 3,483 requesters (10%) have no `borderTaxNew` event in the window — deep link, or the legacy module. Counts still fall monotonically, so the funnel holds, but rank 3 is not a literal subset of rank 1.
+
+---
+
+## 23d. State Tax Drop-off Funnel (`reports/state-tax-funnel.js` → `state_tax_funnel`)
+
+Same contract as §23c — **every step in distinct drivers**, no unit seam.
+
+| Rank | Step label | Unit | Source / condition |
+|---|---|---|---|
+| 1 | State tax opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'stateTax'` |
+| 2 | Payment method tapped | `drivers` | `screenName IN ('state_tax_upi_payment_tapped','state_tax_wallet_payment_tapped')` — counted **once** per driver across both |
+| 3 | Request created | `drivers` | `businessDataset.SuvidhaStateTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
+| 4 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
+| 5 | Cancelled / refunded | `leak` | `screenName IN ('state_tax_cancel_confirmed','state_tax_refund_confirmed')` — terminal, red callout, no bar |
+
+MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
+
+**Rank 2 merges UPI and wallet** because the app fires one or the other **at the same call site** — it is a single decision point, not two steps. It records *intent to pay*, not payment success. (July split: UPI 293 drivers, wallet 204.)
+
+**Scope = the pay flow only.** `businessDataset.SuvidhaStateTaxCheck` (the State Tax **Check** service, 796 drivers / 1,225 rows MTD, `status` ∈ `amountAdded` 1,045 / `amountMissing` 180) is a **separate paid service**, not a stage of this one — check and pay share only **41** drivers a month, so inserting it would imply a progression that does not exist. It is excluded.
+
+⚠ **Measurement gap between ranks 2 and 3.** The app is documented as firing `state_tax_request_submitted` when the submit bottom sheet is confirmed — the natural "intent" step immediately before payment method — but that event produces **zero rows** in `production.driverAppScreenCountEvents`. It is not reaching the analytics table, so it cannot be charted. If it starts landing, insert it between ranks 2 and 3.
+
+⚠ **No payment lifecycle.** `SuvidhaStateTax` has **no status column** — only `completedAt` — and ran **100%** completed MTD (141 of 141 rows), which is why ranks 3 and 4 are equal.
+
+⚠ **Leak is app-event based, not table based.** The cancel/refund counts come from the app dialogs, not from `SuvidhaStateTax` (which has no cancelled state), so the leak is **not** subtractable from ranks 3–4. `state_tax_cancel_refund_confirmed` is documented in the app audit but produces zero rows and is not counted.
+
+---
+
+### Shared funnel renderer
+
+All three funnels are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the two tax funnels.
 
 ---
 

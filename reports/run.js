@@ -46,6 +46,8 @@ const REPORTS = [
   require('./club-analytics'),
   require('./challan-analytics'),
   require('./challan-funnel'),
+  require('./border-tax-funnel'),
+  require('./state-tax-funnel'),
   require('./app-usage'),
   require('./feature-time'),
   require('./support-tickets'),

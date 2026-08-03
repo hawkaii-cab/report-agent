@@ -375,6 +375,16 @@ const SECTIONS = [
     color: "#4338ca",
   },
   {
+    name: "border_tax_funnel",
+    title: "Border Tax Drop-off Funnel",
+    color: "#b45309",
+  },
+  {
+    name: "state_tax_funnel",
+    title: "State Tax Drop-off Funnel",
+    color: "#be123c",
+  },
+  {
     name: "app_usage",
     title: "Feature Engagement",
     color: "#4f46e5",
@@ -1037,7 +1047,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1947,8 +1957,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "guaranteed_booking_routes") {
       sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
-    if (sec.name === "challan_funnel") {
-      sectionContent.push(challanFunnelSection(metrics.filter(m => m.reportName === "challan_funnel"), sec.color));
+    if (FUNNEL_COPY[sec.name]) {
+      sectionContent.push(funnelSection(
+        metrics.filter(m => m.reportName === sec.name), sec.color, FUNNEL_COPY[sec.name]));
     }
     if (sec.name === "app_usage") {
       sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
@@ -2257,7 +2268,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2608,8 +2619,53 @@ function guaranteedBookingRoutesSection(metrics, color) {
 // step name, priorValue its position in the funnel, insightText its caption, and unit the row
 // kind — 'drivers' / 'challans' (a bar, unit word as shown) or 'leak' (terminal outcome,
 // red callout).
-function challanFunnelSection(metrics, color) {
+//
+// Per-funnel prose, keyed by section name. Presence in this map is also what marks a section
+// as a funnel section in the render loop, so a new funnel needs an entry here.
+const FUNNEL_COPY = {
+  challan_funnel: {
+    intro: "One funnel, opening the feature through to a paid challan. All bars share the " +
+      "same scale, so the payment stages are genuinely this small next to the app steps.",
+    footnote: "The unit changes at the payment steps: a driver can have one challan completed " +
+      "and another refunded, so payment is counted per sub-challan, not per driver — " +
+      "those steps are not a percentage of the driver steps above them. Payment stages are " +
+      "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
+      "then completed / cancelled / expired / refunded), so a challan counts at every " +
+      "stage it has passed through — the completed ones are counted in processing too.",
+  },
+  border_tax_funnel: {
+    intro: "One funnel, opening the module through to a completed border tax request. Every " +
+      "step counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "Scope is the borderTaxNew module only — the legacy borderTax screen is a " +
+      "different flow and is excluded, as are the border_tax_* custom events, which fire " +
+      "from both modules and so belong cleanly to neither. \"Payment screen reached\" is one " +
+      "route that the whole payment flow renders inside (QR, waiting, receipt), so drop-off " +
+      "within payment is not visible. SuvidhaBorderTax has no status field, only a completion " +
+      "timestamp — there is no payment lifecycle to chart, which is why the drop-off is all " +
+      "in the app steps. About a tenth of requesters have no module screen-view in the window " +
+      "(deep link or legacy module), so the chain is not a strict subset.",
+  },
+  state_tax_funnel: {
+    intro: "One funnel, opening the module through to a completed state tax request. Every " +
+      "step counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "\"Payment method tapped\" merges the UPI and wallet taps — the app fires one or " +
+      "the other at the same call site, so they are a single decision point, and it records " +
+      "intent to pay, not payment success. The State Tax Check service is a separate product " +
+      "and is not a stage of this flow, so it is excluded. There is a measurement gap between " +
+      "tapping a payment method and the request appearing: the app is meant to fire " +
+      "state_tax_request_submitted when the submit sheet is confirmed, but that event is not " +
+      "reaching the analytics table, so the step cannot be charted. SuvidhaStateTax has no " +
+      "status field, only a completion timestamp.",
+  },
+};
+
+// Shared by every drop-off funnel (challan, border tax, state tax). `opts.intro` and
+// `opts.footnote` carry the per-funnel prose; everything else is driven by the rows. The
+// still-in-flight callout only fires for a funnel with a challan-style cumulative lifecycle
+// (3+ same-unit payment bars plus a leak) and is inert for the single-stage request funnels.
+function funnelSection(metrics, color, opts) {
   const accent = color || INDIGO;
+  const { intro, footnote } = opts || {};
 
   // `bridge` ("Drivers who paid") was dropped from the funnel on 2026-08-03, but rows for
   // dates rolled up before then are still in ReportMetrics — skip them so re-rendering an
@@ -2807,11 +2863,14 @@ function challanFunnelSection(metrics, color) {
     { text: "THIS WEEK", ...headerStyle, alignment: "right" },
     { text: "THIS MONTH", ...headerStyle, alignment: "right" },
   ]];
+  // A leak row has no unit word of its own — it is counted in whatever the last bar above it
+  // is counted in (sub-challans for the challan funnel, drivers for the tax funnels).
+  const leakUnit = bars.length ? bars[bars.length - 1].kind : "";
   steps.forEach((s) => {
     tableBody.push([
       { text: s.label, ...cellStyle },
       {
-        text: s.kind === "leak" ? "challans" : s.kind,
+        text: s.kind === "leak" ? leakUnit : s.kind,
         ...cellStyle, fontSize: 8, color: MUTED,
       },
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
@@ -2822,11 +2881,7 @@ function challanFunnelSection(metrics, color) {
 
   return {
     stack: [
-      {
-        text: "One funnel, opening the feature through to a paid challan. All bars share the " +
-          "same scale, so the payment stages are genuinely this small next to the app steps.",
-        fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
-      },
+      { text: intro || "", fontSize: 8, color: MUTED, margin: [12, 0, 0, 10] },
       { stack: rows, margin: [12, 0, 0, 4] },
       {
         table: {
@@ -2845,15 +2900,7 @@ function challanFunnelSection(metrics, color) {
         },
         margin: [12, 6, 0, 3],
       },
-      {
-        text: "The unit changes at the payment steps: a driver can have one challan completed " +
-          "and another refunded, so payment is counted per sub-challan, not per driver — " +
-          "those steps are not a percentage of the driver steps above them. Payment stages are " +
-          "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
-          "then completed / cancelled / expired / refunded), so a challan counts at every " +
-          "stage it has passed through — the completed ones are counted in processing too.",
-        fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0],
-      },
+      { text: footnote || "", fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0] },
     ],
     margin: [0, 10, 0, 0],
   };
@@ -3505,7 +3552,7 @@ const PRODUCT_CFG = {
   heroTitle: "PRODUCT REPORT",
   filePrefix: "product-report",
   // support_tickets deliberately absent — it belongs to the (future) support report.
-  sectionNames: ["users", "active_users", "challan_funnel", "app_usage", "feature_time"],
+  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
   topFeatureKpis: true,
   includeMonthPage: false,
