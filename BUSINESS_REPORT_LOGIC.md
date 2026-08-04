@@ -608,28 +608,41 @@ Distinct from the existing **§25 Support Tickets** report, which is a category/
 
 ---
 
-## 23g. Cabswale Stay — NOT BUILT (instrumentation gap)
+## 23g. Cabswale Stay Drop-off Funnel (`reports/stay-funnel.js` → `stay_funnel`)
 
-Requested 2026-08-03, **not implemented**: the feature cannot be funnelled with the data that exists.
+All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents`. There is **no home-stays table anywhere in BigQuery** (no `homeStays` / `rooms` / `stays` table in any dataset), so app events are the only available source.
 
-| Event | Drivers (1–30 Jul) |
-|---|---:|
-| `homeStays` (screen view) | 2,671 |
-| `home_stays_owner_called` | **3** |
-| `home_stays_listing_submitted` | **2** |
-| `home_stays_listing_updated` | **0** |
-| `home_stays_wallet_payment_tapped` | **0** |
-| `home_stays_upi_payment_tapped` | **0** |
+| Rank | Step label | Unit | `screenName` matched |
+|---|---|---|---|
+| 1 | Cabswale Stay opened | `drivers` | `homeStays` |
+| 2 | Called an owner or listed a room | `drivers` | `home_stays_owner_called` **OR** `home_stays_listing_submitted` **OR** `home_stays_listing_updated` (once per driver) |
+| 3 | Room listing submitted | `drivers` | `home_stays_listing_submitted` **OR** `home_stays_listing_updated` |
+| 4 | Payment method tapped | `drivers` | `home_stays_wallet_payment_tapped` **OR** `home_stays_upi_payment_tapped` |
 
-Three of the five documented events **never fire**, and there is **no backing table** for home stays anywhere in BigQuery (no `homeStays` / `rooms` / `stays` table in any dataset). A funnel would read `2,671 → 3 → 2 → 0 → 0`.
+MTD 2026-07-30: 2,671 → 5 → 2 → 0.
 
-To make this buildable: fire the three dead events, and sync the room-listing / booking collection to BigQuery so there is a table-side truth for listings and owner contacts. Once either exists, the section is a short addition following §23c.
+⚠⚠ **READ THE SHAPE, NOT THE RATE.** The conversion events barely fire. All-time since the module's first event on **2026-03-17**:
+
+| Event | Drivers (all time) | First → last seen |
+|---|---:|---|
+| `homeStays` | 12,016 | 2026-03-17 → current |
+| `home_stays_listing_submitted` | 14 | 2026-04-29 → 2026-08-02 |
+| `home_stays_owner_called` | 12 | 2026-04-29 → 2026-07-28 |
+| `home_stays_wallet_payment_tapped` | **1** | 2026-04-29 only |
+| `home_stays_listing_updated` | **0** | never fired |
+| `home_stays_upi_payment_tapped` | **0** | never fired |
+
+~12,000 drivers opening the module against **25 lifetime action events** is missing instrumentation, not a 0.2% conversion rate. The two never-seen event names are nonetheless listed in the step definitions, so the funnel begins working on its own the day they start landing — no code change needed.
+
+**Two journeys, one funnel.** The module is a marketplace: a driver looking for a room *calls an owner*, while an owner *lists* one and then *pays*. Rank 2 unions both sides ("did anything at all"), which keeps the funnel monotonic; ranks 3–4 then follow the listing/supply side only, because that is the side with a payment step. Without the union, rank 2 would be `owner_called` = 3 against `listing_submitted` = 2 and the funnel would rise.
+
+To make this a real behaviour report: fire the two dead events, confirm the wallet/UPI payment events are wired, and ideally sync the room-listing collection to BigQuery so there is a table-side truth to check the app events against (as §23c/§23d have).
 
 ### Shared funnel renderer
 
-📄 **Every funnel is Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames` lists all five (`challan_funnel`, `border_tax_funnel`, `state_tax_funnel`, `sos_funnel`, `support_funnel`), which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
+📄 **Every funnel is Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames` lists all six (`challan_funnel`, `border_tax_funnel`, `state_tax_funnel`, `sos_funnel`, `support_funnel`, `stay_funnel`), which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
 
-All five funnels (§23b–§23f) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the two tax funnels.
+All six funnels (§23b–§23g) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d–§23f). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the tax, SOS, support and stay funnels.
 
 ---
 

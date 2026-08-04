@@ -148,7 +148,7 @@ const DEFAULT_CFG = {
   // report that lists its sections explicitly (the Product Report) is unaffected.
   // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
-  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel"],
+  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel"],
   // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
@@ -398,6 +398,11 @@ const SECTIONS = [
     name: "support_funnel",
     title: "Support Request Drop-off Funnel",
     color: "#0369a1",
+  },
+  {
+    name: "stay_funnel",
+    title: "Cabswale Stay Drop-off Funnel",
+    color: "#15803d",
   },
   {
     name: "app_usage",
@@ -1062,7 +1067,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -2283,7 +2288,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2671,6 +2676,21 @@ const FUNNEL_COPY = {
       "either — it stopped syncing after May 2026 (451 rows all-time, none since). Repairing " +
       "that sync would make a true end-to-end SOS funnel possible; until then this is what " +
       "can be measured honestly.",
+  },
+  stay_funnel: {
+    intro: "One funnel, opening the home stays module through to paying for a room listing. " +
+      "Every step counts distinct drivers, so each percentage is a true share of the one above.",
+    footnote: "⚠ READ THE SHAPE, NOT THE RATE. The conversion events barely fire: since March " +
+      "2026 this module has logged about 12,000 drivers opening it and roughly 25 action " +
+      "events in total. home_stays_listing_updated and home_stays_upi_payment_tapped have " +
+      "NEVER fired, and the wallet-payment event has fired exactly once, on 29 April. A rate " +
+      "this small is missing instrumentation, not driver behaviour, so the percentages below " +
+      "should not be read as conversion until the app fires these reliably — the step names " +
+      "are already wired, so the funnel starts working by itself the day they land. The " +
+      "module also has two different journeys (a driver seeking a room calls an owner; an " +
+      "owner lists one and pays), so rank 2 unions both sides to keep the funnel monotonic, " +
+      "and ranks 3-4 follow the listing side only, since that is the side that pays. There is " +
+      "no home-stays table in BigQuery, so app events are the only available source.",
   },
   support_funnel: {
     intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +
@@ -3593,7 +3613,7 @@ const PRODUCT_CFG = {
   heroTitle: "PRODUCT REPORT",
   filePrefix: "product-report",
   // support_tickets deliberately absent — it belongs to the (future) support report.
-  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "app_usage", "feature_time"],
+  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
   topFeatureKpis: true,
   includeMonthPage: false,
