@@ -562,11 +562,74 @@ MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
 
 ---
 
+---
+
+## 23e. SOS Helper Response Funnel (`reports/sos-funnel.js` → `sos_funnel`)
+
+What a **nearby driver** does when an SOS help request reaches them. All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents` — no unit seam.
+
+| Rank | Step label | Unit | `screenName` matched |
+|---|---|---|---|
+| 1 | Help request answered | `drivers` | `sos_help_request_accepted` **OR** `sos_help_request_dismissed` (counted once per driver) |
+| 2 | Accepted the request | `drivers` | `sos_help_request_accepted` |
+| 3 | Called the driver | `drivers` | `sos_call_driver_tapped` |
+| 4 | Dismissed or unable to help | `leak` | `sos_help_request_dismissed` **OR** `sos_unable_to_help_tapped` — terminal, red callout, no bar |
+
+MTD 2026-07-30: 850 → 496 (58%) → 233 (47%); leak 536.
+
+**Helper side only — two deliberate exclusions.** (1) The SOS module's other events (`sosAddContacts` 463 drivers, `sos_emergency_contacts_saved` 189, `sos_countdown_cancelled` 123, `sos_safe_confirmed` 104) belong to the driver **raising** the alarm — a different person from the helper — so charting both in one funnel would show a journey nobody takes. (2) The victim side has **no denominator** regardless: the app fires **no "SOS triggered" event at all**, so "countdown cancelled" and "safe confirmed" cannot be expressed as a share of anything.
+
+⚠ **`production.sos` is NOT used — it stopped syncing.** 451 rows all-time, last row **May 2026**, nothing for June onward. The table has exactly the fields a real end-to-end funnel needs (`notifiedDriverIdsCount`, `acceptedDriversCount`, `status`, `resolvedAt`), so **repairing that sync is the single highest-value fix for SOS reporting** — it would replace this app-event proxy with true raised → notified → accepted → resolved. `production.sos_accepted_drivers` (852 rows) is stale for the same reason.
+
+---
+
+## 23f. Support Request Drop-off Funnel (`reports/support-funnel.js` → `support_funnel`)
+
+Opening the support screen through to a resolved ticket. All steps `COUNT(DISTINCT driverId)`.
+
+| Rank | Step label | Unit | Source / condition |
+|---|---|---|---|
+| 1 | Support screen opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'supportTicket'` |
+| 2 | Ticket raised | `drivers` | `production.supportTickets`, `driver_id IS NOT NULL`, latest row per ticket |
+| 3 | Ticket resolved | `drivers` | same **AND latest `status = 'resolved'`** |
+| 4 | Not yet resolved | `leak` | same **AND latest `status != 'resolved'`** — terminal, red callout, no bar |
+
+MTD 2026-07-30: 8,063 → 4,508 (56%) → 4,508 (100%); leak 1.
+
+⚠ **Latest status, not any status.** `production.supportTickets` is a **per-update snapshot** — ~169,758 rows for ~8,440 distinct tickets in July, roughly one row per state change. A naive `status = 'resolved'` counts every ticket that merely *passed through* resolved, and summing raw status counts double-counts massively (raw July counts are resolved 168,933 / open 431 / inProgress 360 / hold 34 — meaningless as ticket counts). Each ticket is reduced to its most recent row via `ROW_NUMBER() OVER (PARTITION BY ticketId ORDER BY updatedAt DESC, createdAt DESC) = 1` before any counting. On that basis July is 8,439 resolved + 1 inProgress.
+
+**Scope = the `supportTicket` screen only.** Support is also reachable from the Raahi assistant chip (`raahi_dev_support_chip_tapped`, 10,435 drivers — *more* than the support screen itself), profile completion (`profile_completion_support_tap`, 3,915), the membership plans screen (`membership_support_tap`, 1,284) and a shared call FAB (`support_call_tapped`, 2,698). Those are entry taps inside **other** modules with different intent, so they are counted where they belong.
+
+⚠ **Rank 2 is NOT a subset of rank 1.** 1,726 of the 4,508 monthly ticket-raisers (38%) never opened the support screen — they arrived through the entry points above. Counts still fall monotonically, so the funnel holds, but the 56% is a ratio of two overlapping populations, not a true conversion.
+
+⚠ `support_query_submitted` is documented in the app audit but produces **zero rows**. Rank 2 uses the ticket table instead — the better source anyway, since it carries status.
+
+Distinct from the existing **§25 Support Tickets** report, which is a category/agent leaderboard over the same table rather than a conversion funnel.
+
+---
+
+## 23g. Cabswale Stay — NOT BUILT (instrumentation gap)
+
+Requested 2026-08-03, **not implemented**: the feature cannot be funnelled with the data that exists.
+
+| Event | Drivers (1–30 Jul) |
+|---|---:|
+| `homeStays` (screen view) | 2,671 |
+| `home_stays_owner_called` | **3** |
+| `home_stays_listing_submitted` | **2** |
+| `home_stays_listing_updated` | **0** |
+| `home_stays_wallet_payment_tapped` | **0** |
+| `home_stays_upi_payment_tapped` | **0** |
+
+Three of the five documented events **never fire**, and there is **no backing table** for home stays anywhere in BigQuery (no `homeStays` / `rooms` / `stays` table in any dataset). A funnel would read `2,671 → 3 → 2 → 0 → 0`.
+
+To make this buildable: fire the three dead events, and sync the room-listing / booking collection to BigQuery so there is a table-side truth for listings and owner contacts. Once either exists, the section is a short addition following §23c.
+
 ### Shared funnel renderer
 
-📄 **All three funnels are Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames = ["challan_funnel", "border_tax_funnel", "state_tax_funnel"]`, which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
+📄 **Every funnel is Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames` lists all five (`challan_funnel`, `border_tax_funnel`, `state_tax_funnel`, `sos_funnel`, `support_funnel`), which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
 
-All three funnels are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the two tax funnels.
+All five funnels (§23b–§23f) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the two tax funnels.
 
 ---
 

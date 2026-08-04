@@ -148,7 +148,7 @@ const DEFAULT_CFG = {
   // report that lists its sections explicitly (the Product Report) is unaffected.
   // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
-  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel"],
+  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel"],
   // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
@@ -388,6 +388,16 @@ const SECTIONS = [
     name: "state_tax_funnel",
     title: "State Tax Drop-off Funnel",
     color: "#be123c",
+  },
+  {
+    name: "sos_funnel",
+    title: "SOS Helper Response Funnel",
+    color: "#7e22ce",
+  },
+  {
+    name: "support_funnel",
+    title: "Support Request Drop-off Funnel",
+    color: "#0369a1",
   },
   {
     name: "app_usage",
@@ -1052,7 +1062,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -2273,7 +2283,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2649,6 +2659,32 @@ const FUNNEL_COPY = {
       "timestamp — there is no payment lifecycle to chart, which is why the drop-off is all " +
       "in the app steps. About a tenth of requesters have no module screen-view in the window " +
       "(deep link or legacy module), so the chain is not a strict subset.",
+  },
+  sos_funnel: {
+    intro: "What a NEARBY DRIVER does when an SOS help request reaches them. Every step " +
+      "counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "This is the HELPER side only. The other SOS events (emergency contacts saved, " +
+      "countdown cancelled, \"I'm safe\" confirmed) belong to the driver raising the alarm — a " +
+      "different person — so charting them here would show a journey nobody takes. The victim " +
+      "side also has no denominator: the app fires no \"SOS triggered\" event at all, so there " +
+      "is nothing to express those steps as a share of. The production.sos table is not used " +
+      "either — it stopped syncing after May 2026 (451 rows all-time, none since). Repairing " +
+      "that sync would make a true end-to-end SOS funnel possible; until then this is what " +
+      "can be measured honestly.",
+  },
+  support_funnel: {
+    intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +
+      "counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "Ticket status is the LATEST state of each ticket, not any state it passed " +
+      "through: the table is a per-update snapshot (~170k rows for ~8.4k tickets a month), so " +
+      "each ticket is reduced to its most recent row before counting. Scope is the support " +
+      "screen only — support is also reachable from the Raahi assistant chip, profile " +
+      "completion and the membership screen, which are entry taps inside other modules with " +
+      "different intent. A consequence is that \"ticket raised\" is not a subset of the step " +
+      "above it: about a third of the drivers who raise a ticket never opened this screen. " +
+      "The app is documented as firing support_query_submitted on successful submit, but that " +
+      "event lands zero rows — the ticket table is used instead, which is the better source " +
+      "since it carries status.",
   },
   state_tax_funnel: {
     intro: "One funnel, opening the module through to a completed state tax request. Every " +
@@ -3557,7 +3593,7 @@ const PRODUCT_CFG = {
   heroTitle: "PRODUCT REPORT",
   filePrefix: "product-report",
   // support_tickets deliberately absent — it belongs to the (future) support report.
-  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "app_usage", "feature_time"],
+  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
   topFeatureKpis: true,
   includeMonthPage: false,

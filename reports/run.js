@@ -48,6 +48,8 @@ const REPORTS = [
   require('./challan-funnel'),
   require('./border-tax-funnel'),
   require('./state-tax-funnel'),
+  require('./sos-funnel'),
+  require('./support-funnel'),
   require('./app-usage'),
   require('./feature-time'),
   require('./support-tickets'),
