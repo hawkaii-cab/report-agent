@@ -626,14 +626,18 @@ Distinct from the existing **§25 Support Tickets** report, which is a category/
 
 All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents`. There is **no home-stays table anywhere in BigQuery** (no `homeStays` / `rooms` / `stays` table in any dataset), so app events are the only available source.
 
-| Rank | Step label | Unit | `screenName` matched |
-|---|---|---|---|
-| 1 | Cabswale Stay opened | `drivers` | `homeStays` |
-| 2 | Called an owner or listed a room | `drivers` | `home_stays_owner_called` **OR** `home_stays_listing_submitted` **OR** `home_stays_listing_updated` (once per driver) |
-| 3 | Room listing submitted | `drivers` | `home_stays_listing_submitted` **OR** `home_stays_listing_updated` |
-| 4 | Payment method tapped | `drivers` | `home_stays_wallet_payment_tapped` **OR** `home_stays_upi_payment_tapped` |
+| Rank | Step label | Unit | `screenName` matched | Share of |
+|---|---|---|---|---|
+| 1 | Cabswale Stay opened | `drivers` | `homeStays` | entry |
+| 2 | Called an owner or listed a room | `drivers` | `home_stays_owner_called` **OR** `home_stays_listing_submitted` **OR** `home_stays_listing_updated` (once per driver) | rank 1 |
+| 3 | Room listing submitted | `drivers` | `home_stays_listing_submitted` **OR** `home_stays_listing_updated` | rank 2 |
+| 4 | Payment method tapped (total) | `drivers` | `home_stays_wallet_payment_tapped` **OR** `home_stays_upi_payment_tapped` | rank 3 |
+| 5 | Paid via wallet | `drivers` | `home_stays_wallet_payment_tapped` | **rank 4** |
+| 6 | Paid via UPI | `drivers` | `home_stays_upi_payment_tapped` | **rank 4** |
 
-MTD 2026-07-30: 2,671 → 5 → 2 → 0.
+MTD 2026-07-30: 2,671 → 5 → 2 → 0 → 0 / 0. (April 2026 MTD, the only month a payment event ever fired: 4,184 → 2 → 2 → **1** → wallet **1** / UPI **0**.)
+
+⚠ **The payment total is a UNION, not wallet + UPI added together.** Rank 4 is `COUNT(DISTINCT driverId)` over both event names, so a driver who tried wallet and then UPI counts **once** in the total while appearing in **both** method rows — ranks 5 and 6 can therefore sum to more than rank 4. Both methods are siblings of the total, not stages after it, so each carries a `compare_rank` row pointing at rank 4 (see "Shared funnel renderer"); without it, "Paid via UPI" would render as a percentage of "Paid via wallet".
 
 ⚠⚠ **READ THE SHAPE, NOT THE RATE.** The conversion events barely fire. All-time since the module's first event on **2026-03-17**:
 
@@ -663,7 +667,7 @@ Three renderer rules the funnels rely on:
 | Rule | Behaviour |
 |---|---|
 | **Unit seam** | When a step's `unit` differs from its base, no percentage is drawn — the caption reads *"unit changes to X — not comparable to the step above"*. Covers both the challan drivers→sub-challans seam (§23b) and the SOS driver→helpers population seam (§23e). |
-| **`compare_rank`** | An optional metric row naming the rank a step is a share **of**. Used by §23e for sibling outcomes; the caption then names the denominator (*"65% of SOS started"*). Falls back to the preceding bar when absent. |
+| **`compare_rank`** | An optional metric row naming the rank a step is a share **of**. Used by §23e (cancelled vs continued, accepted vs declined) and §23g (wallet vs UPI) for sibling outcomes; the caption then names the denominator (*"65% of SOS started"*). Falls back to the preceding bar when absent. |
 | **Scale anchor** | Bar widths are scaled to the **widest** bar, not rank 1. Identical for a monotonically shrinking funnel; it is what stops §23e overflowing the track when the helper steps exceed the alert count. |
 
 ---

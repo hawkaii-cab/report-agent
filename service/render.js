@@ -2693,8 +2693,12 @@ const FUNNEL_COPY = {
       "are already wired, so the funnel starts working by itself the day they land. The " +
       "module also has two different journeys (a driver seeking a room calls an owner; an " +
       "owner lists one and pays), so rank 2 unions both sides to keep the funnel monotonic, " +
-      "and ranks 3-4 follow the listing side only, since that is the side that pays. There is " +
-      "no home-stays table in BigQuery, so app events are the only available source.",
+      "and ranks 3-6 follow the listing side only, since that is the side that pays. The " +
+      "payment total is the count of DISTINCT drivers who tapped either method, so it is a " +
+      "union rather than wallet plus UPI added together — a driver who tried both counts once " +
+      "in the total but appears in both method rows, and each method is shown as a share of " +
+      "that total rather than of the row above it. There is no home-stays table in BigQuery, " +
+      "so app events are the only available source.",
   },
   support_funnel: {
     intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +

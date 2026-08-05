@@ -28,6 +28,9 @@ const REPORT_NAME = 'stay_funnel';
 // Funnel steps, in order. `screens` is matched against
 // production.driverAppScreenCountEvents.screenName; a driver spanning several names in one
 // step counts ONCE.
+// `compareTo` names the rank a step is a share OF (default: the step above). Wallet and UPI are
+// two SIBLING outcomes of "payment method tapped", not stages after it, so both are measured
+// against that total instead of one being divided by the other.
 const APP_STEPS = [
   {
     screens: ['homeStays'],
@@ -46,8 +49,20 @@ const APP_STEPS = [
   },
   {
     screens: ['home_stays_wallet_payment_tapped', 'home_stays_upi_payment_tapped'],
-    label: 'Payment method tapped',
-    note: 'chose wallet or UPI for the listing — intent to pay, not payment success',
+    label: 'Payment method tapped (total)',
+    note: 'chose either method — intent to pay, not payment success',
+  },
+  {
+    screens: ['home_stays_wallet_payment_tapped'],
+    label: 'Paid via wallet',
+    note: 'chose wallet as the payment method for the listing',
+    compareTo: 4,
+  },
+  {
+    screens: ['home_stays_upi_payment_tapped'],
+    label: 'Paid via UPI',
+    note: 'chose UPI as the payment method for the listing',
+    compareTo: 4,
   },
 ];
 
@@ -98,6 +113,7 @@ async function build(reportDate) {
   //   priorValue  — position in the funnel, 1..n
   //   unit        — row kind AND unit word; 'drivers' throughout (no unit seam here)
   //   insightText — the caption printed under the step label
+  // A `compare_rank` row is emitted only for steps whose denominator is not the step above.
   const metrics = [];
   let rank = 0;
   APP_STEPS.forEach((step) => {
@@ -118,6 +134,7 @@ async function build(reportDate) {
     row('prev_day_drivers', v.drivers_prev);
     row('this_week_drivers', v.drivers_week);
     row('this_month_drivers', v.drivers_month);
+    if (step.compareTo) row('compare_rank', step.compareTo);
   });
 
   return { metrics, series: [] };
