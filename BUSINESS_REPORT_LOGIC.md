@@ -564,22 +564,36 @@ MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
 
 ---
 
-## 23e. SOS Helper Response Funnel (`reports/sos-funnel.js` → `sos_funnel`)
+## 23e. SOS Funnel (`reports/sos-funnel.js` → `sos_funnel`)
 
-What a **nearby driver** does when an SOS help request reaches them. All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents` — no unit seam.
+The full alert: a driver starting an SOS through to a nearby driver calling them. All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents` — **no other table is read**.
 
-| Rank | Step label | Unit | `screenName` matched |
-|---|---|---|---|
-| 1 | Help request answered | `drivers` | `sos_help_request_accepted` **OR** `sos_help_request_dismissed` (counted once per driver) |
-| 2 | Accepted the request | `drivers` | `sos_help_request_accepted` |
-| 3 | Called the driver | `drivers` | `sos_call_driver_tapped` |
-| 4 | Dismissed or unable to help | `leak` | `sos_help_request_dismissed` **OR** `sos_unable_to_help_tapped` — terminal, red callout, no bar |
+| Rank | Step label | Unit | `screenName` matched | Share of |
+|---|---|---|---|---|
+| 1 | SOS started | `drivers` | `sos_countdown_cancelled` **OR** `sos_safe_confirmed` — **derived**, see below | entry |
+| 2 | Cancelled during countdown | `drivers` | `sos_countdown_cancelled` | rank 1 |
+| 3 | SOS continued | `drivers` | `sos_safe_confirmed` | rank 1 |
+| 4 | Help request answered | `helpers` | `sos_help_request_accepted` **OR** `sos_help_request_dismissed` | — (seam) |
+| 5 | Accepted the request | `helpers` | `sos_help_request_accepted` | rank 4 |
+| 6 | Declined the request | `helpers` | `sos_help_request_dismissed` | rank 4 |
+| 7 | Called the driver | `helpers` | `sos_call_driver_tapped` | rank 5 |
+| 8 | Accepted, then unable to help | `leak` | `sos_unable_to_help_tapped` — terminal, red callout, no bar | — |
 
-MTD 2026-07-30: 850 → 496 (58%) → 233 (47%); leak 536.
+MTD 2026-07-30: **190 → 123 (65%) / 104 (55%) → 850 helpers → 496 (58%) / 376 (44%) → 233 (47%)**; leak 164.
 
-**Helper side only — two deliberate exclusions.** (1) The SOS module's other events (`sosAddContacts` 463 drivers, `sos_emergency_contacts_saved` 189, `sos_countdown_cancelled` 123, `sos_safe_confirmed` 104) belong to the driver **raising** the alarm — a different person from the helper — so charting both in one funnel would show a journey nobody takes. (2) The victim side has **no denominator** regardless: the app fires **no "SOS triggered" event at all**, so "countdown cancelled" and "safe confirmed" cannot be expressed as a share of anything.
+### Two populations, one funnel
 
-⚠ **`production.sos` is NOT used — it stopped syncing.** 451 rows all-time, last row **May 2026**, nothing for June onward. The table has exactly the fields a real end-to-end funnel needs (`notifiedDriverIdsCount`, `acceptedDriversCount`, `status`, `resolvedAt`), so **repairing that sync is the single highest-value fix for SOS reporting** — it would replace this app-event proxy with true raised → notified → accepted → resolved. `production.sos_accepted_drivers` (852 rows) is stale for the same reason.
+Ranks 1–3 are the **driver in distress**; ranks 4–7 are the **nearby helpers** one alert notifies. That is a different and much larger group, which is why the funnel **grows** at rank 4 (104 alerts → 850 helpers). Rank 4 carries `unit = 'helpers'`, so the renderer draws **no percentage** across the seam — 850/104 is a fan-out ratio, not a conversion rate. The bar-scale anchor is the **widest** bar rather than rank 1, so the helper bars fit the track (see "Shared funnel renderer").
+
+### Sibling steps — `compare_rank`
+
+Cancelled and continued are two outcomes of the **same** parent, not a chain; accepted and declined likewise both come off "help request answered". Each such step emits an extra metric row **`compare_rank`** whose value is the rank it is a share **of**. The renderer uses that step as the denominator and names it in the caption (*"65% of SOS started"*), instead of dividing one sibling by the other. Absent on every other funnel, which falls back to the preceding bar. The drop-off callout uses the same base.
+
+⚠ **Rank 1 is DERIVED and is a LOWER BOUND.** The app fires **no `sos_triggered` event** — verified against every `screenName` ever recorded; the SOS module has exactly **8** event names and none is a trigger. A started countdown can only end two ways, so rank 1 is reconstructed as their union: `sos_countdown_cancelled` (aborted) ∪ `sos_safe_confirmed` (fired, driver later confirmed safe). In July that is 123 ∪ 104 = **190**, not 227 — 37 drivers did both on different occasions. It **undercounts** any alert that fired but where the driver never tapped "I'm safe" (resolved by an operator, phone lost, or ignored). **Adding a real `sos_triggered` event is the single most useful change to this module** — it would turn rank 1 from a reconstruction into a measurement and make rank 3 exact.
+
+⚠ **`production.sos` is NOT used**, by instruction and on merit: it stopped syncing after May 2026 (451 rows all-time, none since June), and `production.sos_accepted_drivers` (852 rows) is stale for the same reason. Screen-count events are the sanctioned source.
+
+Not charted: `sosAddContacts` (2,661 drivers all-time) and `sos_emergency_contacts_saved` (861) are **setup**, not part of an alert — a driver saving contacts is not starting an SOS, so folding them in would inflate rank 1 by an order of magnitude.
 
 ---
 
@@ -642,7 +656,15 @@ To make this a real behaviour report: fire the two dead events, confirm the wall
 
 📄 **Every funnel is Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames` lists all six (`challan_funnel`, `border_tax_funnel`, `state_tax_funnel`, `sos_funnel`, `support_funnel`, `stay_funnel`), which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
 
-All six funnels (§23b–§23g) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `drivers` for §23d–§23f). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the tax, SOS, support and stay funnels.
+All six funnels (§23b–§23g) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `helpers` for §23e, `drivers` elsewhere). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the tax, SOS, support and stay funnels.
+
+Three renderer rules the funnels rely on:
+
+| Rule | Behaviour |
+|---|---|
+| **Unit seam** | When a step's `unit` differs from its base, no percentage is drawn — the caption reads *"unit changes to X — not comparable to the step above"*. Covers both the challan drivers→sub-challans seam (§23b) and the SOS driver→helpers population seam (§23e). |
+| **`compare_rank`** | An optional metric row naming the rank a step is a share **of**. Used by §23e for sibling outcomes; the caption then names the denominator (*"65% of SOS started"*). Falls back to the preceding bar when absent. |
+| **Scale anchor** | Bar widths are scaled to the **widest** bar, not rank 1. Identical for a monotonically shrinking funnel; it is what stops §23e overflowing the track when the helper steps exceed the alert count. |
 
 ---
 

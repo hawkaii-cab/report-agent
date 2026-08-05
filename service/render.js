@@ -391,7 +391,7 @@ const SECTIONS = [
   },
   {
     name: "sos_funnel",
-    title: "SOS Helper Response Funnel",
+    title: "SOS Funnel",
     color: "#7e22ce",
   },
   {
@@ -2666,16 +2666,20 @@ const FUNNEL_COPY = {
       "(deep link or legacy module), so the chain is not a strict subset.",
   },
   sos_funnel: {
-    intro: "What a NEARBY DRIVER does when an SOS help request reaches them. Every step " +
-      "counts distinct drivers, so each percentage is a true share of the step above.",
-    footnote: "This is the HELPER side only. The other SOS events (emergency contacts saved, " +
-      "countdown cancelled, \"I'm safe\" confirmed) belong to the driver raising the alarm — a " +
-      "different person — so charting them here would show a journey nobody takes. The victim " +
-      "side also has no denominator: the app fires no \"SOS triggered\" event at all, so there " +
-      "is nothing to express those steps as a share of. The production.sos table is not used " +
-      "either — it stopped syncing after May 2026 (451 rows all-time, none since). Repairing " +
-      "that sync would make a true end-to-end SOS funnel possible; until then this is what " +
-      "can be measured honestly.",
+    intro: "The full alert — a driver starting an SOS, through to a nearby driver calling them. " +
+      "The first three steps are the DRIVER IN DISTRESS; the rest are the HELPERS one alert " +
+      "reaches, which is why the funnel grows rather than shrinks at that point.",
+    footnote: "\"SOS started\" is DERIVED and is a LOWER BOUND: the app fires no sos_triggered " +
+      "event, so it is reconstructed as the drivers who either cancelled a countdown or later " +
+      "confirmed they were safe — the only two ways a started countdown can end. Any alert " +
+      "that fired but where the driver never tapped \"I'm safe\" is missing from it. Adding a " +
+      "real sos_triggered event is the single most useful change to this module. Cancelled and " +
+      "continued are two outcomes of the same step, not a chain, so each is shown as a share " +
+      "of \"SOS started\" rather than of the line above it; accepted and declined work the same " +
+      "way off \"help request answered\". No percentage is drawn where the population changes " +
+      "from the driver in distress to the helpers — one alert notifies many nearby drivers, so " +
+      "that ratio is fan-out, not conversion. production.sos is not used: it stopped syncing " +
+      "after May 2026, and screen-count events are the source here regardless.",
   },
   stay_funnel: {
     intro: "One funnel, opening the home stays module through to paying for a room listing. " +
@@ -2740,6 +2744,11 @@ function funnelSection(metrics, color, opts) {
     if (m.metricKey === "prev_day_drivers") s.prev = m.value;
     if (m.metricKey === "this_week_drivers") s.week = m.value;
     if (m.metricKey === "this_month_drivers") s.month = m.value;
+    // Optional: which rank this step's retention is a share OF. Emitted only by funnels whose
+    // steps are not a simple chain — e.g. two SIBLING outcomes of the same parent (cancelled
+    // vs continued), where "% of previous step" would divide one sibling by the other. Absent
+    // on every other funnel, which falls back to the preceding bar.
+    if (m.metricKey === "compare_rank") s.compareRank = m.value;
   });
 
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
@@ -2752,7 +2761,11 @@ function funnelSection(metrics, color, opts) {
   const MIN_BAR = 7;    // a sliver, so a tiny stage stays proportional instead of being padded
   const INSIDE_MIN = 46; // below this the count is printed beside the bar, not inside it
   const LABEL_W = 190;
-  const top = bars.length ? bars[0].month : 0;
+  // Scale anchor = the WIDEST bar, not rank 1. For a simple funnel those are the same bar. They
+  // differ when a funnel legitimately grows partway down — the SOS funnel crosses from the
+  // driver in distress to the many nearby helpers one alert notifies — and anchoring on rank 1
+  // there would compute bar widths above the track and overflow the page.
+  const top = bars.length ? Math.max(...bars.map((b) => Number(b.month) || 0)) : 0;
 
   // Bars walk from the section accent toward a lighter tint so the eye follows the funnel down.
   const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1"];
@@ -2763,17 +2776,22 @@ function funnelSection(metrics, color, opts) {
   bars.forEach((s, i) => {
     // Retention. Only meaningful between two steps sharing a unit — across the
     // drivers -> challans seam the ratio would divide challans by drivers, so it is
-    // suppressed and the unit change is stated instead.
+    // suppressed and the unit change is stated instead. A step carrying `compareRank` is a
+    // share of THAT step rather than the preceding one (sibling outcomes of one parent), and
+    // the denominator is named so the percentage cannot be misread.
+    const base = s.compareRank
+      ? bars.find((b) => Number(b.rank) === Number(s.compareRank)) || prevBar
+      : prevBar;
     let retention = null;
     let retentionNote = "entry — 100%";
-    if (prevBar) {
-      if (prevBar.kind !== s.kind) {
+    if (base) {
+      if (base.kind !== s.kind) {
         retentionNote = `unit changes to ${s.kind} — not comparable to the step above`;
-      } else if (prevBar.month) {
-        retention = (s.month / prevBar.month) * 100;
+      } else if (base.month) {
+        retention = (s.month / base.month) * 100;
         retentionNote =
           (retention < 10 ? retention.toFixed(1) : String(Math.round(retention))) +
-          "% of previous step";
+          (base === prevBar ? "% of previous step" : `% of "${base.label}"`);
       } else {
         retentionNote = "";
       }
@@ -2829,8 +2847,10 @@ function funnelSection(metrics, color, opts) {
     // carries the loss instead. On the payment stages a fall between steps is NOT a drop-off:
     // the stages are cumulative, so a challan missing from the next one is either still queued
     // or ended in the leak row — both are accounted for by the two callouts below.
-    const lost = prevBar && prevBar.kind === s.kind && s.kind === "drivers"
-      ? prevBar.month - s.month : 0;
+    // A step with an explicit `compareRank` is measured against its parent, so the loss is
+    // relative to that parent too — never to whichever sibling happens to sit above it.
+    const lost = base && base.kind === s.kind && s.kind === "drivers"
+      ? base.month - s.month : 0;
     if (lost > 0) {
       rows.push({
         columns: [
@@ -2840,7 +2860,7 @@ function funnelSection(metrics, color, opts) {
             table: {
               widths: ["auto"],
               body: [[{
-                text: `Drop-off — ${num(lost)} ${s.kind} left after "${prevBar.label.toLowerCase()}"`,
+                text: `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
                 fontSize: 7.5, color: "#b91c1c", bold: true,
                 margin: [8, 4, 8, 4], fillColor: "#fee2e2",
               }]],
