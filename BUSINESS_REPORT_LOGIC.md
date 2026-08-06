@@ -359,6 +359,8 @@ Source: **`businessDataset.DriverDailySnapshot`** — the only sanctioned per-da
 | **Active Users (7 days)** (`active_users_7d`) | `activeUsers7d` | trailing-7-day window as of that midnight |
 | **Active Users (30 days)** (`active_users_30d`) | `activeUsers30d` | trailing-30-day window |
 
+⚠ Do not confuse with **Total App Users** (§24a) on the Product Report's KEY METRICS page: that is a distinct-`driverId` count from `production.driverAppScreenCountEvents` (screen events), while these are `lastAccess`-based snapshot counts. The two definitions differ and the numbers will not match.
+
 ---
 
 ## 17. Trips (`reports/trips.js` → `trips`)
@@ -674,7 +676,21 @@ Three renderer rules the funnels rely on:
 
 ## 24. Feature Engagement (`reports/app-usage.js` → `app_usage`; PDF title "Feature Engagement")
 
-Source: **`production.driverAppScreenCountEvents`**. `COUNT(DISTINCT driverId)` per feature — unique drivers, not event counts. Windows: prev day / **week-to-date** (Mon → report day) / **month-to-date**.
+Source: **`production.driverAppScreenCountEvents`**. `COUNT(DISTINCT driverId)` per feature — unique drivers, not event counts. Windows: prev day / **week-to-date** (Mon → report day) / **month-to-date**. Feature rows carry section `usage_data`.
+
+### 24a. Total App Users (`total_app_users`, section `headline`)
+
+📄 **Product Report only** — a KPI card in the **Users** group on its KEY METRICS page. It is not in the shared `COVER_KPIS` list; `PRODUCT_CFG.extraKpiItems` appends it for that report alone, so the business report's Users group is unchanged.
+
+| Number | Source | Logic |
+|---|---|---|
+| **Total App Users (Screen Events)** (`total_app_users`) | `production.driverAppScreenCountEvents` | `COUNT(DISTINCT driverId)` over the **whole table** for the report day — **every** `screenName`, not just the 22 mapped features. `priorValue` = the same count for the previous IST day; `pctDelta` is a real prev-day delta (unlike the leaderboard rows below, whose `priorValue` is a rank). |
+
+Two things it is **not**:
+- **Not the sum of the feature table.** A driver opens several screens, so the per-feature distinct counts overlap; summing them double-counts. This is a separate whole-table `COUNT(DISTINCT)`.
+- **Not §16's Daily Active Users.** `active_users_daily` counts `drivers.lastAccess` via the frozen daily snapshot; this counts drivers that fired a screen event. Different definitions, so the two numbers will not agree and are not expected to.
+
+The renderer scopes the Feature Engagement table to `section = 'usage_data'` (`render.js`, `appUsageSection` call site) so this headline row never appears as a feature row.
 
 Features are a **hardcoded screen mapping** (22 entries; unmapped screens are excluded): rahi→raahiDev, customer duties→customerDutyNew, driver duties→driverDuties, Suvidha→toolScreen, challan→challanSuvidhaNew, insurance→insuranceSuvidha, borderTax, stateTax, Fraud Detection→tools_fraud_check_submitted, Room→homeStays, Food→driverFood, Toll→tollAndDistance, NearBy driver→nearbyDriver, nearBy others→showNearByData, find vehicleDetails, jobs, buy sell car→buySellCar, Help Videos→help_video_opened, Supports→supportTicket, community, Connection→connection, Profile→driverDetails.
 

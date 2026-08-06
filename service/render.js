@@ -144,6 +144,10 @@ const DEFAULT_CFG = {
   // those section names / KPI-group titles (the Product Report uses both).
   sectionNames: null,
   kpiGroups: null,
+  // Extra KEY METRICS cards for this report only, appended to an existing COVER_KPIS
+  // group: { [groupTitle]: [{ key, label }] }. Lets the Product Report carry a KPI the
+  // business report shouldn't show, without forking the shared COVER_KPIS list.
+  extraKpiItems: null,
   // Sections dropped from this report. Only consulted when `sectionNames` is null, so a
   // report that lists its sections explicitly (the Product Report) is unaffected.
   // The drop-off funnels are product analytics, not business numbers — they live in the
@@ -1982,7 +1986,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
         metrics.filter(m => m.reportName === sec.name), sec.color, FUNNEL_COPY[sec.name]));
     }
     if (sec.name === "app_usage") {
-      sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage"), sec.color));
+      // section 'usage_data' only — app_usage also emits a 'headline' total_app_users row
+      // that belongs on the KEY METRICS page, not as a feature row in this table.
+      sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage" && m.section === "usage_data"), sec.color));
     }
     if (sec.name === "feature_time") {
       sectionContent.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
@@ -2085,11 +2091,13 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // (heading + grid) so the heading never orphans at the foot of a page. Box titles
   // take their group's palette colour (overriding the per-report section colour).
   for (const group of activeKpiGroups) {
+    const extras = (CFG.extraKpiItems || {})[group.title] || [];
+    const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
     content.push({
       unbreakable: true,
       stack: [
         groupHeading(group),
-        kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => ({ ...resolveKpi(d), accent: group.color }))),
+        kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
       ],
     });
   }
@@ -3639,6 +3647,9 @@ const PRODUCT_CFG = {
   // support_tickets deliberately absent — it belongs to the (future) support report.
   sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel", "app_usage", "feature_time"],
   kpiGroups: ["Users"],
+  // Product-only KPI: distinct drivers on any app screen (production.driverAppScreenCountEvents).
+  // Not in COVER_KPIS itself — the business report keeps the lastAccess-based Users group as-is.
+  extraKpiItems: { Users: [{ key: "total_app_users", label: "Total App Users (Screen Events)" }] },
   topFeatureKpis: true,
   includeMonthPage: false,
   includeYearPage: false,
