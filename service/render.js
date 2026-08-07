@@ -349,6 +349,11 @@ const SECTIONS = [
     ],
   },
   {
+    name: "lead_model",
+    title: "Lead Model Analytics",
+    color: "#0f766e",
+  },
+  {
     name: "routes",
     title: "Top 25 Routes",
     color: "#4f46e5",
@@ -1071,7 +1076,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1981,6 +1986,12 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "guaranteed_booking_routes") {
       sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
+    if (sec.name === "lead_model") {
+      sectionContent.push(leadModelSection(
+        metrics.filter(m => m.reportName === "lead_model"),
+        series.filter(s => s.reportName === "lead_model"),
+        sec.color));
+    }
     if (FUNNEL_COPY[sec.name]) {
       sectionContent.push(funnelSection(
         metrics.filter(m => m.reportName === sec.name), sec.color, FUNNEL_COPY[sec.name]));
@@ -2296,7 +2307,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-lead_model" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2997,6 +3008,367 @@ function funnelSection(metrics, color, opts) {
     ],
     margin: [0, 10, 0, 0],
   };
+}
+
+// Lead Model Analytics — the wasted-trip recovery engine (reports/lead-model.js).
+// Custom section: headline stat cards, the recovery funnel (funnelSection reuse — same
+// SVG-band style as every other funnel), daily trend charts in the section accent,
+// buyer/corridor tables and the refund watch. All rows come from ReportMetrics /
+// ReportTimeseries under reportName 'lead_model'.
+const LEAD_FUNNEL_COPY = {
+  intro: "One funnel, a customer creating a trip through to its lead being sold. Every bar " +
+    "counts trips by their CREATION day (month-to-date), so each stage is a true subset of " +
+    "the one above — a lead created Monday and sold Wednesday sits in Monday's cohort at " +
+    "every stage.",
+  footnote: "\"Wasted (uncalled)\" = no phone number was ever exchanged on the trip. " +
+    "\"Sold\" here is the cohort view (trips created in the window whose lead was later " +
+    "bought), so it can differ from the daily Leads Sold chart, which counts by assignment " +
+    "day. Leads still inside their price-validity window are neither sold nor expired yet — " +
+    "they sit between the last two bars. Recovery starts 2026-08-05; earlier days are all zero.",
+};
+
+function leadModelSection(metrics, seriesRows, color) {
+  const accent = color || INDIGO;
+  const byKey = {};
+  metrics.filter((m) => m.section === "headline" || m.section === "breakdown")
+    .forEach((m) => { byKey[m.metricKey] = m; });
+
+  const fmtPct = (v) => (v == null ? "—" : `${(Math.round(Number(v) * 10) / 10)}%`);
+  const fmtInr = (v) => (v == null ? "—" : "₹" + num(v));
+  const fmtHours = (v) => (v == null ? "—" : `${Math.round(Number(v))}h`);
+
+  // A stat card matching the standard headline style: label / big value / sub-line.
+  const statCard = (m, valueText, subText, subColor) => ({
+    width: "*",
+    stack: [
+      { text: (m ? m.metricLabel : "").toUpperCase(), fontSize: 7.5, bold: true, color: accent, characterSpacing: 0.4 },
+      { text: valueText, fontSize: 18, bold: true, color: INK, margin: [0, 2, 0, 1] },
+      { text: subText || "", fontSize: 7.5, color: subColor || MUTED },
+    ],
+  });
+  const deltaSub = (m) => {
+    if (!m || m.pctDelta == null) return { text: "— ", color: MUTED };
+    const d = deltaText(m.pctDelta);
+    return { text: d.text, color: d.color };
+  };
+  const statRow = (cards) => ({ columns: cards, columnGap: 18, margin: [12, 2, 0, 10] });
+
+  // Numbered sub-heading in the section accent, mirroring the section-header bar style.
+  const subHead = (label) => ({
+    columns: [
+      { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 14, color: accent }], width: 4 },
+      { text: label, fontSize: 12, bold: true, color: INK, margin: [8, 0, 0, 0] },
+    ],
+    margin: [0, 12, 0, 6],
+  });
+
+  // Daily series helpers (7 points; the rollup always emits zeros for quiet days).
+  const daily = (key) => seriesRows
+    .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  const fcOf = (key) => seriesRows
+    .filter((s) => s.seriesKey === key && s.kind === "forecast")
+    .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  const chartBlock = (title, key, opts = {}) => {
+    const actual = daily(key);
+    if (!actual.length) return null;
+    const fc = opts.forecast ? fcOf(key) : [];
+    const inner = [
+      { text: title, fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
+      {
+        svg: areaBasicChart(actual, fc, {
+          width: opts.width || 515,
+          height: opts.height || CFG.chartHeights.multi,
+          color: accent,
+          xLabelFormatter: CFG.xLabelFormatter,
+        }),
+        width: opts.width || 515,
+      },
+    ];
+    if (fc.length && CFG.includeForecastCaption) inner.push({
+      text: "Solid = actual · dashed = 1-day forecast · shaded = 95% range",
+      fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0],
+    });
+    return { stack: inner, unbreakable: true };
+  };
+
+  const tableLayout = {
+    hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+    vLineWidth: () => 0,
+    hLineColor: () => accent,
+    paddingLeft: (i) => (i === 0 ? 0 : 10),
+    paddingRight: () => 0,
+    paddingTop: () => 4,
+    paddingBottom: () => 4,
+  };
+  const th = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al || "left" });
+  const td = (t, al, colorOverride, noWrap) => ({ text: t, fontSize: 9, color: colorOverride || INK, alignment: al || "left", margin: [0, 2, 0, 0], noWrap: !!noWrap });
+
+  const STATUS_COLOR = {
+    "Power buyer": UP, Repeat: INK, New: MUTED, Slowing: "#b45309", "At risk": DOWN,
+    Premium: UP, Healthy: INK, "Review price": "#b45309", "Over-priced": DOWN,
+  };
+
+  // Group ranked table rows: { rank: { label, <metricKey>: value, status } }.
+  const grouped = (section, statusKey) => {
+    const out = {};
+    metrics.filter((m) => m.section === section).forEach((m) => {
+      const g = (out[m.priorValue] ||= { rank: m.priorValue, label: m.metricLabel });
+      g[m.metricKey] = m.value;
+      if (statusKey && m.metricKey === statusKey && m.insightText) g.status = m.insightText;
+    });
+    return Object.values(out).sort((a, b) => a.rank - b.rank);
+  };
+
+  const stack = [];
+
+  stack.push({
+    text: "Trips nobody called used to be pure waste. They are now converted into priced " +
+      "leads: drivers pay a fixed ₹5,000 advance deposit for panel access, and buying a " +
+      "lead unlocks the customer's real number. This section tracks that recovery engine.",
+    fontSize: 8, color: MUTED, margin: [12, 0, 0, 8],
+  });
+
+  // ── Headline stat cards ──
+  const mRev = byKey.lead_revenue, mFloat = byKey.lead_deposit_float,
+    mDep = byKey.lead_active_depositors, mRec = byKey.lead_recovery_pct;
+  const depositorsN = mDep ? num(mDep.value) : "0";
+  const floatDelta = deltaSub(mFloat);
+  stack.push(statRow([
+    statCard(mRev, fmtInr(mRev && mRev.value), deltaSub(mRev).text, deltaSub(mRev).color),
+    statCard(mFloat, fmtInr(mFloat && mFloat.value),
+      `${depositorsN} active depositor(s) × ₹5,000` + (floatDelta.text.trim() !== "—" ? `  ·  ${floatDelta.text}` : ""),
+      MUTED),
+    statCard(mRec, fmtPct(mRec && mRec.value), deltaSub(mRec).text, deltaSub(mRec).color),
+  ]));
+
+  // ── 1 · Recovery funnel (same SVG-band renderer as every other funnel) ──
+  stack.push(subHead("1 · Recovery Funnel"));
+  stack.push(funnelSection(metrics, accent, LEAD_FUNNEL_COPY));
+
+  // ── 2 · Revenue ──
+  // The subsection heading rides inside the first chart's unbreakable stack so it can
+  // never orphan at the foot of the previous page.
+  const revCharts = [
+    chartBlock("Lead Sales Revenue (daily)", "lead_revenue", { forecast: true }),
+    chartBlock("New Panel Activations (₹5,000 deposits)", "lead_new_deposits"),
+    chartBlock("Revenue per Paying Driver", "lead_arpu"),
+  ].filter(Boolean);
+  if (revCharts.length) {
+    stack.push({ stack: [subHead("2 · Revenue"), revCharts[0]], unbreakable: true });
+    stack.push(...revCharts.slice(1));
+  } else {
+    stack.push(subHead("2 · Revenue"));
+  }
+
+  // Revenue by trip type — stacked composition of the two trip types.
+  const typeKeys = [
+    { key: "lead_rev_one_way", name: "One-way" },
+    { key: "lead_rev_round_trip", name: "Round-trip" },
+  ];
+  const typeDates = [...new Set(typeKeys.flatMap(({ key }) => daily(key).map((p) => p.pointDate)))].sort();
+  if (typeDates.length) {
+    const comps = typeKeys.map(({ key, name }, i) => {
+      const m = {};
+      daily(key).forEach((p) => { m[p.pointDate] = p.value; });
+      return { name, color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: typeDates.map((d) => m[d] || 0) };
+    });
+    stack.push({
+      stack: [
+        { text: "Lead Revenue by Trip Type", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
+        { svg: stackedAreaChart(typeDates, comps, [], { width: 515, height: CFG.chartHeights.multi, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
+      ],
+      unbreakable: true,
+    });
+  }
+
+  // ── 3 · Driver adoption ──
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("3 · Driver Adoption"),
+      {
+        text: "Did the ₹5,000 deposit convert into an active buying habit, or a refund request?",
+        fontSize: 8, color: MUTED, italics: true, margin: [12, 0, 0, 6],
+      },
+      statRow([
+        statCard(mDep, depositorsN, deltaSub(mDep).text, deltaSub(mDep).color),
+        statCard(byKey.lead_activated_7d_pct, fmtPct(byKey.lead_activated_7d_pct && byKey.lead_activated_7d_pct.value),
+          "first lead bought within 7 days of deposit"),
+        statCard(byKey.lead_repeat_rate, fmtPct(byKey.lead_repeat_rate && byKey.lead_repeat_rate.value),
+          "buyers with 2+ purchases ÷ buyers with 1+"),
+      ]),
+    ],
+  });
+  const adoptChart = chartBlock("Avg Leads Bought per Active Buyer (daily)", "lead_avg_leads_per_buyer");
+  if (adoptChart) stack.push(adoptChart);
+
+  const buyers = grouped("lead_buyers", "leads_bought");
+  if (buyers.length) {
+    stack.push({
+      stack: [
+        { text: "Top Lead Buyers · last 30 days", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 4] },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto"],
+            body: [
+              [th("DRIVER"), th("LEADS", "right"), th("SPEND", "right"), th("STATUS", "right")],
+              ...buyers.map((b) => [
+                td(b.label),
+                td(num(b.leads_bought), "right"),
+                td(fmtInr(b.spend), "right"),
+                td(b.status || "—", "right", STATUS_COLOR[b.status] || MUTED, true),
+              ]),
+            ],
+          },
+          layout: tableLayout,
+          margin: [12, 0, 0, 2],
+        },
+        {
+          text: "Status thresholds — Power buyer: 8+ leads, bought within 7 days · Repeat: 2+ leads, " +
+            "within 14 days · Slowing: 2+ leads but quiet for 7+ days · At risk: nothing bought in 14+ days.",
+          fontSize: 7, color: MUTED, italics: true, margin: [12, 2, 0, 0],
+        },
+      ],
+      unbreakable: true,
+    });
+  } else {
+    stack.push({ text: "No lead purchases in the last 30 days yet.", fontSize: 8, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
+  }
+
+  // ── 4 · Marketplace health ──
+  const sold = daily("leads_sold"), expired = daily("leads_expired");
+  if (!sold.length && !expired.length) stack.push(subHead("4 · Marketplace Health"));
+  if (sold.length || expired.length) {
+    stack.push({
+      stack: [
+        subHead("4 · Marketplace Health"),
+        { text: "Sell-through vs Expiry (daily)", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
+        {
+          columns: [
+            {
+              width: 253, stack: [
+                { text: "LEADS SOLD", fontSize: 7.5, bold: true, color: accent, characterSpacing: 0.3, margin: [2, 0, 0, 1] },
+                { svg: areaBasicChart(sold, [], { width: 253, height: 150, color: accent, xLabelFormatter: CFG.xLabelFormatter }), width: 253 },
+              ],
+            },
+            {
+              width: 253, stack: [
+                { text: "EXPIRED UNSOLD (LOST TWICE)", fontSize: 7.5, bold: true, color: CORAL, characterSpacing: 0.3, margin: [2, 0, 0, 1] },
+                { svg: areaBasicChart(expired, [], { width: 253, height: 150, color: CORAL, xLabelFormatter: CFG.xLabelFormatter }), width: 253 },
+              ],
+            },
+          ],
+          columnGap: 9,
+        },
+      ],
+      unbreakable: true,
+    });
+  }
+  const ttsChart = chartBlock("Median Hours to Sell (pricing to assignment, daily)", "lead_hours_to_sell");
+  if (ttsChart) stack.push(ttsChart);
+
+  const corridors = grouped("lead_corridors", "leads_listed");
+  if (corridors.length) {
+    stack.push({
+      stack: [
+        { text: "Price Realization by Corridor · last 30 days", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 4] },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto"],
+            body: [
+              [th("CORRIDOR"), th("LISTED", "right"), th("SOLD", "right"), th("SELL-THRU", "right"),
+                th("AVG ₹ SOLD", "right"), th("MED. HRS", "right"), th("SIGNAL", "right")],
+              ...corridors.map((c) => [
+                td(c.label),
+                td(num(c.leads_listed), "right"),
+                td(num(c.leads_sold), "right"),
+                td(fmtPct(c.sell_through_pct), "right"),
+                td(c.avg_sold_price == null ? "—" : fmtInr(c.avg_sold_price), "right"),
+                td(fmtHours(c.median_hours), "right"),
+                td(c.status || "—", "right", STATUS_COLOR[c.status] || MUTED, true),
+              ]),
+            ],
+          },
+          layout: tableLayout,
+          margin: [12, 0, 0, 2],
+        },
+        {
+          text: "Signal thresholds — Premium: ≥60% sell-through at an above-average price · Healthy: ≥40% · " +
+            "Review price: ≥15% · Over-priced: <15% (most of the corridor expires unsold).",
+          fontSize: 7, color: MUTED, italics: true, margin: [12, 2, 0, 0],
+        },
+      ],
+      unbreakable: true,
+    });
+  } else {
+    stack.push({ text: "No priced leads listed in the last 30 days yet.", fontSize: 8, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
+  }
+
+  // ── 5 · Refund watch ──
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("5 · Refund Watch"),
+      statRow([
+        statCard(byKey.lead_refund_requests_mtd, num(byKey.lead_refund_requests_mtd ? byKey.lead_refund_requests_mtd.value : 0),
+          "deposit refund requests this month"),
+        statCard(byKey.lead_refund_released_mtd, fmtInr(byKey.lead_refund_released_mtd && byKey.lead_refund_released_mtd.value),
+          "deposit money released back this month"),
+        statCard(byKey.lead_refund_rate, fmtPct(byKey.lead_refund_rate && byKey.lead_refund_rate.value),
+          "of all depositors ever, requested a refund"),
+      ]),
+    ],
+  });
+  const refundChart = chartBlock("Refund Requests (daily)", "lead_refund_requests");
+  if (refundChart) stack.push(refundChart);
+
+  const reasons = grouped("lead_refund_reasons");
+  if (reasons.length) {
+    stack.push({
+      stack: [
+        { text: "Top Refund Reasons (driver-entered, all-time)", fontSize: 10, bold: true, color: INK, margin: [12, 6, 0, 3] },
+        ...reasons.map((r) => ({
+          text: [
+            { text: "· ", color: accent, bold: true },
+            { text: r.label, color: INK },
+            { text: `  —  ${num(r.reason_count)} request(s)`, color: MUTED },
+          ],
+          fontSize: 9, margin: [16, 1, 0, 0],
+        })),
+      ],
+      unbreakable: true,
+    });
+  }
+
+  // ── Act on this week ──
+  const actions = metrics.filter((m) => m.section === "lead_actions" && m.insightText)
+    .sort((a, b) => a.priorValue - b.priorValue);
+  if (actions.length) {
+    stack.push({
+      stack: [
+        { text: "ACT ON THIS WEEK", fontSize: 9, bold: true, color: CORAL, characterSpacing: 1, margin: [12, 10, 0, 4] },
+        ...actions.map((a) => ({
+          table: {
+            widths: ["*"],
+            body: [[{
+              text: a.insightText, fontSize: 8.5, color: "#92400e", bold: true,
+              margin: [8, 5, 8, 5], fillColor: "#fef3c7",
+            }]],
+          },
+          layout: "noBorders",
+          margin: [12, 0, 0, 4],
+        })),
+      ],
+      unbreakable: true,
+    });
+  }
+
+  return { stack, margin: [0, 0, 0, 0] };
 }
 
 function appUsageSection(metrics, color) {

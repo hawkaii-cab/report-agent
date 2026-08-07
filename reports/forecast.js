@@ -72,7 +72,9 @@ const SERIES_UNION = `
   UNION ALL SELECT 'total_other_expense', istDate, total_other_expense
     FROM \`bwi-cabswalle.reporting.v_other_expense_daily\`
   UNION ALL SELECT 'total_profit', istDate, profit
-    FROM \`bwi-cabswalle.reporting.v_profit_daily\``;
+    FROM \`bwi-cabswalle.reporting.v_profit_daily\`
+  UNION ALL SELECT 'lead_revenue', istDate, lead_revenue
+    FROM \`bwi-cabswalle.reporting.v_lead_model_daily\``;
 
 const HISTORY_DAYS = 90;   // context window fed to TimesFM
 const HORIZON = 2;         // reportDate (grounding) + 1 forward day

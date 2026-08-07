@@ -382,6 +382,59 @@ View: `reporting.v_trips_daily` ← **`businessDataset.Trips`** (deduped by `tri
 
 ---
 
+## 17b. Lead Model Analytics (`reports/lead-model.js` → `lead_model`)
+
+The wasted-trip recovery engine: trips nobody called are converted into priced **leads**; drivers pay a fixed **₹5,000 advance deposit** for lead-panel access, and buying a lead unlocks the customer's real number. Live since **2026-08-05** — all earlier days are legitimately zero.
+
+View: `reporting.v_lead_model_daily` ← **`businessDataset.LeadPayments`** (purchases), **`businessDataset.LeadAdvanceDeposit`** (panel deposits + refund requests), **`businessDataset.LeadAdvanceDepositPayment`** (refund ledger), **`production.trips`** (lead lifecycle fields). Day buckets are **event-time**: revenue on `paymentDetails_at`, sold on `leadAssignedToAt`, expired on `leadPriceValidUpto`, deposits on `createdAt` (all IST).
+
+### Headline
+
+| Number | Source | Condition / formula |
+|---|---|---|
+| **Lead Sales Revenue** (`lead_revenue`) | `LeadPayments` | `SUM(amount)` where `paymentDetails_status = TRUE`, per `paymentDetails_at` IST day |
+| **Deposit Float Held** (`lead_deposit_float`) | `LeadAdvanceDeposit` | distinct `driverDetails_id` with `active = TRUE AND paymentDetails_status = TRUE` **× ₹5,000** (business constant — the table's `amount` column carries test values and is NOT used). Prior value via `priorMetricValue()` (live flag, no history — documented last resort). |
+| **Active Depositors** (`lead_active_depositors`) | `LeadAdvanceDeposit` | the distinct-driver count behind the float |
+| **Wasted-Trip Recovery % (MTD)** (`lead_recovery_pct`) | `production.trips` | `COUNTIF(leadAssigned = TRUE) ÷ COUNTIF(processType = 'lead')`, month-to-date, **trip-creation-day cohort**. Prior = same formula as of the prior day. |
+
+### Recovery funnel (section `funnel`; rendered by the shared `funnelSection()` SVG bands)
+
+All stages count **trips by their IST creation day** (`createdAtTimestamp`, falling back to `createdAt`), so each stage is a strict subset of the one above — unlike the trend series, which are event-time. Same window keys as the other funnels (`prev_day_drivers` / `this_week_drivers` / `this_month_drivers`; unit word `trips`).
+
+| Stage | Condition |
+|---|---|
+| Trips created | all rows of `production.trips` |
+| Wasted (uncalled) | `IFNULL(numberExchangedCount, 0) = 0` |
+| Converted to leads | `processType = 'lead'` |
+| Priced & listed | `processType = 'lead' AND leadPrice IS NOT NULL` |
+| Sold (number unlocked) | `leadAssigned = TRUE` |
+| Expired unsold — leak | `processType = 'lead'`, not assigned, `leadPriceValidUpto < CURRENT_TIMESTAMP()` |
+
+⚠ The funnel reads `production.trips`, NOT `businessDataset.Trips` (§17) — the lead fields only exist there, so "Trips created" here can differ slightly from §17's `trips_created`.
+
+### Adoption / refund stats (section `breakdown`)
+
+| Number | Formula |
+|---|---|
+| **Activated ≤7 Days** (`lead_activated_7d_pct`) | depositors whose **first** successful `LeadPayments` purchase came within 7 days of their earliest paid deposit ÷ all paid depositors |
+| **Repeat Purchase Rate** (`lead_repeat_rate`) | buyers with ≥2 successful purchases ÷ buyers with ≥1 (all-time) |
+| **Refund Requests (MTD)** (`lead_refund_requests_mtd`) | `LeadAdvanceDeposit.refundRequestDetails_refundRequestId IS NOT NULL`, by `refundRequestDetails_at` MTD |
+| **Deposit Refunded (MTD)** (`lead_refund_released_mtd`) | `SUM(refundMetaData_amountReleased)` from `LeadAdvanceDepositPayment` `status = 'refunded'`, by `updatedAt` MTD |
+| **Refund Rate** (`lead_refund_rate`) | distinct refund-requesting depositors ÷ all paid depositors (all-time) |
+
+### Trend series (7 daily points, from the view)
+
+`lead_revenue` (also registered in `forecast.js` → dashed 1-day tail), `lead_new_deposits` (paid deposits per `createdAt` day — deliberately **not** filtered on `active`, which flips on refund and would rewrite history), `lead_arpu` (revenue ÷ distinct paying drivers that day), `lead_rev_one_way` / `lead_rev_round_trip` (split by `tripDetails_tripType`), `leads_sold` / `leads_expired` (event-day), `lead_hours_to_sell` (median `TIMESTAMP_DIFF(leadAssignedToAt, leadPriceUpdatedAt, HOUR)` of that day's sales, `APPROX_QUANTILES` midpoint), `lead_avg_leads_per_buyer`, `lead_refund_requests`.
+
+### Tables & lists (30-day windows)
+
+- **Top Lead Buyers** (`lead_buyers`, top 10 by spend): status ladder — At risk: nothing in 14+ days · Power buyer: ≥8 leads and bought within 7 days · Repeat: ≥2 leads within 14 days (Slowing if quiet 7+) · New: single purchase.
+- **Price Realization by Corridor** (`lead_corridors`, top 10 by listed; corridor = `customerPickupCity → customerDropCity`): sell-through % = sold ÷ listed (creation cohort). Signal — Premium: ≥60% at ≥ marketplace avg sold price · Healthy: ≥40% · Review price: ≥15% · Over-priced: <15%.
+- **Refund reasons** (`lead_refund_reasons`): driver-entered `refundRequestDetails_reason` (the payment ledger's `refundReason` is a system string carrying only the driver id — not used).
+- **Act on this week** (`lead_actions`, max 3): corridor with ≥5 listed and >75% expired → reprice; paid depositors idle 7+ days with zero purchases → nudge; top-20% buyers >60% of spend → concentration warning; any MTD refund requests → investigate.
+
+---
+
 ## 18. Routes (`reports/routes.js` → `routes`)
 
 Top-25 leaderboards for the day; label = route, value = count, `priorValue` = rank, `pctDelta` = **% share of the day's total**.
