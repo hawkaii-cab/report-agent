@@ -158,6 +158,12 @@ const DEFAULT_CFG = {
   // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
   excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel"],
+  // KPI groups dropped from this report's KEY METRICS / month-to-date / year-to-date pages.
+  // Same rule as excludeSectionNames: only consulted when `kpiGroups` is null, so a report
+  // that whitelists its groups (the Product and Lead reports) is unaffected. The Leads group
+  // is excluded here because the business report carries Lead Sales Revenue inside the
+  // Revenue group instead of as a block of its own.
+  excludeKpiGroups: ["Leads"],
   // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
@@ -1859,6 +1865,12 @@ const COVER_KPIS = [
       // (GST-excluded). A fifth stream of Total Revenue, carved OUT of Subscription Revenue
       // above rather than added on top, so the streams still sum to the total.
       { key: "rev_vendor_revenue", label: "Vendor Revenue" },
+      // ⚠ Lead Sales Revenue is NOT part of Total Revenue above — reports/revenue.js sums
+      // subscription + booking + suvidha + guaranteed + vendor only. It sits here because it
+      // is revenue and belongs with the other streams, but the cards in this group no longer
+      // add up to the Total Revenue card. Folding it in would mean changing revenue.js,
+      // profit.js, the forecast union and both progress modules together.
+      { key: "lead_revenue", label: "Lead Sales Revenue" },
     ]
   },
   {
@@ -1897,6 +1909,10 @@ const COVER_KPIS = [
   // Lead panel (wasted-trip recovery). The two flows sum across all three windows;
   // Deposit Float Held and Active Depositors are live levels, so their cards read
   // "current level" on the month/year pages instead of a to-date subtitle.
+  //
+  // Excluded from the business report's KPI pages by DEFAULT_CFG.excludeKpiGroups — Lead
+  // Sales Revenue lives in the Revenue group there instead. The group is kept defined
+  // because the standalone Lead Model Report whitelists it, and it IS that report's summary.
   {
     title: "Leads", color: "#0f766e", items: [
       { key: "lead_revenue", label: "Lead Sales Revenue" },
@@ -1979,7 +1995,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     : SECTIONS.filter((s) => !(CFG.excludeSectionNames || []).includes(s.name));
   const activeKpiGroups = CFG.kpiGroups
     ? COVER_KPIS.filter((g) => CFG.kpiGroups.includes(g.title))
-    : COVER_KPIS;
+    : COVER_KPIS.filter((g) => !(CFG.excludeKpiGroups || []).includes(g.title));
   const sectionContent = [];
   for (const sec of activeSections) {
     const rows = series.filter((s) => s.reportName === sec.name);
