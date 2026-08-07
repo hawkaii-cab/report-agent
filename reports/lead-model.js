@@ -12,7 +12,7 @@
 //   funnel     — Trips created → Wasted (uncalled) → Converted to leads → Priced & listed
 //                → Sold, plus the Expired-unsold leak; same shape/keys as the other
 //                funnels so service/render.js funnelSection() draws it unchanged
-//   lead_buyers / lead_corridors / lead_refund_reasons / lead_actions — table + list rows
+//   lead_buyers / lead_refund_reasons — the buyer table and the refund-reason list
 //   series     — 7-day daily trends from reporting.v_lead_model_daily
 //
 // FUNNEL COHORT NOTE: funnel stages bucket by trip CREATION day so each stage stays a
@@ -34,33 +34,54 @@ const DEPOSIT_PAYMENTS = '`bwi-cabswalle.businessDataset.LeadAdvanceDepositPayme
 // test amounts, not the production ₹5,000).
 const DEPOSIT_AMOUNT = 5000;
 
-// --- Recovery funnel (unit: trips; cohort = trip creation day) ---------------------------
-// metricKeys prev_day_drivers / this_week_drivers / this_month_drivers are the window slots
-// funnelSection() reads — the names are historical, the unit word comes from `unit`.
-const FUNNEL_STEPS = [
-  { key: 'created',   label: 'Trips created',
+// --- Recovery flow (unit: trips; cohort = trip creation day) -------------------------------
+// The stages are a TREE, not a single chain — `called` and `wasted` are the two branches of
+// `created`, and `sold` / `expired` / `live` are the three outcomes of the lead panel. That
+// is what the Sankey in service/charts.js draws, so each stage declares its parent (`of`)
+// rather than relying on the row above it.
+//   emitted as metricKey `flow_<stage>_<prev|week|month>`, section 'flow'
+const FLOW_STAGES = [
+  { key: 'created',   label: 'Trips created',        of: null,
     note: 'every trip a customer created, all process types', where: 'TRUE' },
-  { key: 'wasted',    label: 'Wasted (uncalled)',
-    note: 'no phone number was ever exchanged on the trip', where: 'IFNULL(numberExchangedCount, 0) = 0' },
-  { key: 'converted', label: 'Converted to leads',
+  { key: 'called',    label: 'Called (number exchange)', of: 'created',
+    note: 'a phone number was exchanged — the existing model earned here',
+    where: 'IFNULL(numberExchangedCount, 0) > 0' },
+  { key: 'wasted',    label: 'Wasted (uncalled)',     of: 'created',
+    note: 'no phone number was ever exchanged on the trip',
+    where: 'IFNULL(numberExchangedCount, 0) = 0' },
+  { key: 'converted', label: 'Converted to leads',    of: 'wasted',
     note: "moved into the lead panel (processType = 'lead')", where: "processType = 'lead'" },
-  { key: 'priced',    label: 'Priced & listed',
-    note: 'a leadPrice was set — visible to depositors', where: "processType = 'lead' AND leadPrice IS NOT NULL" },
-  { key: 'sold',      label: 'Sold (number unlocked)',
+  { key: 'priced',    label: 'Priced & listed',       of: 'converted',
+    note: 'a leadPrice was set — visible to depositors',
+    where: "processType = 'lead' AND leadPrice IS NOT NULL" },
+  { key: 'unpriced',  label: 'Not yet priced',        of: 'converted',
+    note: 'in the panel but carries no leadPrice — no driver can buy it yet',
+    where: "processType = 'lead' AND leadPrice IS NULL" },
+  { key: 'sold',      label: 'Sold (number unlocked)', of: 'converted',
     note: 'a driver bought the lead — customer number revealed', where: 'leadAssigned = TRUE' },
-  { key: 'expired',   label: 'Expired unsold (lost twice)',
-    note: 'price validity lapsed with no buyer — wasted again',
+  // A lead dies on the CUSTOMER'S TRAVEL DATE, not when leadPriceValidUpto lapses — once the
+  // trip has gone, nobody will ever buy it. Expired and Still-sellable are therefore the two
+  // halves of "unsold", split on whether that travel date has passed, which makes
+  // sold + expired + live exactly equal to converted. Kept identical to the expiry rule in
+  // reports/sql/v_lead_model_daily.sql so the funnel and the chart can never disagree.
+  { key: 'expired',   label: 'Expired unsold (lost twice)', of: 'converted',
+    note: 'the trip has already travelled with no buyer — wasted a second time',
     where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
-           'AND leadPriceValidUpto IS NOT NULL AND leadPriceValidUpto < CURRENT_TIMESTAMP()',
-    unit: 'leak' },
+           "AND startDate IS NOT NULL " +
+           "AND DATE(startDate, 'Asia/Kolkata') < CURRENT_DATE('Asia/Kolkata')" },
+  { key: 'live',      label: 'Still sellable (trip ahead)', of: 'converted',
+    note: 'unsold, but the customer has not travelled yet — it can still be bought',
+    where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
+           "AND (startDate IS NULL " +
+           "     OR DATE(startDate, 'Asia/Kolkata') >= CURRENT_DATE('Asia/Kolkata'))" },
 ];
 
-// One scalar row: every funnel stage × window (prev day / week-to-date / month-to-date),
+// One scalar row: every flow stage × window (prev day / week-to-date / month-to-date),
 // counted in trips by IST creation day. `_priorm` (month-to-date as of the PRIOR day)
 // exists only to give the recovery % headline a real day-over-day baseline.
 function funnelQuery() {
   const parts = [];
-  FUNNEL_STEPS.forEach(({ key, where }) => {
+  FLOW_STAGES.forEach(({ key, where }) => {
     parts.push(
       `COUNTIF(d = @reportDate AND (${where}))                   AS ${key}_prev`,
       `COUNTIF(d BETWEEN @wStart AND @reportDate AND (${where})) AS ${key}_week`,
@@ -71,7 +92,7 @@ function funnelQuery() {
   return `
     WITH x AS (
       SELECT IFNULL(DATE(createdAtTimestamp, 'Asia/Kolkata'), createdAt) AS d,
-             numberExchangedCount, processType, leadPrice, leadAssigned, leadPriceValidUpto
+             numberExchangedCount, processType, leadPrice, leadAssigned, startDate
       FROM ${TRIPS}
     )
     SELECT ${parts.join(',\n           ')} FROM x;
@@ -100,8 +121,6 @@ const adoptionQuery = `
     COUNT(*)                                                             AS total_depositors,
     COUNTIF(b.firstBuyAt IS NOT NULL
             AND TIMESTAMP_DIFF(b.firstBuyAt, d.depositAt, DAY) BETWEEN 0 AND 7) AS activated_7d,
-    COUNTIF(b.firstBuyAt IS NULL
-            AND d.depositAt < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)) AS idle_7d,
     COUNTIF(d.refundRequested)                                           AS refund_requesters,
     (SELECT COUNTIF(buys >= 2) FROM buy)                                 AS repeat_buyers,
     (SELECT COUNT(*) FROM buy)                                           AS any_buyers
@@ -137,27 +156,6 @@ const buyersQuery = `
   ORDER BY spend DESC;
 `;
 
-// Price realization by corridor (pickup → drop city), last-30-day lead cohort.
-const corridorsQuery = `
-  SELECT IFNULL(customerPickupCity, '—') AS pickup,
-         IFNULL(customerDropCity, '—')   AS dropCity,
-         COUNT(*) AS listed,
-         COUNTIF(leadAssigned = TRUE) AS sold,
-         COUNTIF(IFNULL(leadAssigned, FALSE) = FALSE
-                 AND leadPriceValidUpto IS NOT NULL
-                 AND leadPriceValidUpto < CURRENT_TIMESTAMP()) AS expired,
-         ROUND(AVG(IF(leadAssigned = TRUE, leadPrice, NULL)), 0) AS avg_sold_price,
-         APPROX_QUANTILES(
-           IF(leadAssigned = TRUE, TIMESTAMP_DIFF(leadAssignedToAt, leadPriceUpdatedAt, HOUR), NULL),
-           2)[OFFSET(1)] AS median_hours
-  FROM ${TRIPS}
-  WHERE processType = 'lead'
-    AND IFNULL(DATE(createdAtTimestamp, 'Asia/Kolkata'), createdAt) BETWEEN @d30 AND @reportDate
-  GROUP BY pickup, dropCity
-  ORDER BY listed DESC
-  LIMIT 10;
-`;
-
 // Refund reasons, driver-entered, from the deposit's refund request (the payment ledger's
 // refundReason is a system-generated string carrying only the driver id — useless here).
 const refundReasonsQuery = `
@@ -182,19 +180,6 @@ function buyerStatus(leadsBought, daysSinceLast) {
   return 'New';
 }
 
-// Corridor pricing signal — sell-through % of the 30-day cohort, with the price check
-// against the marketplace-wide average sold price:
-//   Premium      — ≥60% sell-through at an above-average price
-//   Healthy      — ≥40% sell-through
-//   Review price — ≥15% sell-through
-//   Over-priced  — <15% (most of the corridor expires unsold)
-function corridorSignal(sellThroughPct, avgSoldPrice, overallAvgPrice) {
-  if (sellThroughPct >= 60 && avgSoldPrice != null && avgSoldPrice >= (overallAvgPrice || 0)) return 'Premium';
-  if (sellThroughPct >= 40) return 'Healthy';
-  if (sellThroughPct >= 15) return 'Review price';
-  return 'Over-priced';
-}
-
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
 
 async function build(reportDate) {
@@ -205,11 +190,10 @@ async function build(reportDate) {
   const pmStart = monthStart(prior);
   const d30 = addDays(reportDate, -29);
 
-  const [viewRows, funnelRows, adoptionRows, refundRows, buyers, corridors, reasons] = await Promise.all([
+  const [viewRows, funnelRows, adoptionRows, refundRows, buyers, reasons] = await Promise.all([
     query(
       'SELECT CAST(istDate AS STRING) AS istDate, lead_revenue, lead_purchases, ' +
-      'lead_paying_drivers, lead_rev_one_way, lead_rev_round_trip, lead_new_deposits, ' +
-      'leads_sold, leads_expired, median_hours_to_sell, refund_requests ' +
+      'lead_paying_drivers, lead_new_deposits, leads_sold, leads_expired, refund_requests ' +
       'FROM `bwi-cabswalle.reporting.v_lead_model_daily` ' +
       'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
       { start: windowStart, d: reportDate }
@@ -218,7 +202,6 @@ async function build(reportDate) {
     query(adoptionQuery),
     query(refundQuery, { mStart, reportDate }),
     query(buyersQuery, { d30, reportDate }),
-    query(corridorsQuery, { d30, reportDate }),
     query(refundReasonsQuery),
   ]);
 
@@ -248,6 +231,13 @@ async function build(reportDate) {
   const priorActive = await priorMetricValue(REPORT_NAME, 'lead_active_depositors', reportDate);
   push('headline', 'lead_active_depositors', 'Active Depositors', activeDepositors, priorActive, 'count');
 
+  // Deposit money taken in on the day — a FLOW (new paid deposits × ₹5,000), unlike the float
+  // above which is a live level. This is the one that sums, so it is what the month-to-date and
+  // year-to-date KPI pages show. See reports/month-progress.js / year-progress.js.
+  const depositCollected = val(reportDate, 'lead_new_deposits') * DEPOSIT_AMOUNT;
+  push('headline', 'lead_deposit_collected', 'Deposit Collected',
+    depositCollected, val(prior, 'lead_new_deposits') * DEPOSIT_AMOUNT, 'inr');
+
   // Wasted-trip recovery %, month-to-date: sold ÷ converted-to-lead, trip-creation cohort.
   const recovery = Number(fn.converted_month) > 0
     ? (Number(fn.sold_month) / Number(fn.converted_month)) * 100 : 0;
@@ -269,19 +259,22 @@ async function build(reportDate) {
   push('breakdown', 'lead_refund_rate', 'Refund Rate (of all depositors)',
     totalDepositors ? (Number(ad.refund_requesters) / totalDepositors) * 100 : 0, null, 'pct');
 
-  // ── Funnel rows (shape shared with the other funnels; funnelSection() renders it) ──
+  // ── Flow rows — one per (stage, window), keyed `flow_<stage>_<window>`.
+  // priorValue carries the stage's position, insightText its caption, and the parent stage
+  // travels in `unit` as 'trips|<parent>' so the renderer can compute each conversion % against
+  // the stage it actually branches from rather than whichever row happens to precede it.
   let rank = 0;
-  FUNNEL_STEPS.forEach((step) => {
+  FLOW_STAGES.forEach((step) => {
     rank += 1;
     const r = rank;
-    const row = (metricKey, value) => metrics.push({
-      reportName: REPORT_NAME, section: 'funnel', metricKey,
+    const row = (window, value) => metrics.push({
+      reportName: REPORT_NAME, section: 'flow', metricKey: `flow_${step.key}_${window}`,
       metricLabel: step.label, value: Number(value || 0), priorValue: r,
-      pctDelta: null, unit: step.unit || 'trips', insightText: step.note,
+      pctDelta: null, unit: `trips|${step.of || ''}`, insightText: step.note,
     });
-    row('prev_day_drivers', fn[`${step.key}_prev`]);
-    row('this_week_drivers', fn[`${step.key}_week`]);
-    row('this_month_drivers', fn[`${step.key}_month`]);
+    row('prev', fn[`${step.key}_prev`]);
+    row('week', fn[`${step.key}_week`]);
+    row('month', fn[`${step.key}_month`]);
   });
 
   // ── Top lead buyers (last 30 days) ──
@@ -292,54 +285,12 @@ async function build(reportDate) {
     push('lead_buyers', 'spend', label, Number(b.spend), null, 'inr', null, i + 1);
   });
 
-  // ── Price realization by corridor (last 30 days) ──
-  const soldPrices = corridors.filter((c) => c.avg_sold_price != null);
-  const overallAvgPrice = soldPrices.length
-    ? soldPrices.reduce((s, c) => s + Number(c.avg_sold_price) * Number(c.sold), 0) /
-      Math.max(1, soldPrices.reduce((s, c) => s + Number(c.sold), 0))
-    : null;
-  corridors.forEach((c, i) => {
-    const sellThrough = Number(c.listed) ? (Number(c.sold) / Number(c.listed)) * 100 : 0;
-    const signal = corridorSignal(sellThrough, c.avg_sold_price == null ? null : Number(c.avg_sold_price), overallAvgPrice);
-    // ASCII arrow — the bundled Ubuntu fonts have no U+2192 glyph (same reason the
-    // funnel prose elsewhere writes "->").
-    const label = `${c.pickup} -> ${c.dropCity}`;
-    push('lead_corridors', 'leads_listed', label, Number(c.listed), null, 'count', signal, i + 1);
-    push('lead_corridors', 'leads_sold', label, Number(c.sold), null, 'count', null, i + 1);
-    push('lead_corridors', 'sell_through_pct', label, sellThrough, null, 'pct', null, i + 1);
-    push('lead_corridors', 'avg_sold_price', label,
-      c.avg_sold_price == null ? null : Number(c.avg_sold_price), null, 'inr', null, i + 1);
-    push('lead_corridors', 'median_hours', label,
-      c.median_hours == null ? null : Number(c.median_hours), null, 'hours', null, i + 1);
-  });
-
   // ── Refund reasons (labelled list) ──
   reasons.forEach((r, i) =>
     push('lead_refund_reasons', 'reason_count', r.reason, Number(r.n), null, 'count', null, i + 1));
 
-  // ── "Act on this week" recommendations, derived from the thresholds above ──
-  const actions = [];
-  corridors
-    .filter((c) => Number(c.listed) >= 5 && Number(c.expired) / Number(c.listed) > 0.75)
-    .slice(0, 1)
-    .forEach((c) => actions.push(
-      `Reprice ${c.pickup} -> ${c.dropCity}: ${c.expired} of ${c.listed} leads (last 30 days) expired unsold — the corridor is over-priced.`));
-  if (Number(ad.idle_7d) > 0) actions.push(
-    `${ad.idle_7d} driver(s) paid the ₹${DEPOSIT_AMOUNT.toLocaleString('en-IN')} deposit 7+ days ago and have not bought a single lead — nudge them before it becomes a refund request.`);
-  if (buyers.length >= 5) {
-    const totalSpend = buyers.reduce((s, b) => s + Number(b.spend), 0);
-    const topN = Math.max(1, Math.ceil(buyers.length * 0.2));
-    const topShare = totalSpend
-      ? (buyers.slice(0, topN).reduce((s, b) => s + Number(b.spend), 0) / totalSpend) * 100 : 0;
-    if (topShare > 60) actions.push(
-      `Revenue concentration: the top ${topN} buyer(s) (top 20%) contribute ${topShare.toFixed(0)}% of lead revenue — broaden the buyer base.`);
-  }
-  if (Number(rf.refund_requests_mtd) > 0) actions.push(
-    `${rf.refund_requests_mtd} deposit refund request(s) this month (₹${Math.round(Number(rf.refund_released_mtd)).toLocaleString('en-IN')} released) — read the reasons list before the float shrinks further.`);
-  actions.slice(0, 3).forEach((text, i) =>
-    push('lead_actions', 'action', `Action ${i + 1}`, i + 1, null, 'count', text, i + 1));
-
-  // ── 7-day daily series ──
+  // ── 7-day series. These seriesKeys are shared verbatim with reports/weekly/lead-model.js
+  // and reports/monthly/lead-model.js so the merged report's three-grain charts line up. ──
   const series = [];
   const add = (seriesKey, ds, value) =>
     series.push({ reportName: REPORT_NAME, seriesKey, pointDate: ds, value });
@@ -348,17 +299,13 @@ async function build(reportDate) {
     const payers = val(ds, 'lead_paying_drivers');
     add('lead_revenue', ds, val(ds, 'lead_revenue'));
     add('lead_new_deposits', ds, val(ds, 'lead_new_deposits'));
-    add('lead_arpu', ds, payers ? val(ds, 'lead_revenue') / payers : 0);
-    add('lead_rev_one_way', ds, val(ds, 'lead_rev_one_way'));
-    add('lead_rev_round_trip', ds, val(ds, 'lead_rev_round_trip'));
+    add('lead_avg_leads_per_buyer', ds, payers ? val(ds, 'lead_purchases') / payers : 0);
     add('leads_sold', ds, val(ds, 'leads_sold'));
     add('leads_expired', ds, val(ds, 'leads_expired'));
-    add('lead_hours_to_sell', ds, Number(dayRow(ds).median_hours_to_sell || 0));
-    add('lead_avg_leads_per_buyer', ds, payers ? val(ds, 'lead_purchases') / payers : 0);
     add('lead_refund_requests', ds, val(ds, 'refund_requests'));
   }
 
   return { metrics, series };
 }
 
-module.exports = { REPORT_NAME, build };
+module.exports = { REPORT_NAME, build, DEPOSIT_AMOUNT };

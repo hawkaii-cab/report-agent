@@ -393,24 +393,40 @@ View: `reporting.v_lead_model_daily` ← **`businessDataset.LeadPayments`** (pur
 | Number | Source | Condition / formula |
 |---|---|---|
 | **Lead Sales Revenue** (`lead_revenue`) | `LeadPayments` | `SUM(amount)` where `paymentDetails_status = TRUE`, per `paymentDetails_at` IST day |
-| **Deposit Float Held** (`lead_deposit_float`) | `LeadAdvanceDeposit` | distinct `driverDetails_id` with `active = TRUE AND paymentDetails_status = TRUE` **× ₹5,000** (business constant — the table's `amount` column carries test values and is NOT used). Prior value via `priorMetricValue()` (live flag, no history — documented last resort). |
+| **Deposit Float Held** (`lead_deposit_float`) | `LeadAdvanceDeposit` | distinct `driverDetails_id` with `active = TRUE AND paymentDetails_status = TRUE` **× ₹5,000** (business constant `DEPOSIT_AMOUNT`, exported from `reports/lead-model.js` — the table's `amount` column carries test values and is NOT used). Prior value via `priorMetricValue()` (live flag, no history — documented last resort). |
 | **Active Depositors** (`lead_active_depositors`) | `LeadAdvanceDeposit` | the distinct-driver count behind the float |
+| **Deposit Collected** (`lead_deposit_collected`) | `v_lead_model_daily` | `lead_new_deposits × ₹5,000` for the day — the **flow** counterpart of the float (money taken in), which is what the MTD/YTD pages sum |
 | **Wasted-Trip Recovery % (MTD)** (`lead_recovery_pct`) | `production.trips` | `COUNTIF(leadAssigned = TRUE) ÷ COUNTIF(processType = 'lead')`, month-to-date, **trip-creation-day cohort**. Prior = same formula as of the prior day. |
 
-### Recovery funnel (section `funnel`; rendered by the shared `funnelSection()` SVG bands)
+### KEY METRICS / MTD / YTD "Leads" group
 
-All stages count **trips by their IST creation day** (`createdAtTimestamp`, falling back to `createdAt`), so each stage is a strict subset of the one above — unlike the trend series, which are event-time. Same window keys as the other funnels (`prev_day_drivers` / `this_week_drivers` / `this_month_drivers`; unit word `trips`).
+The `Leads` group in `COVER_KPIS` (`service/render.js`) puts four cards on the prev-day, month-to-date and year-to-date pages: **Lead Sales Revenue**, **Deposit Collected**, **Deposit Float Held**, **Active Depositors**. The first two are flows and are summed over each window by `reports/month-progress.js` / `reports/year-progress.js`. The last two are **live levels** — they are in render's `STOCK_KEYS`, which makes their MTD/YTD cards read *"current level"* instead of *"month-to-date"* / *"year-to-date"*, because a deposit **held** is not a monthly accumulation.
 
-| Stage | Condition |
-|---|---|
-| Trips created | all rows of `production.trips` |
-| Wasted (uncalled) | `IFNULL(numberExchangedCount, 0) = 0` |
-| Converted to leads | `processType = 'lead'` |
-| Priced & listed | `processType = 'lead' AND leadPrice IS NOT NULL` |
-| Sold (number unlocked) | `leadAssigned = TRUE` |
-| Expired unsold — leak | `processType = 'lead'`, not assigned, `leadPriceValidUpto < CURRENT_TIMESTAMP()` |
+### Recovery flow (section `flow`; Sankey bands via `recoveryFlowChart()` in `service/charts.js`)
 
-⚠ The funnel reads `production.trips`, NOT `businessDataset.Trips` (§17) — the lead fields only exist there, so "Trips created" here can differ slightly from §17's `trips_created`.
+Stages are a **tree, not a chain**: `called` and `wasted` are the two branches of `created`; `sold` / `expired` / `priced` / `unpriced` all hang off `converted`. Each row therefore names its own parent, so every conversion % is a share of the stage it actually branches from rather than of whichever row precedes it.
+
+All stages count **trips by their IST creation day** (`createdAtTimestamp`, falling back to `createdAt`), so each stage is a strict subset of its parent — unlike the trend series, which are event-time. Emitted as `flow_<stage>_<prev|week|month>`, with `priorValue` = rank, `insightText` = caption, and `unit` = `trips|<parent>`.
+
+| Stage | Parent | Condition |
+|---|---|---|
+| Trips created | — | all rows of `production.trips` |
+| Called (number exchange) | created | `IFNULL(numberExchangedCount, 0) > 0` |
+| Wasted (uncalled) | created | `IFNULL(numberExchangedCount, 0) = 0` |
+| Converted to leads | wasted | `processType = 'lead'` |
+| Priced & listed | converted | `processType = 'lead' AND leadPrice IS NOT NULL` |
+| Not yet priced | converted | `processType = 'lead' AND leadPrice IS NULL` |
+| Sold (number unlocked) | converted | `leadAssigned = TRUE` |
+| Expired unsold (lost twice) | converted | `processType = 'lead'`, not assigned, `DATE(startDate) < CURRENT_DATE` — the customer has already travelled |
+| Still sellable (trip ahead) | converted | `processType = 'lead'`, not assigned, `DATE(startDate) >= CURRENT_DATE` (or no startDate) |
+
+**A lead expires on the customer's TRAVEL DATE, not when `leadPriceValidUpto` lapses.** Once the trip has gone, nobody will ever buy that lead whatever the price validity said. Two consequences worth knowing: Sold + Expired + Still-sellable now equals Converted **exactly** (verified 1 + 86 + 227 = 314 for 2026-08-06), and past days are **stable** — `startDate` never moves, unlike the old rule which re-evaluated `leadPriceValidUpto` against `CURRENT_TIMESTAMP()` on every run and so kept rewriting history. Priced & listed / Not yet priced are a *separate* cut of the same leads (does it carry a price yet), not a third outcome.
+
+**Reading the diagram.** It draws the **previous day** only (the stage table beneath it carries the week and month columns, and its SHARE column is quoted on the same prev-day window so the two can never disagree). The right-hand stack always fills the Wasted band exactly, so it shows four mutually-exclusive fates of a wasted trip: *Sold*, *Expired unsold*, *Still open*, *Never listed* (= `wasted − converted`). **"Still open" is computed inside the chart** as `converted − sold − expired`, which under the travel-date expiry rule is exactly the table's **Still sellable** row. Any non-zero band is floored at 2.6pt so a 3-trip stage stays visible beside a 3,000-trip one — the printed counts are authoritative, not the band widths.
+
+⚠ The funnel's Expired and the Marketplace-Health chart's Expired are **different numbers on purpose**: the funnel is a creation-day cohort (of the trips created on the 6th, 86 have since expired), while the chart is a travel-date count (106 leads were due to travel on the 6th and went unsold). Both are correct on their own basis.
+
+⚠ The flow reads `production.trips`, NOT `businessDataset.Trips` (§17) — the lead fields only exist there, so "Trips created" here can differ slightly from §17's `trips_created`.
 
 ### Adoption / refund stats (section `breakdown`)
 
@@ -422,16 +438,42 @@ All stages count **trips by their IST creation day** (`createdAtTimestamp`, fall
 | **Deposit Refunded (MTD)** (`lead_refund_released_mtd`) | `SUM(refundMetaData_amountReleased)` from `LeadAdvanceDepositPayment` `status = 'refunded'`, by `updatedAt` MTD |
 | **Refund Rate** (`lead_refund_rate`) | distinct refund-requesting depositors ÷ all paid depositors (all-time) |
 
-### Trend series (7 daily points, from the view)
+### Trend series — three grains, one set of seriesKeys
 
-`lead_revenue` (also registered in `forecast.js` → dashed 1-day tail), `lead_new_deposits` (paid deposits per `createdAt` day — deliberately **not** filtered on `active`, which flips on refund and would rewrite history), `lead_arpu` (revenue ÷ distinct paying drivers that day), `lead_rev_one_way` / `lead_rev_round_trip` (split by `tripDetails_tripType`), `leads_sold` / `leads_expired` (event-day), `lead_hours_to_sell` (median `TIMESTAMP_DIFF(leadAssignedToAt, leadPriceUpdatedAt, HOUR)` of that day's sales, `APPROX_QUANTILES` midpoint), `lead_avg_leads_per_buyer`, `lead_refund_requests`.
+Six series, emitted at **all three grains under the same `seriesKey`** so the merged report's
+day/week/month chart blocks line up without any renderer special-casing:
+
+| seriesKey | What it is |
+|---|---|
+| `lead_revenue` | successful `LeadPayments.amount`, by payment day (also registered in `forecast.js`) |
+| `lead_new_deposits` | paid deposits by `createdAt` day — deliberately **not** filtered on `active`, which flips on refund and would rewrite history |
+| `lead_avg_leads_per_buyer` | purchases ÷ distinct paying drivers **in that period** (never a sum of daily ratios) |
+| `leads_sold` | leads bought, by `leadAssignedToAt` day |
+| `leads_expired` | unsold leads counted on the customer's **travel date** (`DATE(startDate)`), once that date has passed. One bucket therefore mixes leads listed on several earlier days — 2026-08-06 holds 106 leads: 86 listed that day plus 20 listed on the 5th. ⚠ Different date basis from `leads_sold`, so their sum is not a population. |
+| `lead_refund_requests` | deposit refund requests, by `refundRequestDetails_at` day |
+
+| Grain | Module | View |
+|---|---|---|
+| daily (7 days) | `reports/lead-model.js` | `v_lead_model_daily` |
+| weekly (7 ISO weeks) | `reports/weekly/lead-model.js` (in `run-weekly.js`) | `v_lead_model_weekly` |
+| monthly (7 months) | `reports/monthly/lead-model.js` (in `run-monthly.js`) | `v_lead_model_monthly` |
+
+⚠ The weekly/monthly views are built **from the source tables, not by summing the daily view**: `lead_paying_drivers` is a DISTINCT count, and adding seven daily distinct counts double-counts a driver who bought on more than one day.
+
+⚠ The weekly and monthly charts only fill in once a **complete** period has elapsed since the panel opened on **2026-08-05**. The first complete week is the one ending 2026-08-09 and the first complete month is August 2026 — until then those charts are legitimately flat zero while the daily chart shows real numbers.
 
 ### Tables & lists (30-day windows)
 
 - **Top Lead Buyers** (`lead_buyers`, top 10 by spend): status ladder — At risk: nothing in 14+ days · Power buyer: ≥8 leads and bought within 7 days · Repeat: ≥2 leads within 14 days (Slowing if quiet 7+) · New: single purchase.
-- **Price Realization by Corridor** (`lead_corridors`, top 10 by listed; corridor = `customerPickupCity → customerDropCity`): sell-through % = sold ÷ listed (creation cohort). Signal — Premium: ≥60% at ≥ marketplace avg sold price · Healthy: ≥40% · Review price: ≥15% · Over-priced: <15%.
 - **Refund reasons** (`lead_refund_reasons`): driver-entered `refundRequestDetails_reason` (the payment ledger's `refundReason` is a system string carrying only the driver id — not used).
-- **Act on this week** (`lead_actions`, max 3): corridor with ≥5 listed and >75% expired → reprice; paid depositors idle 7+ days with zero purchases → nudge; top-20% buyers >60% of spend → concentration warning; any MTD refund requests → investigate.
+
+### Chart types
+
+Every trend is a line except **Marketplace Health**, which is a **100% stacked** bar (`stackedBarChart` with `percent: true`): every bar is full height and split into Sold (gold, bottom) and Expired unsold (coral), so the mix stays comparable across periods of very different size. Normalising hides volume, so the period's **raw total is printed above each bar**; without it a bar that is 100% expired out of 1 lead would look identical to one out of 500. A period with no data draws nothing rather than an empty full-height bar, and a segment is only labelled with its share when it is at least 12% (a 1% sliver has no room). The recovery flow is the Sankey band diagram (`recoveryFlowChart`).
+
+### Removed from the report on 2026-08-07
+
+Revenue per Paying Driver (`lead_arpu`), Lead Revenue by Trip Type (`lead_rev_one_way` / `lead_rev_round_trip`), Median Hours to Sell (`lead_hours_to_sell`), the Price Realization by Corridor table, and the "Act on this week" recommendations (`lead_actions`). Everything behind them was removed too — the series, the view columns (`lead_rev_*`, `median_hours_to_sell`), the whole per-corridor query, and the `idle_7d` count — so the rollup emits exactly what the report renders and nothing else.
 
 ---
 

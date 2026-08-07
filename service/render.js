@@ -18,6 +18,8 @@ const {
   miniTrendChart,
   waterfallChart,
   pctBarChart,
+  stackedBarChart,
+  recoveryFlowChart,
   fmtShort,
 } = require("./charts");
 const {
@@ -110,6 +112,9 @@ const STOCK_KEYS = new Set([
   "premium_users", "premium_users_daily", "active_membership",
   "active_users_daily", "active_users_7d", "active_users_30d",
   "driver_wallet_balance",
+  // Lead panel: money currently HELD as advance deposits, and the drivers holding it.
+  // Deposit Collected (`lead_deposit_collected`) is the matching flow and is NOT here.
+  "lead_deposit_float", "lead_active_depositors",
 ]);
 
 // --- cover palette ---
@@ -1889,6 +1894,17 @@ const COVER_KPIS = [
       { key: "total_unique_drivers", label: "Driver Value" },
     ]
   },
+  // Lead panel (wasted-trip recovery). The two flows sum across all three windows;
+  // Deposit Float Held and Active Depositors are live levels, so their cards read
+  // "current level" on the month/year pages instead of a to-date subtitle.
+  {
+    title: "Leads", color: "#0f766e", items: [
+      { key: "lead_revenue", label: "Lead Sales Revenue" },
+      { key: "lead_deposit_collected", label: "Deposit Collected" },
+      { key: "lead_deposit_float", label: "Deposit Float Held" },
+      { key: "lead_active_depositors", label: "Active Depositors" },
+    ]
+  },
 ];
 
 // On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
@@ -1990,7 +2006,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       sectionContent.push(leadModelSection(
         metrics.filter(m => m.reportName === "lead_model"),
         series.filter(s => s.reportName === "lead_model"),
-        sec.color));
+        sec));
     }
     if (FUNNEL_COPY[sec.name]) {
       sectionContent.push(funnelSection(
@@ -2143,10 +2159,13 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
       month: "long", year: "numeric", timeZone: "UTC",
     });
+    // A stock (Deposit Float Held, Active Depositors) is a live level, not a running total —
+    // labelling it "month-to-date" would read as a month's accumulation. Name it for what it is.
     const monthCard = (def, accent) => {
       if (def.key === null) return emptyCard;
       const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-      return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
+      const subtitle = STOCK_KEYS.has(def.key) ? "current level" : "month-to-date";
+      return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
     };
     content.push(
       ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
@@ -2173,7 +2192,8 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     const yearCard = (def, accent) => {
       if (def.key === null) return emptyCard;
       const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
-      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
+      const subtitle = STOCK_KEYS.has(def.key) ? "current level" : "year-to-date";
+      return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
     };
     content.push(
       ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
@@ -3015,27 +3035,55 @@ function funnelSection(metrics, color, opts) {
 // SVG-band style as every other funnel), daily trend charts in the section accent,
 // buyer/corridor tables and the refund watch. All rows come from ReportMetrics /
 // ReportTimeseries under reportName 'lead_model'.
-const LEAD_FUNNEL_COPY = {
-  intro: "One funnel, a customer creating a trip through to its lead being sold. Every bar " +
-    "counts trips by their CREATION day (month-to-date), so each stage is a true subset of " +
-    "the one above — a lead created Monday and sold Wednesday sits in Monday's cohort at " +
-    "every stage.",
-  footnote: "\"Wasted (uncalled)\" = no phone number was ever exchanged on the trip. " +
-    "\"Sold\" here is the cohort view (trips created in the window whose lead was later " +
-    "bought), so it can differ from the daily Leads Sold chart, which counts by assignment " +
-    "day. Leads still inside their price-validity window are neither sold nor expired yet — " +
-    "they sit between the last two bars. Recovery starts 2026-08-05; earlier days are all zero.",
+const LEAD_FLOW_COPY = {
+  intro: "Where a month's trips actually end up. Every trip a customer creates either gets " +
+    "CALLED (a number is exchanged — the existing model earns there and the flow ends) or is " +
+    "WASTED. Wasted trips are what the lead panel recovers: they are priced, listed, and a " +
+    "driver buying one unlocks the customer's real number. Band widths are proportional to " +
+    "the month's trip count.",
+  footnote: "The diagram above draws the PREVIOUS DAY; the table's week and month columns carry " +
+    "the wider windows, and its SHARE column is quoted on the previous day too so the two can " +
+    "never disagree. Every stage counts trips by their CREATION day, so each is a true subset " +
+    "of its parent — a lead created Monday and sold Wednesday sits in Monday's cohort at every " +
+    "stage. That also means \"Sold\" here can differ from the Leads Sold chart further down, " +
+    "which counts by the day the lead was bought. A lead counts as EXPIRED once the customer's " +
+    "travel date has passed with no buyer — not when its price validity lapsed — so Sold, " +
+    "Expired and Still sellable add up to Converted exactly, and \"Still open\" on the diagram " +
+    "is the table's Still sellable row. Priced & listed and Not yet priced are a separate cut " +
+    "of those same leads (do they carry a price yet), not another outcome. Any band is at least " +
+    "2.6pt wide so a stage of a handful of trips stays visible next to one of thousands: read " +
+    "the printed counts, not the pixel widths. The lead panel opened on 2026-08-05; earlier " +
+    "days are legitimately all zero.",
 };
 
-function leadModelSection(metrics, seriesRows, color) {
-  const accent = color || INDIGO;
+// Group the section's 'flow' rows — metricKey `flow_<stage>_<prev|week|month>`, with the
+// parent stage carried in `unit` as 'trips|<parent>' — into one record per stage.
+function leadFlowStages(metrics) {
+  const out = {};
+  metrics.filter((m) => m.section === "flow").forEach((m) => {
+    const parsed = /^flow_([a-z]+)_(prev|week|month)$/.exec(m.metricKey || "");
+    if (!parsed) return;
+    const [, stage, window] = parsed;
+    const g = (out[stage] ||= {
+      key: stage, label: m.metricLabel, note: m.insightText, rank: Number(m.priorValue) || 0,
+      parent: String(m.unit || "").split("|")[1] || null,
+      prev: 0, week: 0, month: 0,
+    });
+    g[window] = Number(m.value) || 0;
+  });
+  return out;
+}
+
+function leadModelSection(metrics, seriesRows, sec) {
+  const accent = (sec && sec.color) || INDIGO;
+  const secName = (sec && sec.name) || "lead_model";
+  const secTitle = ((CFG.sectionTitle || {})[secName] || {}).title || (sec && sec.title) || "Lead Model Analytics";
   const byKey = {};
   metrics.filter((m) => m.section === "headline" || m.section === "breakdown")
     .forEach((m) => { byKey[m.metricKey] = m; });
 
   const fmtPct = (v) => (v == null ? "—" : `${(Math.round(Number(v) * 10) / 10)}%`);
   const fmtInr = (v) => (v == null ? "—" : "₹" + num(v));
-  const fmtHours = (v) => (v == null ? "—" : `${Math.round(Number(v))}h`);
 
   // A stat card matching the standard headline style: label / big value / sub-line.
   const statCard = (m, valueText, subText, subColor) => ({
@@ -3053,46 +3101,92 @@ function leadModelSection(metrics, seriesRows, color) {
   };
   const statRow = (cards) => ({ columns: cards, columnGap: 18, margin: [12, 2, 0, 10] });
 
-  // Numbered sub-heading in the section accent, mirroring the section-header bar style.
-  const subHead = (label) => ({
-    columns: [
-      { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 14, color: accent }], width: 4 },
-      { text: label, fontSize: 12, bold: true, color: INK, margin: [8, 0, 0, 0] },
-    ],
-    margin: [0, 12, 0, 6],
-  });
+  // Sub-section header in the same shape every other merged-report section uses: accent bar,
+  // bold label, then "SECTION · what this block is". It registers itself in SUB_INDEX so the
+  // report's index lists it as an indented row with a live page number — the anchor id has to
+  // sit on the leaf TEXT node, because pdfmake only records layout positions (which
+  // pageReference needs) for laid-out leaves, not for wrappers.
+  const subHead = (label, desc) => {
+    const id = `ref-sub-${secName}-${SUB_INDEX.length}`;
+    SUB_INDEX.push({ section: secName, label, id });
+    return {
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: accent }] },
+        {
+          width: "*", margin: [9, 0, 0, 0], stack: [
+            { id, text: label, fontSize: 12.5, bold: true, color: INK },
+            {
+              text: [
+                { text: secTitle.toUpperCase(), color: accent, bold: true },
+                { text: desc ? "   " + desc : "", color: MUTED },
+              ],
+              fontSize: 7.5, margin: [0, 1, 0, 0],
+            },
+          ],
+        },
+      ],
+      margin: [12, 10, 0, 5],
+    };
+  };
 
   // Daily series helpers (7 points; the rollup always emits zeros for quiet days).
   const daily = (key) => seriesRows
     .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
     .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
     .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-  const fcOf = (key) => seriesRows
-    .filter((s) => s.seriesKey === key && s.kind === "forecast")
-    .map((s) => ({ pointDate: s.pointDate, value: s.value, low: s.lowerBound, high: s.upperBound }))
-    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
-  const chartBlock = (title, key, opts = {}) => {
-    const actual = daily(key);
-    if (!actual.length) return null;
-    const fc = opts.forecast ? fcOf(key) : [];
-    const inner = [
-      { text: title, fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
-      {
-        svg: areaBasicChart(actual, fc, {
-          width: opts.width || 515,
-          height: opts.height || CFG.chartHeights.multi,
-          color: accent,
-          xLabelFormatter: CFG.xLabelFormatter,
-        }),
-        width: opts.width || 515,
-      },
-    ];
-    if (fc.length && CFG.includeForecastCaption) inner.push({
-      text: "Solid = actual · dashed = 1-day forecast · shaded = 95% range",
-      fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0],
-    });
-    return { stack: inner, unbreakable: true };
+  // Weekly / monthly points for a seriesKey, from the merged report's horizon tables
+  // (reporting.ReportTimeseriesWeekly / Monthly via fetchData). Empty in the plain daily
+  // report, which is what makes grainBlock fall back to a single daily chart there.
+  const wkPts = (key) => (CFG._wk && CFG._wk[key]) || [];
+  const moPts = (key) => (CFG._mo && CFG._mo[key]) || [];
+  const grainLab = (t) => ({ text: t, fontSize: 7.5, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+
+  // House-style three-grain block, identical in shape to every other merged-report section:
+  // a wide WEEKLY chart on top, then DAILY and MONTHLY side by side, all kept on one page.
+  // `draw(pointsPerKey, width, height, grain)` builds the SVG, so the same block serves both
+  // the line charts and the grouped-bar marketplace chart.
+  const grainBlock = (title, keys, draw, note) => {
+    const dPts = keys.map(daily);
+    if (!dPts.some((p) => p.length)) return null;
+    const wPts = keys.map(wkPts), mPts = keys.map(moPts);
+    const hasW = wPts.some((p) => p.length), hasM = mPts.some((p) => p.length);
+    const head = [{ text: title, fontSize: 11, bold: true, color: INK, margin: [0, 6, 0, note ? 1 : 3] }];
+    if (note) head.push({ text: note, fontSize: 7, color: MUTED, italics: true, margin: [0, 0, 0, 4] });
+    // No horizon rollups in scope — one full-width daily chart is the whole block.
+    if (!hasW && !hasM) {
+      return {
+        stack: [...head, { svg: draw(dPts, 515, 150, "daily"), width: 515 }],
+        margin: [12, 2, 0, 0], unbreakable: true,
+      };
+    }
+    return {
+      stack: [
+        ...head,
+        grainLab("WEEKLY · last 7 weeks"),
+        { svg: draw(wPts, 515, 135, "weekly"), width: 515 },
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+        {
+          columns: [
+            { width: 247, stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 247, 120, "daily"), width: 247 }] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [grainLab("MONTHLY · last 7 months"), { svg: draw(mPts, 247, 120, "monthly"), width: 247 }] },
+          ],
+          columnGap: 9,
+        },
+      ],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    };
   };
+
+  // Per-grain colour + x-axis formatter, matching the rest of the merged report
+  // (orange = daily, dark purple = weekly, gold = monthly — never blurred together).
+  const grainColor = (g) => (g === "weekly" ? GRAIN_WEEKLY : g === "monthly" ? GRAIN_MONTHLY : GRAIN_DAILY);
+  const grainX = (g) => (g === "weekly" ? formatWeekLabel : g === "monthly" ? formatMonthLabel : CFG.xLabelFormatter);
+  const lineDraw = (pts, w, h, g) => miniTrendChart(pts[0], {
+    width: w, height: h, color: grainColor(g), labelColor: INK,
+    xLabelFormatter: grainX(g), denseX: g === "monthly",
+    ...(w < 300 ? { gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 } : {}),
+  });
 
   const tableLayout = {
     hLineWidth: (i) => (i === 1 ? 1.2 : 0),
@@ -3108,7 +3202,6 @@ function leadModelSection(metrics, seriesRows, color) {
 
   const STATUS_COLOR = {
     "Power buyer": UP, Repeat: INK, New: MUTED, Slowing: "#b45309", "At risk": DOWN,
-    Premium: UP, Healthy: INK, "Review price": "#b45309", "Over-priced": DOWN,
   };
 
   // Group ranked table rows: { rank: { label, <metricKey>: value, status } }.
@@ -3123,13 +3216,14 @@ function leadModelSection(metrics, seriesRows, color) {
   };
 
   const stack = [];
-
-  stack.push({
-    text: "Trips nobody called used to be pure waste. They are now converted into priced " +
-      "leads: drivers pay a fixed ₹5,000 advance deposit for panel access, and buying a " +
-      "lead unlocks the customer's real number. This section tracks that recovery engine.",
-    fontSize: 8, color: MUTED, margin: [12, 0, 0, 8],
-  });
+  // A numbered sub-section: its heading rides inside the first block's unbreakable stack so
+  // it can never orphan at the foot of the previous page.
+  const pushSection = (heading, desc, blocks) => {
+    const list = blocks.filter(Boolean);
+    if (!list.length) { stack.push(subHead(heading, desc)); return; }
+    stack.push({ stack: [subHead(heading, desc), list[0]], unbreakable: true });
+    stack.push(...list.slice(1));
+  };
 
   // ── Headline stat cards ──
   const mRev = byKey.lead_revenue, mFloat = byKey.lead_deposit_float,
@@ -3144,55 +3238,83 @@ function leadModelSection(metrics, seriesRows, color) {
     statCard(mRec, fmtPct(mRec && mRec.value), deltaSub(mRec).text, deltaSub(mRec).color),
   ]));
 
-  // ── 1 · Recovery funnel (same SVG-band renderer as every other funnel) ──
-  stack.push(subHead("1 · Recovery Funnel"));
-  stack.push(funnelSection(metrics, accent, LEAD_FUNNEL_COPY));
+  // ── 1 · Recovery funnel — the PREV DAY flow, then every stage across the three windows ──
+  const flow = leadFlowStages(metrics);
+  const st = (k) => flow[k] || { label: k, month: 0, week: 0, prev: 0, parent: null };
+  // Share is quoted on the same window the diagram draws (prev day), so the table's
+  // percentage and the diagram's percentage can never disagree.
+  const shareOfParent = (s) => {
+    const p = s.parent && flow[s.parent];
+    if (!p || !p.prev) return null;
+    return (s.prev / p.prev) * 100;
+  };
+
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("1 · Recovery Funnel", "Where the previous day's trips ended up"),
+      {
+        svg: recoveryFlowChart({
+          created: st("created").prev, called: st("called").prev, wasted: st("wasted").prev,
+          converted: st("converted").prev, sold: st("sold").prev, expired: st("expired").prev,
+        }, { width: 515, height: 250 }),
+        width: 515,
+        margin: [12, 2, 0, 0],
+      },
+    ],
+  });
+
+  // Every stage across the three windows.
+  const stageRows = Object.values(flow).sort((a, b) => a.rank - b.rank);
+  if (stageRows.length) {
+    stack.push({
+      unbreakable: true,
+      stack: [
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto", "auto"],
+            body: [
+              [th("STAGE"), th("SHARE", "right"), th("PREV DAY", "right"), th("THIS WEEK", "right"), th("THIS MONTH", "right")],
+              ...stageRows.map((s) => {
+                const share = shareOfParent(s);
+                return [
+                  {
+                    stack: [
+                      { text: s.label, fontSize: 9, color: INK },
+                      { text: s.note || "", fontSize: 6.5, color: MUTED, margin: [0, 0.5, 0, 0] },
+                    ],
+                    margin: [0, 2, 0, 0],
+                  },
+                  td(share == null ? "—" : fmtPct(share), "right", MUTED),
+                  { text: num(s.prev), fontSize: 9, bold: true, color: INK, alignment: "right", margin: [0, 2, 0, 0] },
+                  td(num(s.week), "right"),
+                  td(num(s.month), "right"),
+                ];
+              }),
+            ],
+          },
+          layout: tableLayout,
+          margin: [12, 2, 0, 3],
+        },
+        { text: LEAD_FLOW_COPY.footnote, fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] },
+      ],
+    });
+  }
 
   // ── 2 · Revenue ──
-  // The subsection heading rides inside the first chart's unbreakable stack so it can
-  // never orphan at the foot of the previous page.
-  const revCharts = [
-    chartBlock("Lead Sales Revenue (daily)", "lead_revenue", { forecast: true }),
-    chartBlock("New Panel Activations (₹5,000 deposits)", "lead_new_deposits"),
-    chartBlock("Revenue per Paying Driver", "lead_arpu"),
-  ].filter(Boolean);
-  if (revCharts.length) {
-    stack.push({ stack: [subHead("2 · Revenue"), revCharts[0]], unbreakable: true });
-    stack.push(...revCharts.slice(1));
-  } else {
-    stack.push(subHead("2 · Revenue"));
-  }
-
-  // Revenue by trip type — stacked composition of the two trip types.
-  const typeKeys = [
-    { key: "lead_rev_one_way", name: "One-way" },
-    { key: "lead_rev_round_trip", name: "Round-trip" },
-  ];
-  const typeDates = [...new Set(typeKeys.flatMap(({ key }) => daily(key).map((p) => p.pointDate)))].sort();
-  if (typeDates.length) {
-    const comps = typeKeys.map(({ key, name }, i) => {
-      const m = {};
-      daily(key).forEach((p) => { m[p.pointDate] = p.value; });
-      return { name, color: COMPONENT_PALETTE[i % COMPONENT_PALETTE.length], values: typeDates.map((d) => m[d] || 0) };
-    });
-    stack.push({
-      stack: [
-        { text: "Lead Revenue by Trip Type", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
-        { svg: stackedAreaChart(typeDates, comps, [], { width: 515, height: CFG.chartHeights.multi, xLabelFormatter: CFG.xLabelFormatter }), width: 515 },
-      ],
-      unbreakable: true,
-    });
-  }
+  pushSection("2 · Revenue", "Lead sales and panel deposits, by day, week and month", [
+    grainBlock("Lead Sales Revenue", ["lead_revenue"], lineDraw),
+    grainBlock("Lead Advance Deposit", ["lead_new_deposits"], lineDraw,
+      "New ₹5,000 panel deposits paid — the count of drivers who bought access, not the money held."),
+  ]);
 
   // ── 3 · Driver adoption ──
   stack.push({
     unbreakable: true,
     stack: [
-      subHead("3 · Driver Adoption"),
-      {
-        text: "Did the ₹5,000 deposit convert into an active buying habit, or a refund request?",
-        fontSize: 8, color: MUTED, italics: true, margin: [12, 0, 0, 6],
-      },
+      subHead("3 · Driver Adoption",
+        "Did the ₹5,000 deposit turn into a buying habit, or a refund request?"),
       statRow([
         statCard(mDep, depositorsN, deltaSub(mDep).text, deltaSub(mDep).color),
         statCard(byKey.lead_activated_7d_pct, fmtPct(byKey.lead_activated_7d_pct && byKey.lead_activated_7d_pct.value),
@@ -3202,7 +3324,7 @@ function leadModelSection(metrics, seriesRows, color) {
       ]),
     ],
   });
-  const adoptChart = chartBlock("Avg Leads Bought per Active Buyer (daily)", "lead_avg_leads_per_buyer");
+  const adoptChart = grainBlock("Avg Leads Bought per Active Buyer", ["lead_avg_leads_per_buyer"], lineDraw);
   if (adoptChart) stack.push(adoptChart);
 
   const buyers = grouped("lead_buyers", "leads_bought");
@@ -3239,81 +3361,40 @@ function leadModelSection(metrics, seriesRows, color) {
     stack.push({ text: "No lead purchases in the last 30 days yet.", fontSize: 8, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
   }
 
-  // ── 4 · Marketplace health ──
-  const sold = daily("leads_sold"), expired = daily("leads_expired");
-  if (!sold.length && !expired.length) stack.push(subHead("4 · Marketplace Health"));
-  if (sold.length || expired.length) {
-    stack.push({
-      stack: [
-        subHead("4 · Marketplace Health"),
-        { text: "Sell-through vs Expiry (daily)", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 3] },
-        {
-          columns: [
-            {
-              width: 253, stack: [
-                { text: "LEADS SOLD", fontSize: 7.5, bold: true, color: accent, characterSpacing: 0.3, margin: [2, 0, 0, 1] },
-                { svg: areaBasicChart(sold, [], { width: 253, height: 150, color: accent, xLabelFormatter: CFG.xLabelFormatter }), width: 253 },
-              ],
-            },
-            {
-              width: 253, stack: [
-                { text: "EXPIRED UNSOLD (LOST TWICE)", fontSize: 7.5, bold: true, color: CORAL, characterSpacing: 0.3, margin: [2, 0, 0, 1] },
-                { svg: areaBasicChart(expired, [], { width: 253, height: 150, color: CORAL, xLabelFormatter: CFG.xLabelFormatter }), width: 253 },
-              ],
-            },
-          ],
-          columnGap: 9,
-        },
-      ],
-      unbreakable: true,
-    });
-  }
-  const ttsChart = chartBlock("Median Hours to Sell (pricing to assignment, daily)", "lead_hours_to_sell");
-  if (ttsChart) stack.push(ttsChart);
-
-  const corridors = grouped("lead_corridors", "leads_listed");
-  if (corridors.length) {
-    stack.push({
-      stack: [
-        { text: "Price Realization by Corridor · last 30 days", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 4] },
-        {
-          table: {
-            headerRows: 1,
-            widths: ["*", "auto", "auto", "auto", "auto", "auto", "auto"],
-            body: [
-              [th("CORRIDOR"), th("LISTED", "right"), th("SOLD", "right"), th("SELL-THRU", "right"),
-                th("AVG ₹ SOLD", "right"), th("MED. HRS", "right"), th("SIGNAL", "right")],
-              ...corridors.map((c) => [
-                td(c.label),
-                td(num(c.leads_listed), "right"),
-                td(num(c.leads_sold), "right"),
-                td(fmtPct(c.sell_through_pct), "right"),
-                td(c.avg_sold_price == null ? "—" : fmtInr(c.avg_sold_price), "right"),
-                td(fmtHours(c.median_hours), "right"),
-                td(c.status || "—", "right", STATUS_COLOR[c.status] || MUTED, true),
-              ]),
-            ],
-          },
-          layout: tableLayout,
-          margin: [12, 0, 0, 2],
-        },
-        {
-          text: "Signal thresholds — Premium: ≥60% sell-through at an above-average price · Healthy: ≥40% · " +
-            "Review price: ≥15% · Over-priced: <15% (most of the corridor expires unsold).",
-          fontSize: 7, color: MUTED, italics: true, margin: [12, 2, 0, 0],
-        },
-      ],
-      unbreakable: true,
-    });
-  } else {
-    stack.push({ text: "No priced leads listed in the last 30 days yet.", fontSize: 8, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
-  }
+  // ── 4 · Marketplace health — sold vs expired side by side, so the comparison is direct ──
+  const barDraw = (ptsPerKey, w, h, g) => {
+    const [soldPts, expPts] = ptsPerKey;
+    const dates = [...new Set([...soldPts, ...expPts].map((p) => p.pointDate))].sort();
+    const fmtX = grainX(g);
+    const align = (pts) => {
+      const m = {};
+      pts.forEach((p) => { m[p.pointDate] = p.value; });
+      return dates.map((d) => m[d] || 0);
+    };
+    // Sold on the bottom of the stack, expiry above it — the bar's full height is every
+    // lead that reached a verdict, and the gold share of it is the part that earned money.
+    return stackedBarChart(dates.map(fmtX), [
+      { name: "Sold", color: GOLD_INK, values: align(soldPts) },
+      { name: "Expired unsold", color: CORAL, values: align(expPts) },
+      // Legend on the wide chart only — that is the weekly hero in the three-grain layout and
+      // the daily chart when it stands alone, so the colours are named exactly once per block
+      // and the narrow daily/monthly panes get that space back as chart height.
+    ], { width: w, height: h, showLegend: w > 300, percent: true });
+  };
+  pushSection("4 · Marketplace Health", "Share of leads sold against those lost to expiry", [
+    grainBlock("Sell-through vs Expiry", ["leads_sold", "leads_expired"], barDraw,
+      "Each bar is the period's split between the two, so the mix stays comparable across " +
+      "periods of very different size; the grey number above each bar is that period's raw " +
+      "total, which the percentages otherwise hide. Sold is counted on the day a driver bought " +
+      "the lead, expired on the customer's travel date — different date bases, so treat the " +
+      "split as a balance of the day's wins and losses rather than a true sell-through rate."),
+  ]);
 
   // ── 5 · Refund watch ──
   stack.push({
     unbreakable: true,
     stack: [
-      subHead("5 · Refund Watch"),
+      subHead("5 · Refund Watch", "Deposits being handed back, and the reasons given"),
       statRow([
         statCard(byKey.lead_refund_requests_mtd, num(byKey.lead_refund_requests_mtd ? byKey.lead_refund_requests_mtd.value : 0),
           "deposit refund requests this month"),
@@ -3324,7 +3405,7 @@ function leadModelSection(metrics, seriesRows, color) {
       ]),
     ],
   });
-  const refundChart = chartBlock("Refund Requests (daily)", "lead_refund_requests");
+  const refundChart = grainBlock("Refund Requests", ["lead_refund_requests"], lineDraw);
   if (refundChart) stack.push(refundChart);
 
   const reasons = grouped("lead_refund_reasons");
@@ -3339,29 +3420,6 @@ function leadModelSection(metrics, seriesRows, color) {
             { text: `  —  ${num(r.reason_count)} request(s)`, color: MUTED },
           ],
           fontSize: 9, margin: [16, 1, 0, 0],
-        })),
-      ],
-      unbreakable: true,
-    });
-  }
-
-  // ── Act on this week ──
-  const actions = metrics.filter((m) => m.section === "lead_actions" && m.insightText)
-    .sort((a, b) => a.priorValue - b.priorValue);
-  if (actions.length) {
-    stack.push({
-      stack: [
-        { text: "ACT ON THIS WEEK", fontSize: 9, bold: true, color: CORAL, characterSpacing: 1, margin: [12, 10, 0, 4] },
-        ...actions.map((a) => ({
-          table: {
-            widths: ["*"],
-            body: [[{
-              text: a.insightText, fontSize: 8.5, color: "#92400e", bold: true,
-              margin: [8, 5, 8, 5], fillColor: "#fef3c7",
-            }]],
-          },
-          layout: "noBorders",
-          margin: [12, 0, 0, 4],
         })),
       ],
       unbreakable: true,
@@ -4029,11 +4087,27 @@ const PRODUCT_CFG = {
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 
+// The "Lead Model Report": the wasted-trip recovery engine on its own, for sharing with the
+// people running the lead panel without handing over the whole business report. Same merged
+// 3-horizon layout and the same section content — this is a filter over the business report,
+// not a fork of it, so the two can never drift apart.
+const LEAD_CFG = {
+  mergedHorizons: true,
+  includeYearPage: true,
+  heroTitle: "LEAD MODEL REPORT",
+  filePrefix: "lead-report",
+  sectionNames: ["lead_model"],
+  kpiGroups: ["Leads"],
+  includeDetailHandoff: false, // a detail report itself — nothing to hand off to
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
   // MERGED=true → the merged Business Report; PRODUCT=true → the Product Report;
-  // otherwise the plain daily layout.
+  // LEAD=true → the Lead Model Report; otherwise the plain daily layout.
   const cfg = process.env.PRODUCT === "true" ? PRODUCT_CFG
+    : process.env.LEAD === "true" ? LEAD_CFG
     : process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
@@ -4044,4 +4118,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG };
+module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG };
