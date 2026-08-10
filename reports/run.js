@@ -151,7 +151,18 @@ async function runRollup(reportDate) {
   }
 
   // techExp staleness guard. expenses.techExp is CREATE OR REPLACE'd from the "Tech exp" Google
-  // Sheet by a scheduled query at 04:06 IST. That job is all-or-nothing: ONE unparseable date cell
+  // Sheet by the "Nightly Sync - Tech Exp" scheduled query.
+  //
+  // SCHEDULING INVARIANT — that job must never fire while this rollup is running. It was at 04:06
+  // IST (22:36 UTC), i.e. INSIDE this run (04:00–04:09 IST), and the CREATE OR REPLACE wipes the
+  // Google_cloud values syncGcpCostToTechExp() MERGEs in above (the sheet's column is empty for
+  // recent days). Reports built before the rebuild saw those values, reports built after did not,
+  // so `tech_expenses` and `profit` disagreed on days when the ~1s race went the wrong way —
+  // 2026-08-07 (₹4,681 vs ₹1,947) and 2026-08-09 (₹7,057 vs ₹5,144); 2026-08-08 won it by 1.2s and
+  // looked fine. Moved to 05:00 IST (23:30 UTC) on 2026-08-10 so it lands after the rollup ends.
+  // If the rollup's start time ever moves, move this job too.
+  //
+  // That job is all-or-nothing: ONE unparseable date cell
   // (a date typed as text, e.g. '7/19/2026') aborts the whole rebuild and leaves techExp frozen at
   // its last good day — it has happened twice (2026-07-14, 2026-07-22).
   //
@@ -172,7 +183,7 @@ async function runRollup(reportDate) {
         `date is ${reportDate}. Tech Expense figures for the missing days are NOT real — the view ` +
         `dilutes the last known month total across the extra days, producing a fake downward trend. ` +
         `Cause is almost always a date cell entered as TEXT in the "Tech exp" sheet, which fails the ` +
-        `04:06 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
+        `05:00 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
         `\`bwi-cabswalle.expenses.techExp\` AS SELECT * FROM \`bwi-cabswalle.expenses.ext_techExpRaw\` ` +
         `WHERE Date_ IS NOT NULL`
       );

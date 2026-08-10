@@ -321,6 +321,17 @@ View: `reporting.v_tech_expense_daily` ← **`expenses.techExp`**. Three averagi
 
 **Google Cloud freshness (`google_cloud`).** `techExp` is a daily `CREATE OR REPLACE` mirror of the "Expenses" Google Sheet (`expenses.ext_techExpRaw`); the sheet's `Google cloud` column is filled from the GCP billing export by `service/gcp-sheet.js` (`syncGcpCostToSheet`), which runs **after** the rollup. To stop the report reading a stale/empty cell, `reports/run.js` calls `syncGcpCostToTechExp()` at the **start of every daily rollup** (before any report builds): it MERGEs the billing-export net cost — `SUM(cost)+SUM(credits)`, bucketed **Pacific-time**, identical formula to the sheet — straight into `expenses.techExp.Google_cloud` for settled days (up to **day-before-yesterday**; yesterday isn't settled) whose cell is still `NULL`. It **never overwrites** an existing value, so sheet/manual entries win and the next sheet→techExp rebuild reconciles both stores. Note: GCP restates a day for a while, so a freshly-filled empty day can differ slightly from the sheet's earlier snapshot until the rebuild aligns them.
 
+**Nightly ordering (load-bearing — do not reschedule one leg in isolation).** Four jobs touch `expenses.techExp` every night and only this order is correct:
+
+| IST | Job | Effect on `techExp` |
+|---|---|---|
+| 04:00 | `syncGcpCostToTechExp()` (`reports/run.js`) | MERGEs settled GCP cost into `Google_cloud` |
+| 04:01–04:09 | rollup builds all reports | every section reads the **same** `techExp` |
+| ~04:10 | `syncGcpCostToSheet()` (`function.js`) | writes the same figures into the "Tech exp" sheet |
+| 05:00 | scheduled query **"Nightly Sync - Tech Exp"** | `CREATE OR REPLACE TABLE techExp` from the sheet — re-affirms, wipes nothing |
+
+The rebuild ran at **04:06 IST** until 2026-08-10, i.e. *between* rows 2 and 3. It therefore dropped the newest day's `Google_cloud` (not yet written to the sheet) **mid-rollup**: §13 Tech Expenses was built before the wipe and §4 Profit after it, so `total_tech_expense` and `profit_total_expense` disagreed even though marketing and other expense were ₹0 and the two must be identical. It went either way on a ~1-second margin — 2026-08-07 (₹4,681 vs ₹1,947) and 2026-08-09 (₹7,057 vs ₹5,144) broke; 2026-08-08 won the race by 1.2 s and looked correct. Moving the scheduled query to 23:30 UTC / 05:00 IST fixed it. If the rollup's start time moves, move that scheduled query too.
+
 ---
 
 ## 14. Other Expenses (`reports/other-expense.js` → `other_expenses`)
