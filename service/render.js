@@ -172,6 +172,11 @@ const DEFAULT_CFG = {
   // Render the lead model as its full five-block section. Only the Lead Model Report does;
   // everywhere else the one-page summary stands in and links out to it (2026-08-11 split).
   leadModelFull: false,
+  // Stack the prev-day / month-to-date / year-to-date KPI horizons as labelled bands on ONE
+  // page instead of giving each a page of its own. Only worth turning on for a report with
+  // one or two KPI groups — the business report fits several groups on each horizon page, so
+  // it keeps the per-page layout.
+  compactKpiPages: false,
   // Daily-chart heights (pt). The merged report shrinks these to make room for the
   // weekly/monthly mini-charts beneath each section.
   chartHeights: { single: 280, multi: 240, stacked: 280 },
@@ -2076,7 +2081,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" }
     ],
     [
-      { text: "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
+      // In compact mode that one page carries all three horizons, so naming it after the
+      // prev-day one would undersell it.
+      { text: CFG.compactKpiPages ? "Key Metrics" : "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]
@@ -2132,111 +2139,164 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     { text: "", pageBreak: "after" }
   );
 
-  content.push(
-    ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
-    {
-      text: "*Note: All revenue figures are GST-excluded.",
-      fontSize: 8,
-      color: MUTED,
-      italics: true,
-      margin: [0, 0, 0, 10],
-    },
-  );
-  // One labelled group per row of KPIs — heading above each card row. Wrap each
-  // (heading + grid) so the heading never orphans at the foot of a page. Box titles
-  // take their group's palette colour (overriding the per-report section colour).
-  for (const group of activeKpiGroups) {
-    const extras = (CFG.extraKpiItems || {})[group.title] || [];
-    const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
-    content.push({
-      unbreakable: true,
-      stack: [
-        groupHeading(group),
-        kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
-      ],
-    });
-  }
-  // Product report: the previous day's top-3 features by engagement count and by average
-  // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
-  // feature_time rows), unlike the static COVER_KPIS key lists.
-  if (CFG.topFeatureKpis) {
-    const top3 = (reportName, key) => metrics
-      .filter((m) => m.reportName === reportName && m.metricKey === key)
-      .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
-      .slice(0, 3);
-    const featureGroups = [
-      { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
-      { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
-    ];
-    for (const g of featureGroups) {
-      if (!g.cards.length) continue;
-      content.push({
-        unbreakable: true,
-        stack: [
-          groupHeading(g),
-          kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
-        ],
-      });
-    }
-  }
-  // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
-  // is summed over the current month (from reportName 'month_progress'). Only the fully
-  // summable money groups are shown (the Users group is day-only and dropped here).
-  // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
-  if (CFG.includeMonthPage) {
-    const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
-      month: "long", year: "numeric", timeZone: "UTC",
-    });
-    // A stock (Deposit Float Held, Active Depositors) is a live level, not a running total —
-    // labelling it "month-to-date" would read as a month's accumulation. Name it for what it is.
-    const monthCard = (def, accent) => {
-      if (def.key === null) return emptyCard;
-      const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-      const subtitle = STOCK_KEYS.has(def.key) ? "current level" : "month-to-date";
-      return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
-    };
-    content.push(
-      ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
-    );
-    for (const group of activeKpiGroups) {
-      if (group.title === "Users") continue;
-      content.push({
-        unbreakable: true,
-        stack: [
-          groupHeading(group),
-          kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
-        ],
-      });
-    }
-  } // end CFG.includeMonthPage
+  // The three KPI horizons — prev day, month-to-date, year-to-date — share one card set and
+  // differ only in which reportName supplies the value and what the card's subtitle says.
+  // A stock (Deposit Float Held, Active Depositors) is a live level, not a running total, so
+  // it reads "current level" on the cumulative horizons instead of "month-to-date".
+  const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+    month: "long", year: "numeric", timeZone: "UTC",
+  });
+  // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
+  const yd = new Date(reportDate + "T00:00:00Z");
+  const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
+  const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
+  const cumulativeCard = (reportName, word) => (def, accent) => {
+    if (def.key === null) return emptyCard;
+    const found = metrics.find((m) => m.reportName === reportName && m.metricKey === def.key);
+    const subtitle = STOCK_KEYS.has(def.key) ? "current level" : word;
+    return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
+  };
+  const monthCard = cumulativeCard("month_progress", "month-to-date");
+  const yearCard = cumulativeCard("year_progress", "year-to-date");
+  const gstNote = {
+    text: "*Note: All revenue figures are GST-excluded.",
+    fontSize: 8,
+    color: MUTED,
+    italics: true,
+    margin: [0, 0, 0, 10],
+  };
 
-  // Year-to-date page — cumulative from 1 Jan through the report date (reportName
-  // 'year_progress'), same grouped money KPIs as month-to-date.
-  if (CFG.includeYearPage) {
-    // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
-    const yd = new Date(reportDate + "T00:00:00Z");
-    const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
-    const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
-    const yearCard = (def, accent) => {
-      if (def.key === null) return emptyCard;
-      const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
-      const subtitle = STOCK_KEYS.has(def.key) ? "current level" : "year-to-date";
-      return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
-    };
-    content.push(
-      ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
-    );
+  // COMPACT KPI MODE (CFG.compactKpiPages) — the three horizons stacked on ONE page instead
+  // of one page each. A single-group report like the Lead Model spent three whole pages on
+  // three rows of four cards; here the group is named once and the horizons become labelled
+  // bands beneath it. Only worth it for a report with few KPI groups, so it is opt-in: the
+  // business report keeps the full-page-per-horizon layout, where a page already holds
+  // several groups.
+  if (CFG.compactKpiPages) {
+    const horizons = [
+      { label: "PREV DAY", sub: prettyDate(reportDate), card: (d, accent) => ({ ...resolveKpi(d), accent }) },
+    ];
+    if (CFG.includeMonthPage) horizons.push({ label: "MONTH-TO-DATE", sub: monthName, card: monthCard });
+    if (CFG.includeYearPage) horizons.push({ label: "YEAR-TO-DATE", sub: fyLabel, card: yearCard });
+
+    // Band label: a hairline rule with the horizon and its period, so three identical card
+    // rows can never be mistaken for one another.
+    const bandLabel = (h, accent) => ({
+      stack: [
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.7, lineColor: accent }] },
+        {
+          columns: [
+            { width: "auto", text: h.label, fontSize: 8, bold: true, color: accent, characterSpacing: 0.8 },
+            { width: "*", text: h.sub, fontSize: 8, color: MUTED, alignment: "right" },
+          ],
+          margin: [0, 3, 0, 4],
+        },
+      ],
+      margin: [0, 4, 0, 0],
+    });
+
+    // Title names the horizons rather than repeating the kicker — this one page is what the
+    // three "Prev Day Metrics" / "Month-to-Date" / "Year-to-Date" pages used to be.
+    const horizonTitle = horizons.map((h) => (
+      { "PREV DAY": "Prev Day", "MONTH-TO-DATE": "Month", "YEAR-TO-DATE": "Year" }[h.label]
+    )).join(" · ");
+    content.push(...pageHeading("KEY METRICS", horizonTitle, prettyDate(reportDate), "pb-key-metrics"), gstNote);
     for (const group of activeKpiGroups) {
-      if (group.title === "Users") continue;
+      const extras = (CFG.extraKpiItems || {})[group.title] || [];
+      const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
       content.push({
         unbreakable: true,
         stack: [
           groupHeading(group),
-          kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+          ...horizons.flatMap((h) => [
+            bandLabel(h, group.color),
+            kpiGrid(items.map((d) => h.card(d, group.color))),
+          ]),
         ],
       });
     }
-  }
+  } else {
+
+    content.push(
+      ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
+      gstNote,
+    );
+    // One labelled group per row of KPIs — heading above each card row. Wrap each
+    // (heading + grid) so the heading never orphans at the foot of a page. Box titles
+    // take their group's palette colour (overriding the per-report section colour).
+    for (const group of activeKpiGroups) {
+      const extras = (CFG.extraKpiItems || {})[group.title] || [];
+      const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
+      content.push({
+        unbreakable: true,
+        stack: [
+          groupHeading(group),
+          kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
+        ],
+      });
+    }
+    // Product report: the previous day's top-3 features by engagement count and by average
+    // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
+    // feature_time rows), unlike the static COVER_KPIS key lists.
+    if (CFG.topFeatureKpis) {
+      const top3 = (reportName, key) => metrics
+        .filter((m) => m.reportName === reportName && m.metricKey === key)
+        .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+        .slice(0, 3);
+      const featureGroups = [
+        { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
+        { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
+      ];
+      for (const g of featureGroups) {
+        if (!g.cards.length) continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(g),
+            kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
+          ],
+        });
+      }
+    }
+    // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
+    // is summed over the current month (from reportName 'month_progress'). Only the fully
+    // summable money groups are shown (the Users group is day-only and dropped here).
+    // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
+    if (CFG.includeMonthPage) {
+      content.push(
+        ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
+      );
+      for (const group of activeKpiGroups) {
+        if (group.title === "Users") continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(group),
+            kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
+          ],
+        });
+      }
+    } // end CFG.includeMonthPage
+
+    // Year-to-date page — cumulative from 1 Jan through the report date (reportName
+    // 'year_progress'), same grouped money KPIs as month-to-date.
+    if (CFG.includeYearPage) {
+      content.push(
+        ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
+      );
+      for (const group of activeKpiGroups) {
+        if (group.title === "Users") continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(group),
+            kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+          ],
+        });
+      }
+    }
+
+  } // end compact-vs-per-page KPI layout
 
   // one block per report section — pre-built above (before the index) so SUB_INDEX was
   // populated; pushed into the flow here, at the sections' usual position.
@@ -4315,6 +4375,9 @@ const LEAD_CFG = {
   // The ONLY report that renders the lead model in full. The business report carries
   // leadModelSummarySection() instead and links here.
   leadModelFull: true,
+  // One KPI group (Leads, four cards) — three horizon pages meant three near-identical rows
+  // of four cards on three whole pages. Stacked into one.
+  compactKpiPages: true,
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 

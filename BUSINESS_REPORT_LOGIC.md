@@ -413,7 +413,11 @@ View: `reporting.v_lead_model_daily` ← **`businessDataset.LeadPayments`** (pur
 
 ### KEY METRICS / MTD / YTD "Leads" group
 
-The `Leads` group in `COVER_KPIS` (`service/render.js`) puts four cards on the prev-day, month-to-date and year-to-date pages: **Lead Sales Revenue**, **Deposit Collected**, **Deposit Float Held**, **Active Depositors**. The first two are flows and are summed over each window by `reports/month-progress.js` / `reports/year-progress.js`. The last two are **live levels** — they are in render's `STOCK_KEYS`, which makes their MTD/YTD cards read *"current level"* instead of *"month-to-date"* / *"year-to-date"*, because a deposit **held** is not a monthly accumulation.
+The `Leads` group in `COVER_KPIS` (`service/render.js`) puts four cards on the prev-day, month-to-date and year-to-date horizons: **Lead Sales Revenue**, **Deposit Collected**, **Deposit Float Held**, **Active Depositors**. The first two are flows and are summed over each window by `reports/month-progress.js` / `reports/year-progress.js`. The last two are **live levels** — they are in render's `STOCK_KEYS`, which makes their MTD/YTD cards read *"current level"* instead of *"month-to-date"* / *"year-to-date"*, because a deposit **held** is not a monthly accumulation.
+
+**Compact KPI page (`CFG.compactKpiPages`, 2026-08-11).** The three horizons normally get a page each. The Lead Model Report has exactly one KPI group, so that meant three whole pages carrying three near-identical rows of four cards. With `compactKpiPages: true` the three are stacked on **one** page instead: the group is named once, then each horizon becomes a labelled band (a hairline rule with the horizon name and its period — `PREV DAY · Monday, 10 August 2026`, `MONTH-TO-DATE · August 2026`, `YEAR-TO-DATE · FY 2026–27`) above its card row. Values, subtitles and `STOCK_KEYS` handling are unchanged — only the layout differs, and the bands are built from the same `month_progress` / `year_progress` lookups the per-page layout uses. The page heading's title becomes `Prev Day · Month · Year` and the index row reads *"Key Metrics"* rather than *"Prev Day Metrics"*. Bands are emitted only for the horizons the report actually enables, so a config with `includeYearPage: false` gets two bands, not an empty third.
+
+⚠ **Opt-in on purpose.** It is only a saving for a report with one or two KPI groups. The business report puts several groups on each horizon page, so stacking three horizons there would overflow — `DEFAULT_CFG` keeps `compactKpiPages: false` and the per-page layout, and **only `LEAD_CFG` turns it on** (took the Lead Model Report from 11 pages to 9).
 
 ### Recovery flow (section `flow`; Sankey bands via `recoveryFlowChart()` in `service/charts.js`)
 
@@ -492,7 +496,7 @@ The rollup is **unchanged**: `reports/lead-model.js` still emits every row docum
 |---|---|---|
 | Renderer | `leadModelSummarySection()` | `leadModelSection()` |
 | `leadModelFull` | `false` (the `DEFAULT_CFG` value) | `true` — the only report that sets it |
-| Size | **1 page** | ~11 pages, all five blocks |
+| Size | **1 page** | **9 pages**, all five blocks |
 | Shows | 4 KPI cards · recovery-funnel Sankey (prev day) · one-line verdict · link out | everything in §17b |
 
 **The summary's four KPI cards, in render order:** Deposit Collected → Wasted-Trip Recovery % (MTD) → Deposit Float Held (with the active-depositor count as its sub-line) → Lead Sales Revenue. All four are the same `headline` rows documented above — the summary re-reads them, it does not recompute anything, so a number can never differ between the two reports.
