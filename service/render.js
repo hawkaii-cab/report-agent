@@ -25,8 +25,10 @@ const {
 const {
   FOLDER_URL: SUVIDHA_DRIVE_URL,
   PRODUCT_FOLDER_URL: PRODUCT_DRIVE_URL,
+  LEAD_FOLDER_URL: LEAD_DRIVE_URL,
   getLatestReportUrl,
   getLatestProductReportUrl,
+  getLatestLeadReportUrl,
 } = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
@@ -164,9 +166,12 @@ const DEFAULT_CFG = {
   // is excluded here because the business report carries Lead Sales Revenue inside the
   // Revenue group instead of as a block of its own.
   excludeKpiGroups: ["Leads"],
-  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
+  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product / Lead).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
+  // Render the lead model as its full five-block section. Only the Lead Model Report does;
+  // everywhere else the one-page summary stands in and links out to it (2026-08-11 split).
+  leadModelFull: false,
   // Daily-chart heights (pt). The merged report shrinks these to make room for the
   // weekly/monthly mini-charts beneath each section.
   chartHeights: { single: 280, multi: 240, stacked: 280 },
@@ -2018,11 +2023,18 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "guaranteed_booking_routes") {
       sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
     }
+    // Lead model: the full five-block section only in the Lead Model Report (`leadModelFull`).
+    // Every other report carries the one-page summary and links out to it.
     if (sec.name === "lead_model") {
-      sectionContent.push(leadModelSection(
-        metrics.filter(m => m.reportName === "lead_model"),
-        series.filter(s => s.reportName === "lead_model"),
-        sec));
+      sectionContent.push(CFG.leadModelFull
+        ? leadModelSection(
+          metrics.filter(m => m.reportName === "lead_model"),
+          series.filter(s => s.reportName === "lead_model"),
+          sec)
+        : leadModelSummarySection(
+          metrics.filter(m => m.reportName === "lead_model"),
+          sec,
+          detailLinks.lead));
     }
     if (FUNNEL_COPY[sec.name]) {
       sectionContent.push(funnelSection(
@@ -2295,7 +2307,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       },
       { text: "Need more detail?", fontSize: 18, bold: true, color: INK },
       {
-        text: "The daily Suvidha and Product reports are published to Google Drive — each button below always opens the latest report.",
+        // Names only the reports that actually have a button below — the Lead Model one
+        // appears once DRIVE_LEAD_FOLDER_ID is configured.
+        text: `The daily ${detailLinks.lead ? "Suvidha, Product and Lead Model" : "Suvidha and Product"} reports are published to Google Drive — each button below always opens the latest report.`,
         fontSize: 11,
         color: MUTED,
         margin: [0, 12, 0, 10],
@@ -2309,6 +2323,15 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
         margin: [0, 6, 0, 0],
       },
     );
+    // Lead Model sits on its own row so three buttons never overflow the page width.
+    // Guarded only so a deliberately blank DRIVE_LEAD_FOLDER_ID drops the button rather
+    // than shipping a dead link; the summary section still names the report in text.
+    if (detailLinks.lead) {
+      content.push({
+        columns: [{ width: "auto", ...linkButton("Lead Model Detailed Report", detailLinks.lead) }],
+        margin: [0, 14, 0, 0],
+      });
+    }
   }
 
   // --- Check for missing pageReferences ---
@@ -3145,6 +3168,122 @@ function leadFlowStages(metrics) {
     g[window] = Number(m.value) || 0;
   });
   return out;
+}
+
+// Lead Model SUMMARY — the one-page form the business report carries since 2026-08-11, when
+// the lead model was split into a report of its own (the same split Suvidha and Product got).
+// The full five-block section moved to the Lead Model Report; what stays here is the least a
+// reader needs to know whether the recovery engine is working:
+//
+//   · four KPI cards — deposit collected, recovery %, float held, lead sales revenue
+//   · the recovery funnel diagram for the previous day (the one visual that explains the model)
+//   · a one-line verdict in words, so the page reads without decoding the diagram
+//   · a pointer to the detail report
+//
+// Deliberately NOT here: the 9-stage funnel table, revenue / deposit trend charts, driver
+// adoption and the top-buyer table, marketplace health, and the refund watch. Those are five
+// pages of operating detail for the people running the lead panel — they live in the Lead
+// Model Report, which renders the SAME leadModelSection() below (LEAD_CFG sets
+// `leadModelFull`), so summary and detail can never disagree about a number.
+function leadModelSummarySection(metrics, sec, detailUrl) {
+  const accent = (sec && sec.color) || INDIGO;
+  const byKey = {};
+  metrics.filter((m) => m.section === "headline" || m.section === "breakdown")
+    .forEach((m) => { byKey[m.metricKey] = m; });
+
+  const fmtPct = (v) => (v == null ? "—" : `${(Math.round(Number(v) * 10) / 10)}%`);
+  const fmtInr = (v) => (v == null ? "—" : "₹" + num(v));
+
+  const statCard = (m, valueText, subText, subColor) => ({
+    width: "*",
+    stack: [
+      { text: (m ? m.metricLabel : "").toUpperCase(), fontSize: 7, bold: true, color: accent, characterSpacing: 0.3 },
+      { text: valueText, fontSize: 16, bold: true, color: INK, margin: [0, 2, 0, 1] },
+      { text: subText || "", fontSize: 7, color: subColor || MUTED },
+    ],
+  });
+  const deltaSub = (m) => {
+    if (!m || m.pctDelta == null) return { text: "— ", color: MUTED };
+    const d = deltaText(m.pctDelta);
+    return { text: d.text, color: d.color };
+  };
+
+  // Card order is the order the numbers were asked for: the day's deposit intake first (the
+  // flow that actually sums), then the verdict, then the level being held, then lead sales.
+  const mCollected = byKey.lead_deposit_collected, mRec = byKey.lead_recovery_pct,
+    mFloat = byKey.lead_deposit_float, mDep = byKey.lead_active_depositors,
+    mRev = byKey.lead_revenue;
+  const cards = {
+    columns: [
+      statCard(mCollected, fmtInr(mCollected && mCollected.value),
+        deltaSub(mCollected).text, deltaSub(mCollected).color),
+      statCard(mRec, fmtPct(mRec && mRec.value), deltaSub(mRec).text, deltaSub(mRec).color),
+      statCard(mFloat, fmtInr(mFloat && mFloat.value),
+        `${mDep ? num(mDep.value) : "0"} active depositor(s) × ₹5,000`, MUTED),
+      statCard(mRev, fmtInr(mRev && mRev.value), deltaSub(mRev).text, deltaSub(mRev).color),
+    ],
+    columnGap: 14,
+    margin: [12, 2, 0, 12],
+  };
+
+  // The previous day's flow, same diagram and same numbers as the detail report's block 1.
+  const flow = leadFlowStages(metrics);
+  const st = (k) => (flow[k] || { prev: 0 }).prev || 0;
+  const created = st("created"), wasted = st("wasted"), converted = st("converted"),
+    sold = st("sold"), expired = st("expired");
+
+  // The verdict in words. Percentages are quoted against the stage each number branches from,
+  // matching the diagram, so the sentence and the picture can never disagree.
+  const share = (a, b) => (b > 0 ? ((a / b) * 100 < 10
+    ? ((a / b) * 100).toFixed(1) : String(Math.round((a / b) * 100))) + "%" : "—");
+  const verdict = created > 0
+    ? `${num(created)} trips created on the day. ${num(wasted)} went uncalled ` +
+      `(${share(wasted, created)}), of which ${num(converted)} entered the lead panel ` +
+      `(${share(converted, wasted)}). ${num(sold)} sold (${share(sold, converted)} of the panel) ` +
+      `and ${num(expired)} expired unsold.`
+    : "No trips were created on this day.";
+
+  return {
+    stack: [
+      {
+        text: "A summary. The recovery funnel in full, revenue and deposit trends, driver " +
+          "adoption, marketplace health and the refund watch are in the Lead Model Report.",
+        fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
+      },
+      cards,
+      {
+        unbreakable: true,
+        stack: [
+          { text: "Recovery Funnel — where the previous day's trips ended up", fontSize: 11, bold: true, color: INK, margin: [12, 4, 0, 4] },
+          {
+            svg: recoveryFlowChart({ created, called: st("called"), wasted, converted, sold, expired },
+              { width: 515, height: 250 }),
+            width: 515,
+            margin: [12, 2, 0, 0],
+          },
+        ],
+      },
+      { text: verdict, fontSize: 8.5, color: INK, margin: [12, 8, 0, 0] },
+      {
+        text: [
+          { text: "Full detail: ", fontSize: 8, color: MUTED },
+          detailUrl
+            ? { text: "Lead Model Report  →", fontSize: 8, bold: true, color: accent, link: detailUrl }
+            : { text: "Lead Model Report", fontSize: 8, bold: true, color: accent },
+        ],
+        margin: [12, 6, 0, 0],
+      },
+      {
+        text: "Every stage counts trips by their CREATION day, so each is a true subset of its " +
+          "parent — a lead created Monday and sold Wednesday sits in Monday's cohort at every " +
+          "stage. A lead counts as expired once the customer's travel date has passed with no " +
+          "buyer, not when its price validity lapsed. The lead panel opened on 2026-08-05; " +
+          "earlier days are legitimately all zero.",
+        fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0],
+      },
+    ],
+    margin: [0, 10, 0, 0],
+  };
 }
 
 function leadModelSection(metrics, seriesRows, sec) {
@@ -4112,6 +4251,7 @@ async function renderPdf(reportDate, outDir, cfg) {
     };
     detailLinks.suvidha = await resolve("suvidha", getLatestReportUrl);
     detailLinks.product = await resolve("product", getLatestProductReportUrl);
+    detailLinks.lead = (await resolve("lead", getLatestLeadReportUrl)) || LEAD_DRIVE_URL;
   }
   const doc = buildDoc(data, reportDate, detailLinks);
   if (process.env.DEBUG_IDS === "true") {
@@ -4172,6 +4312,9 @@ const LEAD_CFG = {
   sectionNames: ["lead_model"],
   kpiGroups: ["Leads"],
   includeDetailHandoff: false, // a detail report itself — nothing to hand off to
+  // The ONLY report that renders the lead model in full. The business report carries
+  // leadModelSummarySection() instead and links here.
+  leadModelFull: true,
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 

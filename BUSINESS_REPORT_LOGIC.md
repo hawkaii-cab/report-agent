@@ -397,6 +397,8 @@ View: `reporting.v_trips_daily` ← **`businessDataset.Trips`** (deduped by `tri
 
 The wasted-trip recovery engine: trips nobody called are converted into priced **leads**; drivers pay a fixed **₹5,000 advance deposit** for lead-panel access, and buying a lead unlocks the customer's real number. Live since **2026-08-05** — all earlier days are legitimately zero.
 
+📄 **Split into its own report on 2026-08-11.** The business report used to carry all five blocks below across five pages (35–39); it now carries a **one-page summary** and links out. The full section moved to the **Lead Model Report** — the same treatment Suvidha and Product already had. See "Summary vs detail" at the end of this section for exactly what each one shows.
+
 View: `reporting.v_lead_model_daily` ← **`businessDataset.LeadPayments`** (purchases), **`businessDataset.LeadAdvanceDeposit`** (panel deposits + refund requests), **`businessDataset.LeadAdvanceDepositPayment`** (refund ledger), **`production.trips`** (lead lifecycle fields). Day buckets are **event-time**: revenue on `paymentDetails_at`, sold on `leadAssignedToAt`, expired on `leadPriceValidUpto`, deposits on `createdAt` (all IST).
 
 ### Headline
@@ -481,6 +483,25 @@ day/week/month chart blocks line up without any renderer special-casing:
 ### Chart types
 
 Every trend is a line except **Marketplace Health**, which is a **100% stacked** bar (`stackedBarChart` with `percent: true`): every bar is full height and split into Sold (gold, bottom) and Expired unsold (coral), so the mix stays comparable across periods of very different size. Normalising hides volume, so the period's **raw total is printed above each bar**; without it a bar that is 100% expired out of 1 lead would look identical to one out of 500. A period with no data draws nothing rather than an empty full-height bar, and a segment is only labelled with its share when it is at least 12% (a 1% sliver has no room). The recovery flow is the Sankey band diagram (`recoveryFlowChart`).
+
+### Summary vs detail — the 2026-08-11 split
+
+The rollup is **unchanged**: `reports/lead-model.js` still emits every row documented above, on every `report:run`. Only the *rendering* is scoped, by a single `CFG.leadModelFull` flag in `service/render.js`.
+
+| | Business report (`MERGED_CFG`, and the plain daily) | Lead Model Report (`LEAD_CFG`) |
+|---|---|---|
+| Renderer | `leadModelSummarySection()` | `leadModelSection()` |
+| `leadModelFull` | `false` (the `DEFAULT_CFG` value) | `true` — the only report that sets it |
+| Size | **1 page** | ~11 pages, all five blocks |
+| Shows | 4 KPI cards · recovery-funnel Sankey (prev day) · one-line verdict · link out | everything in §17b |
+
+**The summary's four KPI cards, in render order:** Deposit Collected → Wasted-Trip Recovery % (MTD) → Deposit Float Held (with the active-depositor count as its sub-line) → Lead Sales Revenue. All four are the same `headline` rows documented above — the summary re-reads them, it does not recompute anything, so a number can never differ between the two reports.
+
+**Not in the summary:** the 9-stage funnel table, the revenue and advance-deposit trend charts, driver adoption and the top-buyer table, marketplace health, and the refund watch. The one-line verdict under the diagram quotes each share against the stage it branches from (wasted÷created, converted÷wasted, sold÷converted), matching the diagram exactly.
+
+**Distribution.** `LEAD_CFG` renders `out/lead-report-<date>.pdf` (`npm run report:lead:pdf`, or `MERGED`/`PRODUCT`-style `LEAD=true`). `function.js` renders and uploads it nightly to its own rolling Drive folder — `REPORT_KINDS.lead` in `service/drive.js`, folder `16AJuNC7URm5lvJUEY-ocTlEpDGHis7A3`, overridable with `DRIVE_LEAD_FOLDER_ID` — pruned to the newest 7 like the other two. The business report's closing page carries a third **"Lead Model Detailed Report"** button (its own row, so three buttons never overflow the width) resolving to `lead-report-latest.pdf`, and the summary block links to the same URL. Both degrade to unlinked text if the folder id is blanked, and the closing-page sentence names only the reports that actually have a button.
+
+Because the detail report is a **filter** over the same section code rather than a fork, summary and detail cannot drift apart — the only thing that changes between them is which of the two functions runs.
 
 ### Removed from the report on 2026-08-07
 

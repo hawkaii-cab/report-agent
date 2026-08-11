@@ -10,12 +10,13 @@ const { runMonthlyRollup } = require("./reports/run-monthly");
 const { runSuvidhaRollup } = require("./reports/run-suvidha");
 const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
 const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
-const { renderPdf, MERGED_CFG, PRODUCT_CFG } = require("./service/render");
+const { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG } = require("./service/render");
 const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
 const {
   uploadSuvidhaReport, cleanupOldSuvidhaReports,
   uploadProductReport, cleanupOldProductReports,
+  uploadLeadReport, cleanupOldLeadReports, LEAD_FOLDER_ID,
 } = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 
@@ -99,7 +100,24 @@ functions.http("runDailyReport", async (req, res) => {
         console.error("test product drive upload failed (non-fatal):", e.stack || e.message || e);
         productDrive = { error: String(e.message || e) };
       }
-      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive, productDrive });
+      // Same smoke test for the Lead Model → Drive path, skipped while unconfigured.
+      let leadDrive = null;
+      if (!LEAD_FOLDER_ID) {
+        leadDrive = { skipped: "DRIVE_LEAD_FOLDER_ID not set" };
+      } else {
+        try {
+          t = Date.now();
+          await renderPdf(reportDate, OUT_DIR, LEAD_CFG);
+          durations.leadRender = Date.now() - t;
+          t = Date.now();
+          leadDrive = await uploadLeadReport(reportDate, OUT_DIR);
+          durations.leadDrive = Date.now() - t;
+        } catch (e) {
+          console.error("test lead drive upload failed (non-fatal):", e.stack || e.message || e);
+          leadDrive = { error: String(e.message || e) };
+        }
+      }
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive, productDrive, leadDrive });
     }
 
     if (type === "weekly") {
@@ -198,6 +216,30 @@ functions.http("runDailyReport", async (req, res) => {
       productDrive = { error: String(e.message || e) };
     }
 
+    // Lead Model report — split out of the business report on 2026-08-11, which now carries
+    // only a one-page summary and links here. Same pattern as Suvidha and Product: rendered
+    // from the SAME rolled-up reporting.* data (lead_model section only), uploaded to its own
+    // rolling Drive folder, linked from the business report's closing-page button. Isolated
+    // so a Lead/Drive failure never blocks or fails the delivered business report.
+    let leadDrive = null;
+    if (!LEAD_FOLDER_ID) {
+      leadDrive = { skipped: "DRIVE_LEAD_FOLDER_ID not set" };
+    } else {
+      try {
+        t = Date.now();
+        await renderPdf(reportDate, OUT_DIR, LEAD_CFG);
+        durations.leadRender = Date.now() - t;
+        t = Date.now();
+        const up = await uploadLeadReport(reportDate, OUT_DIR);
+        const cleanup = await cleanupOldLeadReports();
+        durations.leadDrive = Date.now() - t;
+        leadDrive = { ...up, ...cleanup };
+      } catch (e) {
+        console.error("LEAD drive upload failed (non-fatal):", e.stack || e.message || e);
+        leadDrive = { error: String(e.message || e) };
+      }
+    }
+
     // GCP cloud cost -> Expenses sheet ("Tech exp" / "Google cloud"). Writes up to day-before-yesterday
     // (yesterday's billing isn't settled). Skipped on dated backfills (dateArg) — it always syncs the
     // latest real days, not the backfilled one. Isolated so a Sheets/billing failure never fails the report.
@@ -222,6 +264,7 @@ functions.http("runDailyReport", async (req, res) => {
       notify: r,
       suvidhaDrive,
       productDrive,
+      leadDrive,
       gcpSheet,
     });
   } catch (e) {
