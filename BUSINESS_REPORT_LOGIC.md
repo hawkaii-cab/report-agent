@@ -561,25 +561,30 @@ Source: `businessDataset.guaranteedTrips` via `v_guaranteed_booking_routes_combi
 
 📄 **Product Report only** (removed from the business report 2026-08-03 — it is product analytics, not a business number). Same for §23c and §23d; see "Shared funnel renderer" below for how the scoping works.
 
-**One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–7) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
+**One continuous funnel** — the app steps and the payment stages in a single ranked list (section `funnel`, ranks 1–10) drawn as one chart on one shared scale. Two sources feed it, and the measurement unit changes partway down; that change is labelled on every bar rather than hidden.
 
 | Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
 | 1 | Challan feature opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challanNew'` |
 | 2 | Vehicle number checked | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challan_new_check_challan_submitted'` |
-| 3 | Pay Now tapped (payment initiated) | `challans` | `SubChallanRequests`, `TRUE` — i.e. `COUNT(*)` |
-| 4 | Payment received (pending) | `challans` | `st != 'paymentinitiated'` |
-| 5 | Processing | `challans` | `st NOT IN ('paymentinitiated','pending')` |
-| 6 | Completed | `challans` | `st = 'completed'` |
-| 7 | Cancelled / refunded / expired | `leak` | `st IN ('cancelled','refunded','expired')` — terminal, red callout, no bar |
+| 3 | Settlement amount status shown | `drivers` | `driverAppScreenCountEvents`, `screenName = 'challan_settlement_amount_status'` — the lookup returned (amount found or not found) |
+| 4 | Hit an error window | `leak` | `driverAppScreenCountEvents`, `screenName = 'challan_error_window'` — red callout, no bar |
+| 5 | Contacted support from challan | `exit` | `driverAppScreenCountEvents`, `screenName = 'challan_customer_support'` — amber callout, no bar |
+| 6 | Pay Now tapped (payment initiated) | `challans` | `SubChallanRequests`, `TRUE` — i.e. `COUNT(*)` |
+| 7 | Payment received (pending) | `challans` | `st != 'paymentinitiated'` |
+| 8 | Processing | `challans` | `st NOT IN ('paymentinitiated','pending')` |
+| 9 | Completed | `challans` | `st = 'completed'` |
+| 10 | Cancelled / refunded / expired | `leak` | `st IN ('cancelled','refunded','expired')` — terminal, red callout, no bar |
 
-`st` = `LOWER(subStatus)`. Sources: **`production.driverAppScreenCountEvents`** (ranks 1–2) and **`businessDataset.SubChallanRequests`** (ranks 3–7).
+`st` = `LOWER(subStatus)`. Sources: **`production.driverAppScreenCountEvents`** (ranks 1–5) and **`businessDataset.SubChallanRequests`** (ranks 6–10).
+
+⚠ **Ranks 3–5 went live 2026-08-11** and had fired **zero** events in `driverAppScreenCountEvents` before that date (verified all-time). They read 0 until the app build carrying them reaches drivers; the steps are wired now so the funnel fills in on its own as the events land. Ranks 4 and 5 are **not stages anyone passes through** — an error window and a way out to support — so they carry the callout kinds and get no bar and no retention percentage.
 
 ### Why the unit changes, and what happens at the seam
 
-A driver can have one challan completed and another refunded, so per driver the payment stages **overlap** (30 completed + 14 leaked across only 41 distinct drivers) and distinct drivers stops being a funnel. A sub-challan has exactly one `subStatus`, so it is the honest unit from rank 3 on.
+A driver can have one challan completed and another refunded, so per driver the payment stages **overlap** (30 completed + 14 leaked across only 41 distinct drivers) and distinct drivers stops being a funnel. A sub-challan has exactly one `subStatus`, so it is the honest unit from rank 6 on.
 
-Nothing carries a driver-unit count across the seam. Rank 3 therefore prints **no retention percentage** — `125 challans / 3,600 drivers` is not a ratio — and shows *"unit changes to challans — not comparable to the step above"* instead. Retention percentages are only emitted between two steps that share a unit. (A `bridge` row, "Drivers who paid" = `COUNT(DISTINCT partnerDetails_id)`, previously sat at rank 3 and supplied that numerator; it was removed on request 2026-08-03.)
+Nothing carries a driver-unit count across the seam. Rank 6 therefore prints **no retention percentage** — `125 challans / 3,600 drivers` is not a ratio — and shows *"unit changes to challans — not comparable to the step above"* instead. Retention percentages are only emitted between two steps that share a unit. (A `bridge` row, "Drivers who paid" = `COUNT(DISTINCT partnerDetails_id)`, previously sat at the seam and supplied that numerator; it was removed on request 2026-08-03. The renderer still filters `unit = 'bridge'` out, so re-rendering a date rolled up before then does not resurrect it.)
 
 ### Payment stages are cumulative reached-counts
 
@@ -589,21 +594,22 @@ The lifecycle is **strictly sequential**:
 
 `subStatus` stores only where a row is **now**, so each stage counts every row that has *reached* it: a row sitting at `completed` necessarily passed through processing, pending and paymentInitiated, and is counted at each. Hence `processing` = challans currently processing **plus** every one that has moved past it. The clauses are written as NOT-IN of the **earlier** states rather than equality on the current one — that is what makes them cumulative.
 
-**"Pay Now tapped" is rank 4, not a gap.** Tapping Pay Now fires no screen event — it triggers the backend, which stamps `paymentInitiated`. A sub-challan row exists *only because* that happened, so every row counts and the stage total is simply `COUNT(*)`. The value `paymentinitiated` is still matched explicitly in ranks 5–6, so a row caught still sitting at it is excluded from stages it has not yet reached.
+**"Pay Now tapped" (rank 6) is a stage, not a gap.** Tapping Pay Now fires no screen event — it triggers the backend, which stamps `paymentInitiated`. A sub-challan row exists *only because* that happened, so every row counts and the stage total is simply `COUNT(*)`. The value `paymentinitiated` is still matched explicitly in ranks 7–9, so a row caught still sitting at it is excluded from stages it has not yet reached.
 
 **Arithmetic that must hold:** completed + leak + still-in-flight = payment initiated. On 2026-07-30 (MTD): 77 + 34 + 14 = 125. ✔
 
 ### Callouts (renderer-computed, nothing stored)
 
 - **Drop-off** (red) — emitted for `drivers` steps only, where a fall is a genuine like-for-like exit.
-- **Still in progress** (amber) — for the payment stages a fall between steps is *not* a loss; the challans are still queued. Current occupancy is the difference between consecutive cumulative stages: `awaiting processing = pending − processing`, `processing now = processing − completed − leak`, `in flight = initiated − completed − leak`.
-- **Cancelled / refunded / expired** (red) — the terminal outcome row.
+- **Still in progress** (amber) — for the payment stages a fall between steps is *not* a loss; the challans are still queued. Current occupancy is the difference between consecutive cumulative stages: `awaiting processing = pending − processing`, `processing now = processing − completed − leak`, `in flight = initiated − completed − leak`. The `leak` in that arithmetic is specifically the one **below the last `challans` bar** (rank 10) — the driver-unit error row at rank 4 is a different population and must never enter the sum.
+- **Hit an error window** (red, rank 4) / **Contacted support** (amber, rank 5) — stored rows, drawn where they sit in the journey.
+- **Cancelled / refunded / expired** (red, rank 10) — the terminal outcome row.
 
 ### Windows, keys, conventions
 
 Prev day / **week-to-date** (Mon → report day) / **month-to-date**, the same windows as Feature Engagement. Distinct-driver counts are computed **per window**, never summed from daily counts (a driver active on several days must count once).
 
-Metric keys are the same on every step — `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` — with `metricLabel` = step label, `priorValue` = **funnel position 1–7**, `insightText` = the caption printed under the step, and `unit` doing double duty as row-kind **and** unit word: `drivers` / `challans` (a bar), `leak` (red callout). Steps are emitted even at zero so the funnel keeps its shape on a quiet day. (The `_drivers` key name is historical — from rank 3 on it carries sub-challans.)
+Metric keys are the same on every step — `prev_day_drivers` / `this_week_drivers` / `this_month_drivers` — with `metricLabel` = step label, `priorValue` = **funnel position 1–10**, `insightText` = the caption printed under the step, and `unit` doing double duty as row-kind **and** unit word: `drivers` / `challans` (a bar), `leak` (red failure callout), `exit` (amber diversion callout). Steps are emitted even at zero so the funnel keeps its shape on a quiet day — and, while ranks 3–5 roll out, a zero row is itself the finding. (The `_drivers` key name is historical — from rank 6 on it carries sub-challans.)
 
 A raw-event count (`COUNT(*)` of screen hits, always ≥ drivers because of retries) was emitted for the app steps as `prev_day_events` / `this_week_events` / `this_month_events` and shown as an "EVENTS (MONTH)" table column. Both the column and the three keys were **removed on 2026-08-03**; the funnel is distinct-driver / sub-challan counts only.
 
@@ -611,7 +617,7 @@ Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, 
 
 ### Caveats
 
-⚠ **Observed `subStatus` values** are `completed`, `refunded`, `processing`, `cancelled`, `pending` (verified by dumping every column of all 125 rows). `paymentinitiated` and `expired` are handled in the clauses above but have not appeared in the data — rows are visible from `pending` onward and the sync is a nightly snapshot of current state, so a status lasting seconds would essentially never be captured. This does **not** affect rank 4, whose count is `COUNT(*)` and therefore complete regardless.
+⚠ **Observed `subStatus` values** are `completed`, `refunded`, `processing`, `cancelled`, `pending` (verified by dumping every column of all 125 rows). `paymentinitiated` and `expired` are handled in the clauses above but have not appeared in the data — rows are visible from `pending` onward and the sync is a nightly snapshot of current state, so a status lasting seconds would essentially never be captured. This does **not** affect rank 6, whose count is `COUNT(*)` and therefore complete regardless.
 
 ⚠ **`statusUpdateHistory` is unusable** — it arrives with `beforeStatus` and `afterStatus` NULL on all 173 entries (only `at` is populated), which looks like a sync field-mapping bug. It is not needed for the stage counts above (sequence + current status is sufficient), but fixing it would give true per-row transition timestamps and let the funnel report time-in-stage.
 
@@ -623,24 +629,44 @@ Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, 
 
 ## 23c. Border Tax Drop-off Funnel (`reports/border-tax-funnel.js` → `border_tax_funnel`)
 
-**One continuous funnel**, same section/row contract as §23b, but **every step is counted in distinct drivers** — there is no unit seam, so every retention percentage is a true share of the step above.
+**One continuous funnel**, same section/row contract as §23b, but **every row is counted in distinct drivers** — there is no unit seam, so every retention percentage is a true share of the step it names.
+
+The module was re-instrumented on **2026-08-11**, taking the funnel from 4 rows to 16: the whole payment flow is now measured step by step, and every failure and support exit has its own row.
 
 | Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
 | 1 | Border tax opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'borderTaxNew'` |
-| 2 | Payment screen reached | `drivers` | `driverAppScreenCountEvents`, `screenName = 'parentPaymentStatus'` |
-| 3 | Request created | `drivers` | `businessDataset.SuvidhaBorderTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
-| 4 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
+| 2 | Border tax screen not available | `leak` | `screenName = 'border_tax_screen_not_available'` — blocked before the journey started |
+| 3 | Membership gate shown | `drivers` | `screenName = 'border_tax_membership_needed'` — **conditional**, `compare_rank = 1`, `no_dropoff` |
+| 4 | Asked to add wallet money | `drivers` | `screenName = 'border_tax_add_amount_in_wallet'` — **conditional**, `compare_rank = 1`, `no_dropoff` |
+| 5 | Payment screen reached | `drivers` | `screenName = 'parentPaymentStatus'` — `compare_rank = 1` |
+| 6 | Pay-with-Rahi instructions shown | `drivers` | `screenName = 'border_tax_pay_with_rahi_app'` |
+| 7 | Waiting for the amount | `drivers` | `screenName = 'border_tax_waiting_for_amount'` |
+| 8 | Payment failed | `leak` | `screenName = 'border_tax_payment_failed'` |
+| 9 | Payment not received | `leak` | `screenName = 'border_tax_payment_not_received'` |
+| 10 | Payment window expired | `leak` | `screenName = 'border_tax_payment_expired'` |
+| 11 | Payment screenshots submitted | `drivers` | `screenName = 'border_tax_screenshots_submitted'` |
+| 12 | Request created | `drivers` | `businessDataset.SuvidhaBorderTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
+| 13 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
+| 14 | Receipt not available | `leak` | `screenName = 'border_tax_receipt_not_available'` |
+| 15 | Contacted support from border tax | `exit` | `screenName = 'border_tax_contact_support'` |
+| 16 | Auto request raised | `exit` | `screenName = 'border_tax_auto_request'` |
 
-MTD 2026-07-30: 11,162 → 4,755 (43%) → 3,482 (73%) → 3,458 (99%).
+Screen rows come from **`production.driverAppScreenCountEvents`**, request rows from **`businessDataset.SuvidhaBorderTax`**. The module builds one ordered `STEPS` array and splits it by source (`screens` vs `where`) at query time, so rank order is the array order and nothing has to be kept in sync by hand.
 
-**Scope = the `borderTaxNew` module only.** A legacy `borderTax` screen also exists (~1,595 drivers/month) and is **excluded** — a different module with a different flow, so merging them yields a drop-off nobody can act on. The `border_tax_*` custom events (`border_tax_pay_tapped` 406 drivers, `border_tax_upi_payment_selected` 200, `border_tax_wallet_payment_selected` 123, `border_tax_otp_submitted` 2) are **also excluded**: they fire from both modules in equal measure (193 of the 406 `pay_tapped` drivers saw `borderTaxNew`, and exactly 193 saw the legacy screen), so they are a clean subset of neither.
+MTD 2026-08-10 (before the new screens went live): 5,657 → 2,207 (39% of opens) → 1,514 (69%) → 1,479 (98%).
 
-⚠ **No payment lifecycle.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD). There is nothing to chart between "created" and "completed"; the entire drop-off is in the app steps.
+⚠ **TWELVE SCREENS WENT LIVE 2026-08-11** — every row above except ranks 1, 5, 12 and 13. All twelve had fired **zero** events in `driverAppScreenCountEvents` before that date (verified all-time), so they read 0 or near-0 until the app build reaches drivers, and any window reaching back past the rollout under-reports them. Read the shape, not the rate, until then.
 
-⚠ **The payment flow is one route.** Per the app analytics audit, QR shown / waiting / receipt / payment-not-received all render **inside** `parentPaymentStatus`, so drop-off within payment is invisible. Rank 2 is a single counter for the whole payment stage.
+**Conditional steps (ranks 3, 4).** The membership gate and the wallet top-up prompt are shown **only to the drivers who need them** — a member with a funded wallet never sees either — so they are not links in the chain. Each emits `compare_rank = 1` (a share of module opens, not of the row above) and `no_dropoff = 1` (the renderer must not call the gap below them a drop-off). Rank 5 also carries `compare_rank = 1` for the same reason: the payment screen is not a share of the wallet prompt.
 
-⚠ **Not a strict subset chain.** 363 of the 3,483 requesters (10%) have no `borderTaxNew` event in the window — deep link, or the legacy module. Counts still fall monotonically, so the funnel holds, but rank 3 is not a literal subset of rank 1.
+**Scope = the `borderTaxNew` module only.** A legacy `borderTax` screen also exists (~1,595 drivers/month) and is **excluded** — a different module with a different flow, so merging them yields a drop-off nobody can act on. The **older** `border_tax_*` custom events (`border_tax_pay_tapped` 406 drivers, `border_tax_upi_payment_selected` 200, `border_tax_wallet_payment_selected` 123, `border_tax_otp_submitted` 2) are **also excluded**: they fire from both modules in equal measure (193 of the 406 `pay_tapped` drivers saw `borderTaxNew`, and exactly 193 saw the legacy screen), so they are a clean subset of neither. The twelve screens added on 2026-08-11 are new-module only and do not have that problem.
+
+⚠ **No request lifecycle.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD). There is nothing to chart between "created" and "completed"; the drop-off story is entirely in the app steps, which is what ranks 2–11 now measure.
+
+⚠ **`parentPaymentStatus` is still one route.** QR shown / waiting / receipt all render **inside** it, so rank 5 remains a single counter for the whole payment screen. Ranks 6–11 sit *alongside* it as the individually instrumented moments of that flow, they are not a decomposition of it — a driver can appear in rank 5 and in several of ranks 6–11.
+
+⚠ **Not a strict subset chain.** 363 of the 3,483 requesters (10%) have no `borderTaxNew` event in the window — deep link, or the legacy module. Counts still fall monotonically, so the funnel holds, but rank 12 is not a literal subset of rank 1.
 
 ---
 
@@ -655,8 +681,12 @@ Same contract as §23c — **every step in distinct drivers**, no unit seam.
 | 3 | Request created | `drivers` | `businessDataset.SuvidhaStateTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
 | 4 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
 | 5 | Cancelled / refunded | `leak` | `screenName IN ('state_tax_cancel_confirmed','state_tax_refund_confirmed')` — terminal, red callout, no bar |
+| 6 | Tapped Rahi Support | `exit` | `screenName = 'state_tax_rahi_support'` — amber callout, no bar |
+| 7 | Support request generated | `exit` | `screenName = 'state_tax_support_request_generated'` — amber callout, no bar |
 
 MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
+
+⚠ **Ranks 6–7 went live 2026-08-11** and had fired **zero** events before that date. Support is reachable from **anywhere** in the journey, so the two rows are deliberately **not** slotted between stages — they hang at the bottom with the cancel/refund leak, as amber callouts with no bar and no retention percentage. Rank 7 is the outcome of rank 6, but both are measured independently against nothing: a support request can also be raised without the Rahi Support tap.
 
 **Rank 2 merges UPI and wallet** because the app fires one or the other **at the same call site** — it is a single decision point, not two steps. It records *intent to pay*, not payment success. (July split: UPI 293 drivers, wallet 204.)
 
@@ -734,20 +764,34 @@ Distinct from the existing **§25 Support Tickets** report, which is a category/
 
 All steps `COUNT(DISTINCT driverId)` from `production.driverAppScreenCountEvents`. There is **no home-stays table anywhere in BigQuery** (no `homeStays` / `rooms` / `stays` table in any dataset), so app events are the only available source.
 
+The module was re-instrumented on **2026-08-11** with a real **demand-side booking funnel** (ranks 2–5). The old supply-side steps are kept below it (ranks 6–10), so nothing is lost if those events ever start firing.
+
 | Rank | Step label | Unit | `screenName` matched | Share of |
 |---|---|---|---|---|
-| 1 | Cabswale Stay opened | `drivers` | `homeStays` | entry |
-| 2 | Called an owner or listed a room | `drivers` | `home_stays_owner_called` **OR** `home_stays_listing_submitted` **OR** `home_stays_listing_updated` (once per driver) | rank 1 |
-| 3 | Room listing submitted | `drivers` | `home_stays_listing_submitted` **OR** `home_stays_listing_updated` | rank 2 |
-| 4 | Payment method tapped (total) | `drivers` | `home_stays_wallet_payment_tapped` **OR** `home_stays_upi_payment_tapped` | rank 3 |
-| 5 | Paid via wallet | `drivers` | `home_stays_wallet_payment_tapped` | **rank 4** |
-| 6 | Paid via UPI | `drivers` | `home_stays_upi_payment_tapped` | **rank 4** |
+| 1 | Cabswale Stay opened | `drivers` | `homeStays` **OR** `cabswale_stay_home` (once per driver) | entry |
+| 2 | Stay details viewed | `drivers` | `cabswale_stay_view_details` | rank 1 |
+| 3 | Viewed the stay on a map | `drivers` | `cabswale_stay_view_on_map` | **rank 2**, `no_dropoff` |
+| 4 | Book Now tapped | `drivers` | `cabswale_stay_book_now` | **rank 2** |
+| 5 | Booking confirmed | `drivers` | `cabswale_stay_confirm_window` | rank 4 |
+| 6 | Called an owner or listed a room | `drivers` | `home_stays_owner_called` **OR** `home_stays_listing_submitted` **OR** `home_stays_listing_updated` (once per driver) | **rank 1** |
+| 7 | Room listing submitted | `drivers` | `home_stays_listing_submitted` **OR** `home_stays_listing_updated` | rank 6 |
+| 8 | Payment method tapped (total) | `drivers` | `home_stays_wallet_payment_tapped` **OR** `home_stays_upi_payment_tapped` | rank 7 |
+| 9 | Paid via wallet | `drivers` | `home_stays_wallet_payment_tapped` | **rank 8** |
+| 10 | Paid via UPI | `drivers` | `home_stays_upi_payment_tapped` | **rank 8** |
 
 MTD 2026-07-30: 2,671 → 5 → 2 → 0 → 0 / 0. (April 2026 MTD, the only month a payment event ever fired: 4,184 → 2 → 2 → **1** → wallet **1** / UPI **0**.)
 
-⚠ **The payment total is a UNION, not wallet + UPI added together.** Rank 4 is `COUNT(DISTINCT driverId)` over both event names, so a driver who tried wallet and then UPI counts **once** in the total while appearing in **both** method rows — ranks 5 and 6 can therefore sum to more than rank 4. Both methods are siblings of the total, not stages after it, so each carries a `compare_rank` row pointing at rank 4 (see "Shared funnel renderer"); without it, "Paid via UPI" would render as a percentage of "Paid via wallet".
+⚠ **Ranks 2–5 went live 2026-08-11** and had fired **zero** events before that date. They are the module's real booking funnel — the piece that never existed — and read 0 until the app build reaches drivers.
 
-⚠⚠ **READ THE SHAPE, NOT THE RATE.** The conversion events barely fire. All-time since the module's first event on **2026-03-17**:
+**Rank 1 is a UNION of the old and new opening screens.** `cabswale_stay_home` replaces `homeStays` as the entry event, so counting only one of them would make the top of the funnel collapse to zero at the cutover and then jump back. Counting both, once per driver, keeps it continuous across the instrumentation change.
+
+**Rank 3 is optional, not a stage.** Viewing the stay on a map is a side action off the details screen — a driver can book without ever opening the map — so it is measured against rank 2 (`compare_rank`) and carries `no_dropoff` so the renderer does not call the gap below it a loss. Rank 4 (Book Now) is measured against the same rank 2 for the same reason: it is the *other* thing you can do from the details screen, not a step after the map.
+
+**Rank 6 compares back to rank 1**, not to rank 5. It opens the supply-side block, which is a different journey — measuring "listed a room" as a share of "booking confirmed" would divide one side of the marketplace by the other.
+
+⚠ **The payment total is a UNION, not wallet + UPI added together.** Rank 8 is `COUNT(DISTINCT driverId)` over both event names, so a driver who tried wallet and then UPI counts **once** in the total while appearing in **both** method rows — ranks 9 and 10 can therefore sum to more than rank 8. Both methods are siblings of the total, not stages after it, so each carries a `compare_rank` row pointing at rank 8 (see "Shared funnel renderer"); without it, "Paid via UPI" would render as a percentage of "Paid via wallet".
+
+⚠⚠ **READ THE SHAPE, NOT THE RATE.** The old **supply-side** conversion events (ranks 6–10) barely fire. All-time since the module's first event on **2026-03-17**:
 
 | Event | Drivers (all time) | First → last seen |
 |---|---:|---|
@@ -760,23 +804,39 @@ MTD 2026-07-30: 2,671 → 5 → 2 → 0 → 0 / 0. (April 2026 MTD, the only mon
 
 ~12,000 drivers opening the module against **25 lifetime action events** is missing instrumentation, not a 0.2% conversion rate. The two never-seen event names are nonetheless listed in the step definitions, so the funnel begins working on its own the day they start landing — no code change needed.
 
-**Two journeys, one funnel.** The module is a marketplace: a driver looking for a room *calls an owner*, while an owner *lists* one and then *pays*. Rank 2 unions both sides ("did anything at all"), which keeps the funnel monotonic; ranks 3–4 then follow the listing/supply side only, because that is the side with a payment step. Without the union, rank 2 would be `owner_called` = 3 against `listing_submitted` = 2 and the funnel would rise.
+**Two journeys, one funnel.** The module is a marketplace: a driver looking for a room *browses and books* (ranks 2–5, the new events), while an owner *lists* one and then *pays* (ranks 6–10, the old events). Rank 6 unions both sides ("did anything at all"), which keeps the supply block monotonic; ranks 7–10 then follow the listing side only, because that is the side with a payment step. Without the union, rank 6 would be `owner_called` = 3 against `listing_submitted` = 2 and the funnel would rise.
 
-To make this a real behaviour report: fire the two dead events, confirm the wallet/UPI payment events are wired, and ideally sync the room-listing collection to BigQuery so there is a table-side truth to check the app events against (as §23c/§23d have).
+To make the supply side a real behaviour report: fire the two dead events, confirm the wallet/UPI payment events are wired, and ideally sync the room-listing collection to BigQuery so there is a table-side truth to check the app events against (as §23c/§23d have).
 
 ### Shared funnel renderer
 
 📄 **Every funnel is Product Report only** (2026-08-03). `DEFAULT_CFG.excludeSectionNames` lists all six (`challan_funnel`, `border_tax_funnel`, `state_tax_funnel`, `sos_funnel`, `support_funnel`, `stay_funnel`), which the business and plain-daily reports inherit; `PRODUCT_CFG` lists its sections explicitly so the exclusion never reaches it. The rollups still run on every `report:run` and their rows stay in `reporting.ReportMetrics` — only the rendering is scoped, so re-including one is a one-word change.
 
-All six funnels (§23b–§23g) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel. A leak row has no unit word of its own — it inherits the unit of the last bar above it (`challans` for §23b, `helpers` for §23e, `drivers` elsewhere). The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the tax, SOS, support and stay funnels.
+All six funnels (§23b–§23g) are drawn by the **same** `funnelSection()` in `service/render.js`; `FUNNEL_COPY` (keyed by section name) supplies the per-funnel intro and footnote, and presence in that map is what marks a section as a funnel.
 
-Three renderer rules the funnels rely on:
+**Three row kinds.** `unit` is the row kind as well as the unit word:
+
+| `unit` | Drawn as |
+|---|---|
+| `drivers` / `challans` / `helpers` | a funnel **bar** on the shared scale, with a retention percentage |
+| `leak` | a **red callout** — a failure the driver hit. No bar, no percentage. |
+| `exit` | an **amber callout** — a diversion out of the flow that is not a failure (contacted support, an auto request was raised). No bar, no percentage. |
+
+A callout has no unit word of its own — it inherits the unit of the last bar **above it by rank** (`challans` below the challan payment seam, `helpers` below the SOS population seam, `drivers` elsewhere). Callouts are drawn **inline, in rank order**, immediately under the bar they branch off, so a funnel can carry as many as it has instrumented. (Before 2026-08-11 only one leak was drawn and it was always swept to the bottom; every funnel put its single leak last, so §23e/§23f render unchanged.)
+
+The **still-in-progress** amber callout only fires for a challan-style cumulative lifecycle (3+ same-unit payment bars plus a leak) and is inert for the tax, SOS, support and stay funnels. Its `leak` term is the one **below the last `challans` bar** specifically — §23b now also carries a driver-unit error row higher up, which is a different population.
+
+Five renderer rules the funnels rely on:
 
 | Rule | Behaviour |
 |---|---|
 | **Unit seam** | When a step's `unit` differs from its base, no percentage is drawn — the caption reads *"unit changes to X — not comparable to the step above"*. Covers both the challan drivers→sub-challans seam (§23b) and the SOS driver→helpers population seam (§23e). |
-| **`compare_rank`** | An optional metric row naming the rank a step is a share **of**. Used by §23e (cancelled vs continued, accepted vs declined) and §23g (wallet vs UPI) for sibling outcomes; the caption then names the denominator (*"65% of SOS started"*). Falls back to the preceding bar when absent. |
+| **`compare_rank`** | An optional metric row naming the rank a step is a share **of**. Used by §23e (cancelled vs continued, accepted vs declined), §23g (map vs Book Now, wallet vs UPI) and §23c (the conditional gates and the payment screen, all against module opens); the caption then names the denominator (*"65% of SOS started"*). Falls back to the preceding bar when absent. |
+| **`no_dropoff`** | An optional metric row suppressing the red drop-off callout under a step. Emitted for a **conditional** screen — one only some drivers are ever shown (§23c membership gate and wallet prompt) or an optional side action (§23g view-on-map). The gap below such a step is not a loss, so naming it a drop-off would invent one. |
+| **Dark-baseline fallback** | If the baseline a step compares against has `month = 0`, the renderer walks **up** to the nearest bar in the **same unit** that has fired, and names it in the caption. Without it, one newly instrumented (still-zero) step would blank out the percentage of every live step below it. Same-unit only, so it never steps over a unit seam, and it stops firing on its own as the new events land. A step that is itself still 0 also gets **no drop-off callout** — during a rollout that would print *"everyone left here"*, which is an instrumentation gap, not a drop-off. |
 | **Scale anchor** | Bar widths are scaled to the **widest** bar, not rank 1. Identical for a monotonically shrinking funnel; it is what stops §23e overflowing the track when the helper steps exceed the alert count. |
+
+**Adding a screen to a funnel** touches two places, not four (funnels emit no timeseries, so there is no view and no forecast registration): add the step to the report module's step array with its `kind` / `compareTo` / `noDropoff`, and — only if the change needs explaining — extend that funnel's `FUNNEL_COPY` footnote. Ranks are array positions, so inserting a step renumbers everything below it; any `compareTo` pointing past the insertion must be renumbered with it.
 
 ---
 

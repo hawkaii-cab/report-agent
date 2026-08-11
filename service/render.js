@@ -2706,19 +2706,34 @@ const FUNNEL_COPY = {
       "those steps are not a percentage of the driver steps above them. Payment stages are " +
       "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
       "then completed / cancelled / expired / refunded), so a challan counts at every " +
-      "stage it has passed through — the completed ones are counted in processing too.",
+      "stage it has passed through — the completed ones are counted in processing too. " +
+      "Three app screens were added on 11 August 2026 and had never fired before that date, " +
+      "so they read zero or near-zero until the new build reaches drivers: the settlement " +
+      "amount status screen (a bar), the error window (red) and the support contact (amber). " +
+      "The last two are not stages anyone passes through — they are ways out of the flow — so " +
+      "they are drawn as callouts with no bar and no retention percentage.",
   },
   border_tax_funnel: {
-    intro: "One funnel, opening the module through to a completed border tax request. Every " +
-      "step counts distinct drivers, so each percentage is a true share of the step above.",
-    footnote: "Scope is the borderTaxNew module only — the legacy borderTax screen is a " +
-      "different flow and is excluded, as are the border_tax_* custom events, which fire " +
-      "from both modules and so belong cleanly to neither. \"Payment screen reached\" is one " +
-      "route that the whole payment flow renders inside (QR, waiting, receipt), so drop-off " +
-      "within payment is not visible. SuvidhaBorderTax has no status field, only a completion " +
-      "timestamp — there is no payment lifecycle to chart, which is why the drop-off is all " +
-      "in the app steps. About a tenth of requesters have no module screen-view in the window " +
-      "(deep link or legacy module), so the chain is not a strict subset.",
+    intro: "One funnel, opening the module through to a completed border tax request, now " +
+      "instrumented step by step through the payment flow. Every row counts distinct drivers, " +
+      "so each percentage is a true share of the step it names. Red rows are failures and " +
+      "amber rows are ways out of the flow — neither is a stage everyone passes through, so " +
+      "neither gets a bar.",
+    footnote: "⚠ TWELVE NEW SCREENS WENT LIVE ON 11 AUGUST 2026 and had fired no events at all " +
+      "before that date — the membership gate, the wallet top-up prompt, the Rahi-app " +
+      "instructions, the waiting and screenshot steps, and every failure and support row. They " +
+      "read zero or near-zero until the new build reaches drivers, so read the shape, not the " +
+      "rate, for the rest of this month; the steps are wired now, so the funnel fills in on " +
+      "its own as the events land. The membership gate and the wallet prompt are CONDITIONAL — " +
+      "a member with a funded wallet never sees either — so each is shown as a share of module " +
+      "opens rather than of the row above it, and the gap below them is not called a drop-off. " +
+      "\"Payment screen reached\" compares back to module opens for the same reason. Scope is " +
+      "the borderTaxNew module only — the legacy borderTax screen is a different flow and is " +
+      "excluded, as are the older border_tax_pay_tapped and UPI/wallet events, which fire from " +
+      "both modules and so belong cleanly to neither. SuvidhaBorderTax has no status field, " +
+      "only a completion timestamp, so there is no request lifecycle to chart. About a tenth " +
+      "of requesters have no module screen-view in the window (deep link or legacy module), so " +
+      "the chain is not a strict subset.",
   },
   sos_funnel: {
     intro: "The full alert — a driver starting an SOS, through to a nearby driver calling them. " +
@@ -2737,23 +2752,30 @@ const FUNNEL_COPY = {
       "after May 2026, and screen-count events are the source here regardless.",
   },
   stay_funnel: {
-    intro: "One funnel, opening the home stays module through to paying for a room listing. " +
-      "Every step counts distinct drivers, so each percentage is a true share of the one above.",
-    footnote: "⚠ READ THE SHAPE, NOT THE RATE. The conversion events barely fire: since March " +
-      "2026 this module has logged about 12,000 drivers opening it and roughly 25 action " +
-      "events in total. home_stays_listing_updated and home_stays_upi_payment_tapped have " +
-      "NEVER fired, and the wallet-payment event has fired exactly once, on 29 April. A rate " +
-      "this small is missing instrumentation, not driver behaviour, so the percentages below " +
-      "should not be read as conversion until the app fires these reliably — the step names " +
-      "are already wired, so the funnel starts working by itself the day they land. The " +
-      "module also has two different journeys (a driver seeking a room calls an owner; an " +
-      "owner lists one and pays), so rank 2 unions both sides to keep the funnel monotonic, " +
-      "and ranks 3-6 follow the listing side only, since that is the side that pays. The " +
-      "payment total is the count of DISTINCT drivers who tapped either method, so it is a " +
-      "union rather than wallet plus UPI added together — a driver who tried both counts once " +
-      "in the total but appears in both method rows, and each method is shown as a share of " +
-      "that total rather than of the row above it. There is no home-stays table in BigQuery, " +
-      "so app events are the only available source.",
+    intro: "One funnel, opening the stays module through to a confirmed booking, then on to " +
+      "the owner side that lists and pays for a room. Every step counts distinct drivers, so " +
+      "each percentage is a true share of the step it names.",
+    footnote: "⚠ THE BOOKING STEPS WENT LIVE ON 11 AUGUST 2026 and had fired no events before " +
+      "that date — details viewed, viewed on a map, Book Now, and booking confirmed all read " +
+      "zero until the new build reaches drivers. They are the module's real demand-side " +
+      "funnel and were the piece that never existed before. The entry step is the UNION of " +
+      "the old and new opening screens, so the top of the funnel stays continuous across the " +
+      "instrumentation change instead of collapsing to zero. Viewing on a map is an optional " +
+      "side action off the details screen, not a stage on the way to booking, so it is shown " +
+      "as a share of details-viewed and the gap below it is not called a drop-off; Book Now " +
+      "is measured against the same step. ⚠ THE OLD SUPPLY-SIDE EVENTS BARELY FIRE: since " +
+      "March 2026 this module has logged about 12,000 drivers opening it and roughly 25 " +
+      "action events in total, with home_stays_listing_updated and " +
+      "home_stays_upi_payment_tapped never firing at all and the wallet-payment event firing " +
+      "exactly once, on 29 April. That is missing instrumentation, not driver behaviour, so " +
+      "those rows should not be read as conversion. The module has two different journeys (a " +
+      "driver seeking a room browses and books; an owner lists one and pays), so the " +
+      "supply-side block opens by unioning both sides and is measured against module opens " +
+      "rather than against the booking step above it. The payment total is the count of " +
+      "DISTINCT drivers who tapped either method, so it is a union rather than wallet plus " +
+      "UPI added together — a driver who tried both counts once in the total but appears in " +
+      "both method rows, and each method is shown as a share of that total. There is no " +
+      "home-stays table in BigQuery, so app events are the only available source.",
   },
   support_funnel: {
     intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +
@@ -2779,7 +2801,12 @@ const FUNNEL_COPY = {
       "tapping a payment method and the request appearing: the app is meant to fire " +
       "state_tax_request_submitted when the submit sheet is confirmed, but that event is not " +
       "reaching the analytics table, so the step cannot be charted. SuvidhaStateTax has no " +
-      "status field, only a completion timestamp.",
+      "status field, only a completion timestamp. Two support rows were added on 11 August " +
+      "2026 and had never fired before that date, so they read zero until the new build " +
+      "reaches drivers: tapping Rahi Support, and a support request actually being generated " +
+      "out of this flow. Support is reachable from anywhere in the journey, so they are not " +
+      "slotted between stages — they hang at the bottom as amber callouts alongside the " +
+      "cancel / refund row.",
   },
 };
 
@@ -2787,6 +2814,16 @@ const FUNNEL_COPY = {
 // `opts.footnote` carry the per-funnel prose; everything else is driven by the rows. The
 // still-in-flight callout only fires for a funnel with a challan-style cumulative lifecycle
 // (3+ same-unit payment bars plus a leak) and is inert for the single-stage request funnels.
+//
+// Three row kinds:
+//   <unit word>  a funnel bar, counted in that unit ('drivers', 'challans', 'helpers')
+//   'leak'       a FAILURE the driver hit — red callout, no bar
+//   'exit'       a DIVERSION out of the flow that is not a failure (contacted support, an auto
+//                request was raised) — amber callout, no bar
+// Callouts are drawn INLINE, in rank order, immediately under the bar they branch off — a
+// funnel can carry as many as it has instrumented, which is what makes per-step error
+// monitoring possible. (Before 2026-08-11 only one leak was drawn, always at the bottom;
+// the old funnels put their single leak last, so they render unchanged.)
 function funnelSection(metrics, color, opts) {
   const accent = color || INDIGO;
   const { intro, footnote } = opts || {};
@@ -2808,13 +2845,18 @@ function funnelSection(metrics, color, opts) {
     // vs continued), where "% of previous step" would divide one sibling by the other. Absent
     // on every other funnel, which falls back to the preceding bar.
     if (m.metricKey === "compare_rank") s.compareRank = m.value;
+    // Optional: suppress the red drop-off callout under this bar. Emitted for CONDITIONAL
+    // steps — a screen only some drivers are ever shown (the membership gate, the wallet
+    // top-up prompt). The gap below such a step is not a loss, so naming it a drop-off would
+    // invent one.
+    if (m.metricKey === "no_dropoff") s.noDropoff = true;
   });
 
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
   if (!steps.length) return { text: "" };
 
-  const bars = steps.filter((s) => s.kind !== "leak");
-  const leak = steps.find((s) => s.kind === "leak");
+  const isCallout = (s) => s.kind === "leak" || s.kind === "exit";
+  const bars = steps.filter((s) => !isCallout(s));
 
   const TRACK = 290;    // pt available to the widest bar
   const MIN_BAR = 7;    // a sliver, so a tiny stage stays proportional instead of being padded
@@ -2827,20 +2869,71 @@ function funnelSection(metrics, color, opts) {
   const top = bars.length ? Math.max(...bars.map((b) => Number(b.month) || 0)) : 0;
 
   // Bars walk from the section accent toward a lighter tint so the eye follows the funnel down.
-  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1"];
+  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1",
+    "#9A8FD8", "#A99FDF", "#B8AFE6"];
+
+  // A callout, drawn at the indent of the bar track so it reads as hanging off the step above.
+  const calloutRow = (text, kind, topMargin) => ({
+    columns: [
+      { width: LABEL_W, text: "" },
+      {
+        width: "auto",
+        table: {
+          widths: ["auto"],
+          body: [[{
+            text,
+            fontSize: 7.5, bold: true,
+            color: kind === "exit" ? "#92400e" : "#b91c1c",
+            fillColor: kind === "exit" ? "#fef3c7" : "#fee2e2",
+            margin: [8, 4, 8, 4],
+          }]],
+        },
+        layout: "noBorders",
+      },
+    ],
+    columnGap: 8,
+    margin: [0, topMargin, 0, 6],
+  });
 
   const rows = [];
   let prevBar = null;
+  let barIdx = -1;
 
-  bars.forEach((s, i) => {
+  // One pass over the ranked list so failure / diversion callouts land at the point in the
+  // journey they actually branch off, rather than all being swept to the bottom.
+  steps.forEach((s) => {
+    if (isCallout(s)) {
+      // A callout has no unit word of its own — it is counted in whatever the last bar above
+      // it is counted in (sub-challans below the challan payment seam, drivers elsewhere).
+      const unit = prevBar ? prevBar.kind : "";
+      rows.push(calloutRow(
+        `${s.label}: ${num(s.month)}${unit ? " " + unit : ""}` +
+          (s.note ? `  ·  ${s.note}` : ""),
+        s.kind,
+        -2
+      ));
+      return;
+    }
+    const i = (barIdx += 1);
     // Retention. Only meaningful between two steps sharing a unit — across the
     // drivers -> challans seam the ratio would divide challans by drivers, so it is
     // suppressed and the unit change is stated instead. A step carrying `compareRank` is a
     // share of THAT step rather than the preceding one (sibling outcomes of one parent), and
     // the denominator is named so the percentage cannot be misread.
-    const base = s.compareRank
+    let base = s.compareRank
       ? bars.find((b) => Number(b.rank) === Number(s.compareRank)) || prevBar
       : prevBar;
+    // Dark-baseline fallback. A newly instrumented step reads 0 until the app build carrying it
+    // reaches drivers, and dividing by that 0 would blank out the percentage of every step
+    // BELOW it too — a live step reporting nothing because a dark one sits above it. So when
+    // the chosen baseline has not fired at all, walk up to the nearest bar in the SAME unit
+    // that has, and name it. Same-unit only, so this never steps over a unit seam. As the new
+    // events start landing the fallback stops firing on its own.
+    if (base && !base.month) {
+      const lit = bars.filter((b) => Number(b.rank) < Number(s.rank) &&
+        b.kind === s.kind && Number(b.month) > 0);
+      if (lit.length) base = lit[lit.length - 1];
+    }
     let retention = null;
     let retentionNote = "entry — 100%";
     if (base) {
@@ -2908,28 +3001,19 @@ function funnelSection(metrics, color, opts) {
     // or ended in the leak row — both are accounted for by the two callouts below.
     // A step with an explicit `compareRank` is measured against its parent, so the loss is
     // relative to that parent too — never to whichever sibling happens to sit above it.
-    const lost = base && base.kind === s.kind && s.kind === "drivers"
+    // `noDropoff` suppresses it entirely for a CONDITIONAL screen — one only some drivers are
+    // ever shown — where the gap below the step is not a loss at all.
+    // A step still reading 0 is also skipped: while a new screen is rolling out that would
+    // print "everyone left here", which is an instrumentation gap, not a drop-off. The bar,
+    // the 0% retention line and the table row already say the step is empty.
+    const lost = base && !s.noDropoff && s.month > 0 && base.kind === s.kind && s.kind === "drivers"
       ? base.month - s.month : 0;
     if (lost > 0) {
-      rows.push({
-        columns: [
-          { width: LABEL_W, text: "" },
-          {
-            width: "auto",
-            table: {
-              widths: ["auto"],
-              body: [[{
-                text: `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
-                fontSize: 7.5, color: "#b91c1c", bold: true,
-                margin: [8, 4, 8, 4], fillColor: "#fee2e2",
-              }]],
-            },
-            layout: "noBorders",
-          },
-        ],
-        columnGap: 8,
-        margin: [0, -2, 0, 8],
-      });
+      rows.push(calloutRow(
+        `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
+        "leak",
+        -2
+      ));
     }
 
     prevBar = s;
@@ -2938,62 +3022,31 @@ function funnelSection(metrics, color, opts) {
   // Still-in-flight callout. The payment stages are cumulative reached-counts, so the current
   // occupancy of each stage is the difference between consecutive ones — that is where the
   // challans missing from "Completed" actually are, and it is not a loss.
+  // The relevant leak is the one BELOW the last challans bar — the challan funnel also carries
+  // driver-unit leaks (the app error window) higher up, and those must not enter this sum.
   const challanBars = bars.filter((s) => s.kind === "challans");
-  if (challanBars.length >= 3 && leak) {
+  const payLeak = challanBars.length
+    ? steps.find((s) => s.kind === "leak" &&
+        Number(s.rank) > Number(challanBars[challanBars.length - 1].rank))
+    : null;
+  if (challanBars.length >= 3 && payLeak) {
     const [initiated, pending, processing] = challanBars;
     const completed = challanBars[challanBars.length - 1];
     const awaiting = pending.month - processing.month;
-    const inProcessing = processing.month - completed.month - leak.month;
-    const inFlight = initiated.month - completed.month - leak.month;
+    const inProcessing = processing.month - completed.month - payLeak.month;
+    const inFlight = initiated.month - completed.month - payLeak.month;
     if (inFlight > 0) {
-      rows.push({
-        columns: [
-          { width: LABEL_W, text: "" },
-          {
-            width: "auto",
-            table: {
-              widths: ["auto"],
-              body: [[{
-                text: `Still in progress — ${num(inFlight)} challans ` +
-                  `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
-                  `${num(Math.max(inProcessing, 0))} processing)`,
-                fontSize: 7.5, color: "#92400e", bold: true,
-                margin: [8, 4, 8, 4], fillColor: "#fef3c7",
-              }]],
-            },
-            layout: "noBorders",
-          },
-        ],
-        columnGap: 8,
-        margin: [0, -2, 0, 6],
-      });
+      rows.push(calloutRow(
+        `Still in progress — ${num(inFlight)} challans ` +
+          `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
+          `${num(Math.max(inProcessing, 0))} processing)`,
+        "exit",
+        -2
+      ));
     }
   }
 
-  // Terminal outcome — a red callout carrying its own count, not a funnel bar.
-  if (leak) {
-    rows.push({
-      columns: [
-        { width: LABEL_W, text: "" },
-        {
-          width: "auto",
-          table: {
-            widths: ["auto"],
-            body: [[{
-              text: `${leak.label}: ${num(leak.month)}  ·  ${leak.note || ""}`,
-              fontSize: 7.5, color: "#b91c1c", bold: true,
-              margin: [8, 4, 8, 4], fillColor: "#fee2e2",
-            }]],
-          },
-          layout: "noBorders",
-        },
-      ],
-      columnGap: 8,
-      margin: [0, 0, 0, 6],
-    });
-  }
-
-  // Three-window counts for every step, including the leak.
+  // Three-window counts for every step, including the callouts.
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
   const tableBody = [[
@@ -3003,14 +3056,18 @@ function funnelSection(metrics, color, opts) {
     { text: "THIS WEEK", ...headerStyle, alignment: "right" },
     { text: "THIS MONTH", ...headerStyle, alignment: "right" },
   ]];
-  // A leak row has no unit word of its own — it is counted in whatever the last bar above it
-  // is counted in (sub-challans for the challan funnel, drivers for the tax funnels).
-  const leakUnit = bars.length ? bars[bars.length - 1].kind : "";
+  // A leak / exit row has no unit word of its own — it is counted in whatever the last bar
+  // ABOVE IT is counted in (sub-challans below the challan payment seam, drivers elsewhere).
+  const unitAtRank = (rank) => {
+    let u = "";
+    bars.forEach((b) => { if (Number(b.rank) < Number(rank)) u = b.kind; });
+    return u;
+  };
   steps.forEach((s) => {
     tableBody.push([
       { text: s.label, ...cellStyle },
       {
-        text: s.kind === "leak" ? leakUnit : s.kind,
+        text: isCallout(s) ? unitAtRank(s.rank) : s.kind,
         ...cellStyle, fontSize: 8, color: MUTED,
       },
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },

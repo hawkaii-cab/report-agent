@@ -9,6 +9,8 @@
 //   3 Request created           businessDataset.SuvidhaStateTax, COUNT(DISTINCT driverId)
 //   4 Request completed         ... AND completedAt IS NOT NULL
 //   + Cancelled / refunded      leak row: 'state_tax_cancel_confirmed' OR 'state_tax_refund_confirmed'
+//   + Tapped Rahi Support       exit row: 'state_tax_rahi_support'
+//   + Support request generated exit row: 'state_tax_support_request_generated'
 //
 // Step 2 merges the UPI and wallet taps because they are the same decision point — the app
 // fires one or the other at the same call site. The split is reported in the caption.
@@ -59,12 +61,34 @@ const REQUEST_STEPS = [
   },
 ];
 
-// Terminal outcome — drawn as a red callout, not a funnel bar.
-const LEAK_STEP = {
-  screens: ['state_tax_cancel_confirmed', 'state_tax_refund_confirmed'],
-  label: 'Cancelled / refunded',
-  note: 'confirmed a cancel or refund dialog in the app',
-};
+// Rows that are NOT stages of the journey, drawn as callouts under the funnel rather than bars.
+//   'leak' — a red failure row
+//   'exit' — an amber diversion out of the flow
+// Support can be reached from anywhere in the flow, so the two support rows are not slotted
+// between stages; they hang at the bottom with the cancel/refund leak.
+//
+// ⚠ state_tax_rahi_support and state_tax_support_request_generated went live 2026-08-11 and had
+// fired ZERO events before that date — they read 0 until the new build reaches drivers.
+const TAIL_STEPS = [
+  {
+    screens: ['state_tax_cancel_confirmed', 'state_tax_refund_confirmed'],
+    label: 'Cancelled / refunded',
+    note: 'confirmed a cancel or refund dialog in the app',
+    kind: 'leak',
+  },
+  {
+    screens: ['state_tax_rahi_support'],
+    label: 'Tapped Rahi Support',
+    note: 'left the flow to reach Rahi support',
+    kind: 'exit',
+  },
+  {
+    screens: ['state_tax_support_request_generated'],
+    label: 'Support request generated',
+    note: 'a support ticket was raised out of the state tax flow',
+    kind: 'exit',
+  },
+];
 
 const REQ_TABLE = '`bwi-cabswalle.businessDataset.SuvidhaStateTax`';
 
@@ -122,8 +146,8 @@ async function build(reportDate) {
     mStart: monthStart(reportDate),
   };
 
-  // App steps and the leak row come from the same table, so they are fetched together.
-  const allScreenSteps = [...APP_STEPS, LEAK_STEP];
+  // App steps and the tail callouts come from the same table, so they are fetched together.
+  const allScreenSteps = [...APP_STEPS, ...TAIL_STEPS];
   let appRows = [];
   try {
     appRows = await query(appQuery(allScreenSteps), params);
@@ -145,7 +169,8 @@ async function build(reportDate) {
   // One continuous ranked list. Every step is emitted even at zero, so the funnel keeps its
   // shape on a quiet day.
   //   priorValue  — position in the funnel, 1..n
-  //   unit        — row kind AND unit word: 'drivers' (a bar) or 'leak' (red callout, no bar)
+  //   unit        — row kind AND unit word: 'drivers' (a bar), 'leak' (red failure callout) or
+  //                 'exit' (amber diversion callout)
   //   insightText — the caption printed under the step label
   const metrics = [];
   let rank = 0;
@@ -181,7 +206,7 @@ async function build(reportDate) {
     });
   });
 
-  push(LEAK_STEP, 'leak', screenVals(LEAK_STEP));
+  TAIL_STEPS.forEach((step) => push(step, step.kind, screenVals(step)));
 
   return { metrics, series: [] };
 }

@@ -17,10 +17,18 @@
 // The two never-seen names are still listed in the steps below, so the funnel starts working on
 // its own the day they begin landing.
 //
-// The module has TWO different journeys — a driver looking for a room (calls an owner) and an
-// owner listing one (submits a listing, then pays). Rank 2 unions them into "did anything at
-// all", which keeps the funnel monotonic and honest; ranks 3-4 then follow the listing/supply
-// side only, because that is the side with a payment step.
+// The module has TWO different journeys — a driver looking for a room (DEMAND: browses, books)
+// and an owner listing one (SUPPLY: submits a listing, then pays). The funnel walks the demand
+// side first (ranks 2-5, the new `cabswale_stay_*` events) and then the supply side (ranks 6-10,
+// the old `home_stays_*` events). Rank 6 unions both sides into "did anything at all", which is
+// what keeps the funnel monotonic; ranks 7-10 then follow the listing/supply side only, because
+// that is the side with a payment step.
+//
+// ⚠ THE FIVE `cabswale_stay_*` SCREENS WENT LIVE 2026-08-11 and had fired ZERO events before
+// that date. They are the module's real booking funnel — entry, details, map, book, confirm —
+// and they read 0 until the new build reaches drivers. Entry (rank 1) is the UNION of the old
+// `homeStays` screen and the new `cabswale_stay_home`, so the top of the funnel stays continuous
+// across the instrumentation change instead of collapsing to zero and then jumping back.
 const { query, weekStartMonday, monthStart } = require('./lib');
 
 const REPORT_NAME = 'stay_funnel';
@@ -30,17 +38,43 @@ const REPORT_NAME = 'stay_funnel';
 // step counts ONCE.
 // `compareTo` names the rank a step is a share OF (default: the step above). Wallet and UPI are
 // two SIBLING outcomes of "payment method tapped", not stages after it, so both are measured
-// against that total instead of one being divided by the other.
+// against that total instead of one being divided by the other. Viewing on a map is likewise a
+// sibling of tapping Book Now — both come off the details screen — and it is optional, so it
+// also carries `noDropoff`: skipping the map is not a loss.
 const APP_STEPS = [
   {
-    screens: ['homeStays'],
+    screens: ['homeStays', 'cabswale_stay_home'],
     label: 'Cabswale Stay opened',
-    note: 'entry point — opened the home stays module',
+    note: 'entry point — opened the stays module from home',
+  },
+  {
+    screens: ['cabswale_stay_view_details'],
+    label: 'Stay details viewed',
+    note: 'demand side — tapped View to see where the stay actually is',
+  },
+  {
+    screens: ['cabswale_stay_view_on_map'],
+    label: 'Viewed the stay on a map',
+    note: 'optional side action off the details screen — not a stage everyone passes',
+    compareTo: 2,
+    noDropoff: true,
+  },
+  {
+    screens: ['cabswale_stay_book_now'],
+    label: 'Book Now tapped',
+    note: 'intent to book — a share of the drivers who opened the details',
+    compareTo: 2,
+  },
+  {
+    screens: ['cabswale_stay_confirm_window'],
+    label: 'Booking confirmed',
+    note: 'reached the booking confirmation window',
   },
   {
     screens: ['home_stays_owner_called', 'home_stays_listing_submitted', 'home_stays_listing_updated'],
     label: 'Called an owner or listed a room',
     note: 'took any action — both sides of the marketplace, deduplicated',
+    compareTo: 1,
   },
   {
     screens: ['home_stays_listing_submitted', 'home_stays_listing_updated'],
@@ -56,13 +90,13 @@ const APP_STEPS = [
     screens: ['home_stays_wallet_payment_tapped'],
     label: 'Paid via wallet',
     note: 'chose wallet as the payment method for the listing',
-    compareTo: 4,
+    compareTo: 8,
   },
   {
     screens: ['home_stays_upi_payment_tapped'],
     label: 'Paid via UPI',
     note: 'chose UPI as the payment method for the listing',
-    compareTo: 4,
+    compareTo: 8,
   },
 ];
 
@@ -113,7 +147,8 @@ async function build(reportDate) {
   //   priorValue  — position in the funnel, 1..n
   //   unit        — row kind AND unit word; 'drivers' throughout (no unit seam here)
   //   insightText — the caption printed under the step label
-  // A `compare_rank` row is emitted only for steps whose denominator is not the step above.
+  // A `compare_rank` row is emitted only for steps whose denominator is not the step above, and
+  // a `no_dropoff` row only where calling the gap below a step a drop-off would be wrong.
   const metrics = [];
   let rank = 0;
   APP_STEPS.forEach((step) => {
@@ -135,6 +170,7 @@ async function build(reportDate) {
     row('this_week_drivers', v.drivers_week);
     row('this_month_drivers', v.drivers_month);
     if (step.compareTo) row('compare_rank', step.compareTo);
+    if (step.noDropoff) row('no_dropoff', 1);
   });
 
   return { metrics, series: [] };
