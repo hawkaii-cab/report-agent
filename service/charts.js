@@ -549,11 +549,14 @@ function recoveryFlowChart(stages, opts = {}) {
   // stack always fills the wasted band exactly — no ragged white space when the panel is
   // still small. "Never listed" is the share that was wasted but never entered the panel. ---
   const neverListed = Math.max(0, wasted - converted);
+  // `den`/`denLabel` are the share each outcome is quoted against — the three panel outcomes
+  // against the panel, "never listed" against everything wasted. Carried on the band so a
+  // callout can print the same share the captions do.
   const outcomes = [
-    { v: sold, color: soldColor, label: 'Sold', onDark: true },
-    { v: expired, color: expiredColor, label: 'Expired unsold', onDark: true },
-    { v: stillOpen, color: openColor, label: 'Still open', onDark: false },
-    { v: neverListed, color: leakColor, label: 'Never listed', onDark: false },
+    { v: sold, color: soldColor, label: 'Sold', onDark: true, den: converted, denLabel: 'of panel' },
+    { v: expired, color: expiredColor, label: 'Expired unsold', onDark: true, den: converted, denLabel: 'of panel' },
+    { v: stillOpen, color: openColor, label: 'Still open', onDark: false, den: converted, denLabel: 'of panel' },
+    { v: neverListed, color: leakColor, label: 'Never listed', onDark: false, den: wasted, denLabel: 'of wasted' },
   ].filter((o) => o.v > 0);
 
   const SPLIT_GAP = 2;                                     // hairline between outcome bands
@@ -592,6 +595,32 @@ function recoveryFlowChart(stages, opts = {}) {
       { size: 8, bold: true, fill: o.onDark ? '#FFFFFF' : ink }));
   });
 
+  // --- callouts for the hairline bands ---
+  // A stage of a dozen leads out of thousands is floored to a 2.6pt band: it is visible, but it
+  // cannot hold its own label, and a caption parked at the foot of the chart names a line the
+  // eye can't connect it to (that was the old EXPIRED UNSOLD caption — it sat under "Never
+  // listed", four bands away from the coral hairline it described). Each unlabelled band now
+  // prints its label in its own colour inside the free right-hand space of the roomiest band
+  // below it, with a leader line running back up to the hairline it names.
+  // `Sold` is exempt: its caption already sits in the white channel immediately above the
+  // stack, touching its own band.
+  const calloutFor = {};   // label -> true, so the fallback captions know what was drawn
+  placed.forEach((o, i) => {
+    if (o.h >= 11 || o.label === 'Sold') return;
+    // roomiest band below — the leader may cross the bands in between, which is what makes it
+    // readable as a pointer rather than as another band's label.
+    const host = placed.slice(i + 1).filter((b) => b.h >= 16).sort((a, b) => b.h - a.h)[0];
+    if (!host) return;
+    const hostY = host.y + 11 + Object.keys(calloutFor).length * 11; // stack multiple callouts
+    if (hostY > host.y + host.h - 4) return;
+    const lx = width - 6;
+    out.push(`<path d="M${lx},${(o.y + o.h / 2).toFixed(2)} L${lx},${(hostY - 2.5).toFixed(2)} ` +
+      `L${lx - 4},${(hostY - 2.5).toFixed(2)}" stroke="${o.color}" stroke-width="0.9" fill="none"/>`);
+    out.push(txt(lx - 7, hostY, `${o.label.toUpperCase()} · ${fmt(o.v)} · ${pct(o.v, o.den)} ${o.denLabel}`,
+      { bold: true, spacing: 0.5, anchor: 'end', fill: o.color }));
+    calloutFor[o.label] = true;
+  });
+
   // --- captions. The top row frames the source and the called branch; the sold caption sits
   // in the white channel just above the split; the handoff sits under the taper. ---
   out.push(txt(0, 10, `TRIPS CREATED · ${fmt(created)}`, { bold: true, spacing: 0.5 }));
@@ -605,9 +634,14 @@ function recoveryFlowChart(stages, opts = {}) {
   out.push(txt(xTaper + (xSplit - xTaper) / 2, row1,
     `WASTED INTO LEAD PANEL · ${fmt(converted)} · ${pct(converted, wasted)} of wasted`,
     { bold: true, spacing: 0.5, anchor: 'middle' }));
-  if (expired > 0) {
-    out.push(txt(width, row1, `EXPIRED UNSOLD · ${fmt(expired)} · ${pct(expired, converted)} of panel`,
-      { bold: true, spacing: 0.5, anchor: 'end', fill: expiredColor }));
+  // Fallback only: when the expired band is tall enough to carry its own in-band label, or
+  // when no band below had room for a callout, the count still has to appear somewhere.
+  if (expired > 0 && !calloutFor['Expired unsold']) {
+    const expiredBand = placed.find((o) => o.label === 'Expired unsold');
+    if (!(expiredBand && expiredBand.h >= 11)) {
+      out.push(txt(width, row1, `EXPIRED UNSOLD · ${fmt(expired)} · ${pct(expired, converted)} of panel`,
+        { bold: true, spacing: 0.5, anchor: 'end', fill: expiredColor }));
+    }
   }
 
   // --- legend: 3 x 2, one entry per band the eye has to tell apart ---

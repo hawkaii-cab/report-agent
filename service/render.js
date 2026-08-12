@@ -3226,8 +3226,9 @@ const LEAD_FLOW_COPY = {
     "is the table's Still sellable row. Priced & listed and Not yet priced are a separate cut " +
     "of those same leads (do they carry a price yet), not another outcome. Any band is at least " +
     "2.6pt wide so a stage of a handful of trips stays visible next to one of thousands: read " +
-    "the printed counts, not the pixel widths. The lead panel opened on 2026-08-05; earlier " +
-    "days are legitimately all zero.",
+    "the printed counts, not the pixel widths. A band too thin to hold its own label is named " +
+    "by a leader line in its own colour, pointing from the label back to the band it counts. " +
+    "The lead panel opened on 2026-08-05; earlier days are legitimately all zero.",
 };
 
 // Group the section's 'flow' rows — metricKey `flow_<stage>_<prev|week|month>`, with the
