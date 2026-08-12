@@ -19,6 +19,14 @@
 | **Test drivers** | Wallet-based numbers exclude drivers in `businessDataset.TestingDriverId`. Payments-based and request-table numbers do **not**. |
 | **Rank in priorValue** | In the agents / border-tax / challan / club sections, the stored `priorValue` is a **display rank**, not a prior-day value — those sections show no % change. |
 
+⚠ **`businessDataset.Suvidha*` carries only the COMPLETED requests — it has no failure side.** Verified 2026-08-12 for border tax: all 42,117 `SuvidhaBorderTax` rows join to `production.borderTaxRequests` by `id = docId`, and 15,181 of the 15,186 rows in the last three months carry production `status = 'completed'`. The full request lifecycle — `completed` / `cancelled` / `refunded` / `expired` / `pending` / `paymentInitiated` — lives **only** in `production.borderTaxRequests` (sibling tables: `stateTaxRequests`, `allIndiaTaxRequests`), together with `cancelledDetailsCancelReason` and `cancelledDetailsCancelledByName`.
+
+Consequences, and they are large:
+- **Revenue is right, the rate is not.** Revenue must stay on the completed rows (nothing is earned otherwise), but any *completion rate* computed from `businessDataset` is completed ÷ completed ≈ 100% by construction. Border tax reads **97% there and 55% against all created requests** (12 Jul – 11 Aug 2026: 12,251 created, 6,752 completed, 2,220 cancelled, 3,240 refunded).
+- **Dedup before counting production.** `production.borderTaxRequests` is a curated one-row-per-request table (80,374 rows / 80,372 docIds — still take `ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) = 1`). `production.borderTaxRequestsRaw` is the append-only change log at ~3 rows per request; counting it directly trebles everything.
+- **Reasons live on `refunded`, not `cancelled`.** 99.6% of `status = 'cancelled'` rows have a blank reason; the refunded rows carry the free text — and it is free text (`server error` / `Server Error` / `Server Issue` / `site not working` are one cause), so it must be folded into canonical buckets before it means anything.
+- No report section reads the production tables today. `out/bordertax-performance-2026-08-11.csv` was the first cut of the full picture.
+
 ---
 
 ## 1. Suvidha Revenue & Collection (`reports/suvidha.js` → report `suvidha`)
