@@ -2174,45 +2174,63 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // several groups.
   if (CFG.compactKpiPages) {
     const horizons = [
-      { label: "PREV DAY", sub: prettyDate(reportDate), card: (d, accent) => ({ ...resolveKpi(d), accent }) },
+      {
+        key: "Prev Day", band: "PREVIOUS DAY", sub: prettyDate(reportDate),
+        card: (d, accent) => ({ ...resolveKpi(d), accent }),
+      },
     ];
-    if (CFG.includeMonthPage) horizons.push({ label: "MONTH-TO-DATE", sub: monthName, card: monthCard });
-    if (CFG.includeYearPage) horizons.push({ label: "YEAR-TO-DATE", sub: fyLabel, card: yearCard });
+    if (CFG.includeMonthPage) {
+      horizons.push({ key: "Month", band: "THIS MONTH · MONTH-TO-DATE", sub: monthName, card: monthCard });
+    }
+    if (CFG.includeYearPage) {
+      horizons.push({ key: "Year", band: "THIS FINANCIAL YEAR · YEAR-TO-DATE", sub: fyLabel, card: yearCard });
+    }
 
-    // Band label: a hairline rule with the horizon and its period, so three identical card
-    // rows can never be mistaken for one another.
+    // Band headline: a full-width filled bar (same device as a section band) naming the
+    // horizon and its period. It has to be *loud* — a hairline label was read as decoration
+    // and all three card rows were taken for the prev-day one, which is the worst possible
+    // misreading on a page where the same four cards repeat three times.
     const bandLabel = (h, accent) => ({
-      stack: [
-        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.7, lineColor: accent }] },
-        {
-          columns: [
-            { width: "auto", text: h.label, fontSize: 8, bold: true, color: accent, characterSpacing: 0.8 },
-            { width: "*", text: h.sub, fontSize: 8, color: MUTED, alignment: "right" },
-          ],
-          margin: [0, 3, 0, 4],
-        },
-      ],
-      margin: [0, 4, 0, 0],
+      table: {
+        widths: ["*"],
+        body: [[
+          {
+            columns: [
+              { width: "*", text: h.band, fontSize: 10, bold: true, color: "#FFFFFF", characterSpacing: 0.8 },
+              { width: "auto", text: h.sub, fontSize: 9, color: "#FFFFFF", alignment: "right" },
+            ],
+            fillColor: accent,
+            margin: [9, 5, 9, 5],
+          },
+        ]],
+      },
+      layout: "noBorders",
+      margin: [0, 6, 0, 6],
     });
 
     // Title names the horizons rather than repeating the kicker — this one page is what the
-    // three "Prev Day Metrics" / "Month-to-Date" / "Year-to-Date" pages used to be.
-    const horizonTitle = horizons.map((h) => (
-      { "PREV DAY": "Prev Day", "MONTH-TO-DATE": "Month", "YEAR-TO-DATE": "Year" }[h.label]
-    )).join(" · ");
-    content.push(...pageHeading("KEY METRICS", horizonTitle, prettyDate(reportDate), "pb-key-metrics"), gstNote);
+    // three "Prev Day Metrics" / "Month-to-Date" / "Year-to-Date" pages used to be. The
+    // subtitle says "as of" for the same reason the bands shout: a bare date under a title
+    // reads as "everything below is that day".
+    const horizonTitle = horizons.map((h) => h.key).join(" · ");
+    content.push(
+      ...pageHeading("KEY METRICS", horizonTitle, `as of ${prettyDate(reportDate)}`, "pb-key-metrics"),
+      gstNote,
+    );
     for (const group of activeKpiGroups) {
       const extras = (CFG.extraKpiItems || {})[group.title] || [];
       const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
-      content.push({
-        unbreakable: true,
-        stack: [
-          groupHeading(group),
-          ...horizons.flatMap((h) => [
+      // One unbreakable block per horizon (not one per group) so a band headline can never
+      // be orphaned from the card row it names — the group heading rides with the first.
+      horizons.forEach((h, i) => {
+        content.push({
+          unbreakable: true,
+          stack: [
+            ...(i === 0 ? [groupHeading(group)] : []),
             bandLabel(h, group.color),
             kpiGrid(items.map((d) => h.card(d, group.color))),
-          ]),
-        ],
+          ],
+        });
       });
     }
   } else {
