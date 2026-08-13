@@ -236,7 +236,40 @@ Source: `businessDataset.SuvidhaBorderTax` (holds only completed requests) + `bu
 
 ---
 
+## 7a. Challanwala (`reports/challanwala.js` → report `challanwala`)
+
+Added **2026-08-13**. Answers one question: of the challans drivers hand us, which side actually finishes the job — Cabswale in-house, or the Challanwala partner? Both parties are reported on **identical stages** so they compare directly, and the partner's own approval pipeline is broken out so a rejection can be attributed rather than just counted.
+
+View **`reporting.v_challanwala_daily`** ← `businessDataset.SubChallanRequests`, one row per (IST `createdAt` day × settlement party). Every column is a `COUNTIF` or `SUM`, so the module rolls day/week/month by summing rows — each sub-challan has exactly one created day and one party, so summing never double-counts.
+
+⚠ **TESTING DRIVERS ARE EXCLUDED** (`businessDataset.TestingDriverId`, 30 ids) — and here it changes the story, not just the totals. Of 213 raw rows **31 are test traffic**, and **all six `cancelled` rows and all six `pending` rows are test-only**. Reporting the raw table invents a cancellation problem that does not exist: in live data **nothing has ever been cancelled**, failures surface as `refunded`. Two further rows carry a NULL partner (one is literally `id = 'test123'`) and drop out with them — `partnerDetails_id NOT IN (...)` is NULL-rejecting, which is the behaviour we want. **§7's `v_challan_requests_daily` does NOT yet apply this filter**, so its counts still include test traffic.
+
+**Grain.** One row = one SUB-challan. A driver's request can carry several: 180 sub-challans / 102 requests / 92 drivers over 2026-07-15 → 2026-08-12 (1.76 per request).
+
+**Sections** (each metric × prev day / week-to-date / month-to-date, suffix `_prev` / `_week` / `_month`):
+
+| Section | Contents |
+|---|---|
+| `headline` | handled · completed · refunded · processing · pending · cancelled · completion rate · avg hours to settle |
+| `party` | the same stages + rate + turnaround, for `cabswale` and `challanwala` separately |
+| `pipeline` | Challanwala's own states: APPROVAL_APPROVED, COMPLETED, ASSIGNED_TO_CHALLANTEAM, START_WORKING_ON_CHALLAN, PENDING, ADMIN_REJECTED, CHALLANTEAM_REJECTED |
+| `ai_agent` | agent completed / failed / cancelled — **cabswale side only**, no partner row has ever carried an agent status |
+| `routing` | challan type × party |
+| `money` | face value · charged · reduction · collected · Cabswale SC · Challanwala SC · GST · gateway · refund exposure |
+
+**`challanWalaStatus` is an EMPTY STRING, not NULL, on cabswale rows** — it is the partner's field and is only meaningful where `settlement_by = 'challanwala'`. Its two rejection states map **exactly** onto the refunds: `ADMIN_REJECTED` + `CHALLANTEAM_REJECTED` = the refunded count, every time.
+
+⚠ **Two different amounts, and they do not always agree.** `challanAmount` is the challan's **face** value; `amountBreakdown_amount` is what the driver was **charged**. They match on 119 of the 131 completed live sub-challans — and on **every single** challanwala/Online row — but on **12 rows** (9 Virtual court, 3 Physical court, all cabswale-settled) the charge is far below face, **₹45,100** lower in total. That is either a genuine court reduction or a data problem. Both figures are carried and the gap is reported as its own metric (`completed_reduction`, `completed_reduced_n`); **do not book it as revenue or as a driver saving until it is confirmed with ops.** With this split the money reconciles on both sides: charged + Cabswale SC + Challanwala SC + GST + gateway = collected.
+
+**Turnaround** is stored as `completed_hours_sum` + `completed_hours_n`, never as a pre-computed average, so the module can average correctly over any date range.
+
+**Findings on the first run** (live, 2026-07-15 → 2026-08-12): Cabswale settled 110 sub-challans at a **90% completion rate** and a 20 h median; Challanwala handled 70 at **46%**, with 36% still processing and a 28 h median. Routing is near-total: **every Online challan goes to the partner, and 105 of 117 Virtual court challans stay in-house.** Cabswale's service charge is earned on **both** sides (₹15,400 in-house + ₹5,700 on partner-settled).
+
+---
+
 ## 7. Challan Analytics (`reports/challan-analytics.js` → report `challan_analytics`)
+
+⚠ **This section does NOT exclude testing drivers** — see §7a. Its counts include the 31 test rows, which is where all six `cancelled` and all six `pending` sub-challans come from.
 
 ### 7.1 The view: `reporting.v_challan_requests_daily`
 
