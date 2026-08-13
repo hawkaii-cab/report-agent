@@ -46,45 +46,90 @@ const KNOWN = "'completed', 'cancelled', 'refunded', 'expired', 'pending', 'amou
 const OTHER_WHERE =
   `ns NOT IN (${KNOWN}) AND ns NOT LIKE 'amountadded%' AND ns NOT LIKE 'paymentinitiated%'`;
 
+// The stage CATALOGUE. Each service picks an ordered subset (see STAGE_ORDERS) — the two tax
+// services do not share a status vocabulary, so forcing them onto one list either hides a
+// service's biggest bucket or fills the other's funnel with permanent zeroes.
+//
 // unit 'requests' = a funnel bar; unit 'leak' = a red callout hanging off the bar above (used for
-// the cancelled/refunded split, which must NOT be bars — they would double-count the failures).
-const STAGES = [
-  { key: 'created', label: 'Request created', unit: 'requests', where: 'TRUE', top: true },
-  { key: 'completed', label: 'Completed', unit: 'requests', where: "ns = 'completed'",
-    note: 'the service was delivered — the only outcome that earns revenue' },
-  { key: 'failed', label: 'Cancelled + refunded', unit: 'requests',
-    where: "ns IN ('cancelled', 'refunded')",
-    note: 'one outcome, two labels — a cancelled request is refunded automatically' },
-  { key: 'cancelled', label: 'of which cancelled', unit: 'leak', where: "ns = 'cancelled'",
-    note: 'status cancelled — carries almost none of the cancellation detail' },
-  { key: 'refunded', label: 'of which refunded', unit: 'leak', where: "ns = 'refunded'",
-    note: 'status refunded — where the cancel timestamp and reason actually sit' },
-  { key: 'expired', label: 'Expired', unit: 'requests', where: "ns = 'expired'",
-    note: 'the request lapsed before anyone finished it' },
-  { key: 'pending', label: 'Pending', unit: 'requests', where: "ns = 'pending'",
-    note: 'accepted and waiting on us to fulfil it' },
-  { key: 'amountAdded', label: 'Amount added — awaiting fulfilment', unit: 'requests',
-    where: "ns LIKE 'amountadded%'",
-    note: 'money received; the tax/challan still has to be filed' },
-  { key: 'paymentInitiated', label: 'Payment initiated — money not received', unit: 'requests',
-    where: "ns LIKE 'paymentinitiated%'",
-    note: 'the driver started paying and it never landed (includes paymentInitiatedExtra)' },
-  { key: 'amountMissing', label: 'Amount missing', unit: 'requests', where: "ns = 'amountmissing'",
-    note: 'the amount could not be determined' },
+// the cancelled/refunded/expired split, which must NOT be bars — they would double-count the
+// failures against the combined stage they belong to).
+//
+// Ladder order, confirmed with the business 2026-08-13:
+//   created → [early failures: amount missing, request failed] → amount added (money in)
+//           → pending (being worked) → completed → cancelled + refunded + expired
+const STAGE = {
+  created: { label: 'Request created', unit: 'requests', where: 'TRUE', top: true },
+
+  amountMissing: {
+    label: 'Amount missing', unit: 'requests', where: "ns = 'amountmissing'",
+    note: 'the amount could not be determined — fails before any money moves',
+  },
   // NOT "Payment failed" — the border tax app funnel already has a leak step by that exact name,
   // and funnelSection groups steps by metricLabel, so a duplicate label silently merges the two
   // into one row and drops a rank.
-  { key: 'failedPay', label: 'Request failed', unit: 'requests', where: "ns = 'failed'",
-    note: 'the request itself errored out' },
-  { key: 'other', label: 'Other / unrecognised status', unit: 'requests', where: OTHER_WHERE,
-    note: 'any status this report does not yet name — kept so the stages always reconcile' },
-];
+  failedPay: {
+    label: 'Request failed', unit: 'requests', where: "ns = 'failed'",
+    note: 'the request itself errored out at the payment step',
+  },
+  amountAdded: {
+    label: 'Amount added — awaiting fulfilment', unit: 'requests', where: "ns LIKE 'amountadded%'",
+    note: 'money received; the tax still has to be filed',
+  },
+  pending: {
+    label: 'Pending', unit: 'requests', where: "ns = 'pending'",
+    note: 'accepted and being worked, no outcome yet',
+  },
+  paymentInitiated: {
+    label: 'Payment initiated — money not received', unit: 'requests',
+    where: "ns LIKE 'paymentinitiated%'",
+    note: 'the driver started paying and it never landed (includes paymentInitiatedExtra)',
+  },
+  completed: {
+    label: 'Completed', unit: 'requests', where: "ns = 'completed'",
+    note: 'the service was delivered — the only outcome that earns revenue',
+  },
+  // Cancelled, refunded and expired are ONE outcome per the business: whichever label the row
+  // carries, the driver did not get the service and the money went back.
+  failed: {
+    label: 'Cancelled + refunded + expired', unit: 'requests',
+    where: "ns IN ('cancelled', 'refunded', 'expired')",
+    note: 'one outcome under three labels — the driver did not get the service',
+  },
+  cancelled: { label: 'of which cancelled', unit: 'leak', where: "ns = 'cancelled'",
+    note: 'carries almost none of the cancellation detail' },
+  refunded: { label: 'of which refunded', unit: 'leak', where: "ns = 'refunded'",
+    note: 'where the cancel timestamp and reason actually sit' },
+  expired: { label: 'of which expired', unit: 'leak', where: "ns = 'expired'",
+    note: 'lapsed before anyone finished it' },
+
+  other: {
+    label: 'Other / unrecognised status', unit: 'requests', where: OTHER_WHERE,
+    note: 'any status this report does not yet name — kept so the stages reconcile',
+  },
+};
+
+// Per-service stage order.
+//
+// ⚠ BORDER TAX IS DELIBERATELY NOT EXHAUSTIVE. `paymentInitiated` and `other` are dropped at the
+// business's request, so its outcome stages do NOT add back to Request created — the residual was
+// 1 request in August 2026 (a lone paymentInitiated row). State tax keeps both, because there
+// `paymentInitiated*` is 434 requests — 36% of everything it raises and its single largest
+// bucket — and dropping it would delete the service's main finding.
+const STAGE_ORDERS = {
+  borderTax: ['created', 'amountMissing', 'failedPay', 'amountAdded', 'pending',
+    'completed', 'failed', 'cancelled', 'refunded', 'expired'],
+  stateTax: ['created', 'amountMissing', 'failedPay', 'amountAdded', 'pending',
+    'paymentInitiated', 'completed', 'failed', 'cancelled', 'refunded', 'expired', 'other'],
+};
+
+const stagesFor = (order) => (STAGE_ORDERS[order] || STAGE_ORDERS.stateTax)
+  .map((key) => ({ key, ...STAGE[key] }));
 
 // One scalar row: every stage × window, in deduped requests by IST creation day. The `created`
 // stage also carries DISTINCT DRIVERS, which is what makes the drivers -> requests seam legible.
-function lifecycleQuery(table, driverCol) {
+function lifecycleQuery(table, driverCol, stages) {
   const parts = [];
-  STAGES.forEach(({ key, where }) => {
+  stages.forEach(({ key, where }) => {
     parts.push(
       `COUNTIF(d = @reportDate AND (${where}))                   AS ${key}_prev`,
       `COUNTIF(d BETWEEN @wStart AND @reportDate AND (${where})) AS ${key}_week`,
@@ -121,10 +166,12 @@ const num = (n) => Number(n || 0).toLocaleString('en-IN');
 //   insightText — the caption under the label
 // Returns [] on failure so a production-table problem degrades this tail only and never takes
 // the app-screen funnel above it down.
-async function buildLifecycle(reportName, table, params, rankOffset, driverCol = 'partnerDetailsId') {
+async function buildLifecycle(reportName, table, params, rankOffset, order,
+  driverCol = 'partnerDetailsId') {
+  const stages = stagesFor(order);
   let row = {};
   try {
-    const rows = await query(lifecycleQuery(table, driverCol), params);
+    const rows = await query(lifecycleQuery(table, driverCol, stages), params);
     if (rows && rows.length) row = rows[0];
   } catch (e) {
     console.error(`  ${reportName} — lifecycle query failed (${table}): ${e.message}`);
@@ -142,7 +189,7 @@ async function buildLifecycle(reportName, table, params, rankOffset, driverCol =
     : 'every request actually raised — the real denominator';
 
   const metrics = [];
-  STAGES.forEach((stage, i) => {
+  stages.forEach((stage, i) => {
     const rank = rankOffset + i + 1;
     const add = (metricKey, value) => metrics.push({
       reportName,
@@ -170,4 +217,4 @@ async function buildLifecycle(reportName, table, params, rankOffset, driverCol =
   return metrics;
 }
 
-module.exports = { buildLifecycle, STAGES };
+module.exports = { buildLifecycle, STAGE, STAGE_ORDERS, stagesFor };

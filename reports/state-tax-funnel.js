@@ -172,7 +172,7 @@ async function build(reportDate) {
 
   // The request tail, continuing the same funnel's rank order in REQUESTS. `rank` has already
   // advanced past every screen step, so it is the offset the lifecycle stages continue from.
-  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, rank));
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, rank, 'stateTax'));
 
   return { metrics, series: [] };
 }

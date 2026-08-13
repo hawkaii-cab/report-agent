@@ -253,7 +253,7 @@ async function build(reportDate) {
   });
 
   // The request tail, continuing the same funnel's rank order in REQUESTS.
-  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, STEPS.length));
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, STEPS.length, 'borderTax'));
 
   return { metrics, series: [] };
 }

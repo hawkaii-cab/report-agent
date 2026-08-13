@@ -722,22 +722,28 @@ MTD 2026-08-10 (before the new screens went live): 5,657 → 2,207 (39% of opens
 
 Added **2026-08-13**. Not a separate block: these stages are appended to the **same** `funnel` section, continuing its rank order, so one page carries the end-to-end journey — module opened → paid → request raised → completed / cancelled / expired / pending. Source is **`production.borderTaxRequests`**, the only place the failure side exists.
 
+**Stage order set by the business 2026-08-13**, as a lifecycle ladder: *created → early failures → money in → being worked → completed → failed*.
+
 | Rank | Stage | Unit | Condition on `ns` |
 |---|---|---|---|
 | 15 | Request created | `requests` | `TRUE` — the real denominator |
-| 16 | Completed | `requests` | `ns = 'completed'` |
-| 17 | Cancelled + refunded | `requests` | `ns IN ('cancelled','refunded')` |
-| 18 | of which cancelled | `leak` | `ns = 'cancelled'` |
-| 19 | of which refunded | `leak` | `ns = 'refunded'` |
-| 20 | Expired | `requests` | `ns = 'expired'` |
-| 21 | Pending | `requests` | `ns = 'pending'` |
-| 22 | Amount added — awaiting fulfilment | `requests` | `ns LIKE 'amountadded%'` |
-| 23 | Payment initiated — money not received | `requests` | `ns LIKE 'paymentinitiated%'` |
-| 24 | Amount missing | `requests` | `ns = 'amountmissing'` |
-| 25 | Request failed | `requests` | `ns = 'failed'` |
-| 26 | Other / unrecognised status | `requests` | everything else |
+| 16 | Amount missing | `requests` | `ns = 'amountmissing'` |
+| 17 | Request failed | `requests` | `ns = 'failed'` |
+| 18 | Amount added — awaiting fulfilment | `requests` | `ns LIKE 'amountadded%'` |
+| 19 | Pending | `requests` | `ns = 'pending'` |
+| 20 | Completed | `requests` | `ns = 'completed'` |
+| 21 | **Cancelled + refunded + expired** | `requests` | `ns IN ('cancelled','refunded','expired')` |
+| 22 | of which cancelled | `leak` | `ns = 'cancelled'` |
+| 23 | of which refunded | `leak` | `ns = 'refunded'` |
+| 24 | of which expired | `leak` | `ns = 'expired'` |
 
-`ns` = `IFNULL(LOWER(TRIM(status)), '(none)')`. Ranks 16–17 and 20–26 **partition** rank 15 — a request is in exactly one — so the outcomes always add back to Request created (verified 4,882 = 4,882 and 1,206 = 1,206 on 2026-08-12). Each carries `compare_rank = 15` so its percentage is a share of **created**, never of the row above: they are siblings, not a chain. Ranks 18–19 are `leak` callouts, not bars, so the failures are not double-counted.
+`ns` = `IFNULL(LOWER(TRIM(status)), '(none)')`. Every bar carries `compare_rank = 15`, so its percentage is a share of **created**, never of the row above: the outcomes are siblings, not a chain. Ranks 22–24 are `leak` callouts, not bars, so the failures are not double-counted against the combined stage they belong to.
+
+**Cancelled, refunded and expired are ONE stage** — per the business they are the same outcome under three labels: the driver did not get the service and the money went back. The three sub-counts stay visible beneath it.
+
+⚠ **Border tax is DELIBERATELY NOT EXHAUSTIVE.** `paymentInitiated` and `other` were dropped at the business's request, so its outcome stages do **not** add back to Request created. The residual was **1 request** in August 2026 (a lone `paymentInitiated` row) — if that status starts firing again for border tax, the gap grows silently. State tax keeps both stages and still reconciles exactly (1,206 = 1,206).
+
+**Stage lists are per-service** (`STAGE_ORDERS` in `reports/request-lifecycle.js`, selected by the `order` argument to `buildLifecycle`). The two tax services do not share a status vocabulary, so one shared list would either hide a service's biggest bucket or fill the other's funnel with permanent zeroes.
 
 **Rank 15 names both units.** Its caption carries the driver count — *"month to date, 2,514 drivers raised 4,882 requests — 1.94 each"* — because this is where the funnel changes unit. `funnelSection` prints *"unit changes to requests — not comparable to the step above"* at the seam and suppresses drop-off callouts across it (drop-offs fire only for `kind === 'drivers'`).
 
@@ -788,7 +794,12 @@ MTD 2026-08-12: 3,608 opened → 197 tapped a payment method (5.5%) → 1,206 re
 
 ### 23d-ii. Request tail (`reports/request-lifecycle.js`) — ranks 6+, in **requests**
 
-Added **2026-08-13**. Identical stage contract, normalisation, dedup rule and caveats to **§23c-ii** — same shared module, only the table differs (**`production.stateTaxRequests`**) and the offset (state tax has 5 screen steps, so the tail starts at rank 6). Appended to the same `funnel` section, not a separate block.
+Added **2026-08-13**. Same module and same normalisation, dedup rule and caveats as **§23c-ii**; the table differs (**`production.stateTaxRequests`**), the offset differs (state tax has 5 screen steps, so the tail starts at rank 6), and it uses the **`stateTax` stage order** — the same ladder plus two stages border tax drops:
+
+| Rank | Stage | Why it is kept here |
+|---|---|---|
+| 11 | Payment initiated — money not received | **434 requests, 36% of everything state tax raises** — its single largest bucket, and the service's main finding. Dropping it (as border tax does) would delete that. |
+| 17 | Other / unrecognised status | Keeps the stages exhaustive, so state tax reconciles exactly: 1,206 = 1,206. |
 
 **State tax is where this matters most.** `businessDataset.SuvidhaStateTax` saw **148** requests over the 30 days to 2026-08-13 against **2,622** in production — it was showing **5.6%** of the service.
 
@@ -798,11 +809,10 @@ MTD 2026-08-12, and the spread is the finding:
 |---|---|---|
 | Request created | 1,206 | — (197 drivers tapped a payment method) |
 | Completed | 74 | **6.1%** |
-| Cancelled + refunded | 352 (47 + 305) | 29% |
+| **Cancelled + refunded + expired** | **571** (47 + 305 + 219) | **47%** |
 | **Payment initiated — money not received** | **434** | **36%** |
-| Expired | 219 | 18% |
-| Amount added — awaiting fulfilment | 117 | 9.7% |
-| Amount missing | 10 | 0.8% |
+| Amount added — awaiting fulfilment | 118 | 9.8% |
+| Amount missing | 9 | 0.7% |
 
 **More than a third of state tax requests never see the money land**, and another 18% simply expire. Only 6% complete. Border tax by contrast ends with 1 pending and 1 payment-initiated out of 4,882.
 
