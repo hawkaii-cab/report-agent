@@ -3,7 +3,7 @@
 // per-metric monthly mini-chart (CFG._mo, keyed by seriesKey) picks them up with no
 // renderer changes. See reports/weekly/lead-model.js for the scope note.
 const { query, monthBuckets, pctDelta } = require('../lib');
-const { DEPOSIT_AMOUNT } = require('../lead-model');
+const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('../lead-model');
 
 const REPORT_NAME = 'lead_model';
 
@@ -22,11 +22,10 @@ async function build(reportMonthEnd) {
 
   // Active depositors / float are LIVE levels — no per-month history exists, so the current
   // level is reported for the headline month (same treatment as the daily module).
-  const [dep] = await query(
-    'SELECT COUNT(DISTINCT driverDetails_id) AS active_depositors ' +
-    'FROM `bwi-cabswalle.businessDataset.LeadAdvanceDeposit` ' +
-    'WHERE active = TRUE AND paymentDetails_status = TRUE'
-  );
+  // Read AS OF the month-ending date — never the live `active` flag, which cannot reconstruct a
+  // past month (see reports/lead-model.js). Paid on or before the month end, money not yet
+  // released back.
+  const [dep] = await query(ACTIVE_DEPOSITORS_ASOF, { asOf: reportMonthEnd });
   const activeDepositors = Number(dep.active_depositors || 0);
 
   const mo = (ms) => rows.find((r) => r.monthStart === ms) || {};

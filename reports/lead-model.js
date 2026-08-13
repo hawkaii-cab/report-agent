@@ -20,7 +20,7 @@
 // cohort at every stage). The trend series bucket by EVENT day instead (revenue on
 // payment day, sold on assignment day) — so "Sold" in the funnel and the leads_sold
 // chart legitimately differ on any single day.
-const { query, addDays, pctDelta, priorMetricValue, weekStartMonday, monthStart } = require('./lib');
+const { query, addDays, pctDelta, weekStartMonday, monthStart } = require('./lib');
 
 const REPORT_NAME = 'lead_model';
 
@@ -68,12 +68,12 @@ const FLOW_STAGES = [
     note: 'the trip has already travelled with no buyer — wasted a second time',
     where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
            "AND startDate IS NOT NULL " +
-           "AND DATE(startDate, 'Asia/Kolkata') < CURRENT_DATE('Asia/Kolkata')" },
+           "AND DATE(startDate, 'Asia/Kolkata') <= @reportDate" },
   { key: 'live',      label: 'Still sellable (trip ahead)', of: 'converted',
     note: 'unsold, but the customer has not travelled yet — it can still be bought',
     where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
            "AND (startDate IS NULL " +
-           "     OR DATE(startDate, 'Asia/Kolkata') >= CURRENT_DATE('Asia/Kolkata'))" },
+           "     OR DATE(startDate, 'Asia/Kolkata') > @reportDate)" },
 ];
 
 // One scalar row: every flow stage × window (prev day / week-to-date / month-to-date),
@@ -100,24 +100,66 @@ function funnelQuery() {
 }
 
 // Deposit adoption: did the ₹5,000 convert into a buying habit, or a refund request?
+//
+// ⚠ EVERY FIGURE HERE IS AS OF @reportDate — nothing after the end of that IST day is visible.
+// It used to read the live `active = TRUE` flag with no date filter at all, which meant a report
+// for the 12th counted depositors who paid on the 13th: on 2026-08-12 the float read 4 × ₹5,000
+// = ₹20,000 when only 2 deposits were actually held that day (₹10,000). Same class of drift
+// CLAUDE.md warns about for `production.drivers` — a live "current state" flag cannot
+// reconstruct a past day, so the state is derived from the dated refund columns instead and a
+// re-run of an old date now returns the same number forever.
+//
+// "Active" = the deposit was PAID on/before the date and the money had not yet been RELEASED
+// back. A refund that is merely REQUESTED does not end the float — cabswale still holds the
+// ₹5,000 until it is paid out — so release is keyed on the refund payment completing, while
+// `refund_requesters` (the refund-rate metric) keys on the request itself.
+//
+// `released(d)` is the "the money has gone back" test as of date expression `d`. IFNULL-guarded
+// on purpose: a refund row whose payment status is still NULL would otherwise make the whole
+// predicate NULL, and `NOT NULL` silently drops that depositor out of the float — the opposite
+// of the truth, since an unpaid refund means cabswale is still holding the ₹5,000.
+const released = (d) => `IFNULL(
+    refundRequestDetails_refundRequestId IS NOT NULL
+    AND LOWER(refundRequestDetails_payment) = 'completed'
+    AND DATE(COALESCE(refundRequestDetails_updatedAt, refundRequestDetails_at),
+             'Asia/Kolkata') <= ${d}, FALSE)`;
+
+// Shared by every module that reports the deposit float at a period end (weekly / monthly /
+// month-progress / year-progress). Takes one @asOf DATE param. Never read the live `active`
+// flag — it cannot reconstruct a past day.
+const ACTIVE_DEPOSITORS_ASOF = `
+  SELECT COUNT(DISTINCT driverDetails_id) AS active_depositors
+  FROM ${DEPOSITS}
+  WHERE paymentDetails_status = TRUE
+    AND DATE(createdAt, 'Asia/Kolkata') <= DATE(@asOf)
+    AND NOT ${released('DATE(@asOf)')}
+`;
+
 const adoptionQuery = `
   WITH dep AS (
     SELECT driverDetails_id AS driverId,
            MIN(createdAt) AS depositAt,
-           LOGICAL_OR(refundRequestDetails_refundRequestId IS NOT NULL) AS refundRequested
+           MIN(DATE(createdAt, 'Asia/Kolkata')) AS depositDay,
+           LOGICAL_OR(IFNULL(refundRequestDetails_refundRequestId IS NOT NULL
+                             AND DATE(refundRequestDetails_at, 'Asia/Kolkata') <= @reportDate,
+                             FALSE))                      AS refundRequested,
+           LOGICAL_OR(${released('@reportDate')})         AS refundReleased,
+           LOGICAL_OR(${released('@prior')})              AS refundReleasedPrior
     FROM ${DEPOSITS}
     WHERE paymentDetails_status = TRUE
+      AND DATE(createdAt, 'Asia/Kolkata') <= @reportDate
     GROUP BY driverId
   ),
   buy AS (
     SELECT driverDetails_id AS driverId, MIN(paymentDetails_at) AS firstBuyAt, COUNT(*) AS buys
     FROM ${LEAD_PAYMENTS}
     WHERE paymentDetails_status = TRUE
+      AND DATE(paymentDetails_at, 'Asia/Kolkata') <= @reportDate
     GROUP BY driverId
   )
   SELECT
-    (SELECT COUNT(DISTINCT driverDetails_id) FROM ${DEPOSITS}
-      WHERE active = TRUE AND paymentDetails_status = TRUE)               AS active_depositors,
+    COUNTIF(NOT d.refundReleased)                                        AS active_depositors,
+    COUNTIF(d.depositDay <= @prior AND NOT d.refundReleasedPrior)        AS active_depositors_prior,
     COUNT(*)                                                             AS total_depositors,
     COUNTIF(b.firstBuyAt IS NOT NULL
             AND TIMESTAMP_DIFF(b.firstBuyAt, d.depositAt, DAY) BETWEEN 0 AND 7) AS activated_7d,
@@ -125,6 +167,22 @@ const adoptionQuery = `
     (SELECT COUNTIF(buys >= 2) FROM buy)                                 AS repeat_buyers,
     (SELECT COUNT(*) FROM buy)                                           AS any_buyers
   FROM dep d LEFT JOIN buy b USING (driverId);
+`;
+
+// The active depositors themselves, as of the report date — same rule as `active_depositors`
+// above, one row per driver. Emitted as the `lead_depositors` section so the report can name
+// who is actually holding a deposit rather than only counting them.
+const depositorListQuery = `
+  SELECT driverDetails_id AS driverId,
+         IFNULL(ANY_VALUE(driverDetails_name), '(unnamed)') AS name,
+         IFNULL(ANY_VALUE(driverDetails_phoneNo), '') AS phone,
+         CAST(MIN(DATE(createdAt, 'Asia/Kolkata')) AS STRING) AS depositDay
+  FROM ${DEPOSITS}
+  WHERE paymentDetails_status = TRUE
+    AND DATE(createdAt, 'Asia/Kolkata') <= @reportDate
+  GROUP BY driverId
+  HAVING NOT LOGICAL_OR(${released('@reportDate')})
+  ORDER BY depositDay, name;
 `;
 
 // Refund watch, month-to-date. Released amounts come from the deposit-payment ledger's
@@ -190,7 +248,7 @@ async function build(reportDate) {
   const pmStart = monthStart(prior);
   const d30 = addDays(reportDate, -29);
 
-  const [viewRows, funnelRows, adoptionRows, refundRows, buyers, reasons] = await Promise.all([
+  const [viewRows, funnelRows, adoptionRows, refundRows, buyers, reasons, depositors] = await Promise.all([
     query(
       'SELECT CAST(istDate AS STRING) AS istDate, lead_revenue, lead_purchases, ' +
       'lead_paying_drivers, lead_new_deposits, leads_sold, leads_expired, refund_requests ' +
@@ -199,10 +257,11 @@ async function build(reportDate) {
       { start: windowStart, d: reportDate }
     ),
     query(funnelQuery(), { reportDate, wStart, mStart, pmStart, prior }),
-    query(adoptionQuery),
+    query(adoptionQuery, { reportDate, prior }),
     query(refundQuery, { mStart, reportDate }),
     query(buyersQuery, { d30, reportDate }),
     query(refundReasonsQuery),
+    query(depositorListQuery, { reportDate }),
   ]);
 
   const dayRow = (ds) => viewRows.find((r) => r.istDate === ds) || {};
@@ -224,11 +283,13 @@ async function build(reportDate) {
   const revenue = val(reportDate, 'lead_revenue');
   push('headline', 'lead_revenue', 'Lead Sales Revenue', revenue, val(prior, 'lead_revenue'), 'inr');
 
+  // Both levels are now derived AS OF the report date from the dated refund columns, so the
+  // prior day is a real recomputation rather than whatever last night's run happened to store —
+  // priorMetricValue is no longer needed here, and re-running an old date is stable.
   const activeDepositors = Number(ad.active_depositors || 0);
-  const priorFloat = await priorMetricValue(REPORT_NAME, 'lead_deposit_float', reportDate);
+  const priorActive = Number(ad.active_depositors_prior || 0);
   push('headline', 'lead_deposit_float', 'Deposit Float Held',
-    activeDepositors * DEPOSIT_AMOUNT, priorFloat, 'inr');
-  const priorActive = await priorMetricValue(REPORT_NAME, 'lead_active_depositors', reportDate);
+    activeDepositors * DEPOSIT_AMOUNT, priorActive * DEPOSIT_AMOUNT, 'inr');
   push('headline', 'lead_active_depositors', 'Active Depositors', activeDepositors, priorActive, 'count');
 
   // Deposit money taken in on the day — a FLOW (new paid deposits × ₹5,000), unlike the float
@@ -289,6 +350,13 @@ async function build(reportDate) {
   reasons.forEach((r, i) =>
     push('lead_refund_reasons', 'reason_count', r.reason, Number(r.n), null, 'count', null, i + 1));
 
+  // ── Who is actually holding a deposit, as of the report date ──
+  // The named roster behind the Active Depositors / Deposit Float Held cards, so the ₹ figure
+  // can always be traced to people. `insightText` carries the day they paid.
+  depositors.forEach((d, i) =>
+    push('lead_depositors', 'depositor', `${d.name} · ${d.driverId}`,
+      DEPOSIT_AMOUNT, null, 'inr', d.depositDay, i + 1));
+
   // ── 7-day series. These seriesKeys are shared verbatim with reports/weekly/lead-model.js
   // and reports/monthly/lead-model.js so the merged report's three-grain charts line up. ──
   const series = [];
@@ -308,4 +376,4 @@ async function build(reportDate) {
   return { metrics, series };
 }
 
-module.exports = { REPORT_NAME, build, DEPOSIT_AMOUNT };
+module.exports = { REPORT_NAME, build, DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF };

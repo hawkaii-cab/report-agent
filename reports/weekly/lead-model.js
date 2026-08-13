@@ -8,7 +8,7 @@
 // constructs that belong to the daily module; the weekly standalone PDF therefore shows
 // the Lead Model section's charts and KPIs but not its funnel.
 const { query, weekBuckets, pctDelta } = require('../lib');
-const { DEPOSIT_AMOUNT } = require('../lead-model');
+const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('../lead-model');
 
 const REPORT_NAME = 'lead_model';
 
@@ -25,13 +25,10 @@ async function build(reportWeekEnd) {
     { start: weeks[0], end: cur }
   );
 
-  // Active depositors / float are LIVE levels — there is no per-week history to read, so the
-  // current level is reported for the headline week (same treatment as the daily module).
-  const [dep] = await query(
-    'SELECT COUNT(DISTINCT driverDetails_id) AS active_depositors ' +
-    'FROM `bwi-cabswalle.businessDataset.LeadAdvanceDeposit` ' +
-    'WHERE active = TRUE AND paymentDetails_status = TRUE'
-  );
+  // Active depositors / float are LEVELS, read AS OF the week-ending date — never the live
+  // `active` flag, which cannot reconstruct a past week (see reports/lead-model.js). Paid on or
+  // before the week end, and the money not yet released back.
+  const [dep] = await query(ACTIVE_DEPOSITORS_ASOF, { asOf: reportWeekEnd });
   const activeDepositors = Number(dep.active_depositors || 0);
 
   const wk = (ws) => rows.find((r) => r.weekStart === ws) || {};

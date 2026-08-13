@@ -7,7 +7,7 @@
 // Stored under reportName 'month_progress'; render lays it out on the closing page.
 const { query } = require('./lib');
 const { DIRECT_SELECT, collectionSplit } = require('./suvidha');
-const { DEPOSIT_AMOUNT } = require('./lead-model');
+const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('./lead-model');
 
 const REPORT_NAME = 'month_progress';
 
@@ -213,14 +213,13 @@ async function build(reportDate) {
     `IFNULL(SUM(lead_new_deposits), 0) * ${DEPOSIT_AMOUNT} AS lead_deposit_collected ` +
     'FROM `bwi-cabswalle.reporting.v_lead_model_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
-  const [dep] = await query(
-    'SELECT COUNT(DISTINCT driverDetails_id) AS lead_active_depositors ' +
-    'FROM `bwi-cabswalle.businessDataset.LeadAdvanceDeposit` ' +
-    'WHERE active = TRUE AND paymentDetails_status = TRUE');
+  // As of the report date, not live — a month-to-date page for the 12th must not count a
+  // depositor who paid on the 13th. See reports/lead-model.js.
+  const [dep] = await query(ACTIVE_DEPOSITORS_ASOF, { asOf: reportDate });
   const leadV = {
     ...led,
-    lead_active_depositors: Number(dep.lead_active_depositors || 0),
-    lead_deposit_float: Number(dep.lead_active_depositors || 0) * DEPOSIT_AMOUNT,
+    lead_active_depositors: Number(dep.active_depositors || 0),
+    lead_deposit_float: Number(dep.active_depositors || 0) * DEPOSIT_AMOUNT,
   };
 
   // Collection split (MTD) — Total Collection broken into govt-tax and service-charge portions.
