@@ -1,40 +1,52 @@
 // Border Tax drop-off funnel — the journey from opening the module to a completed request,
 // as ONE continuous funnel (section 'funnel') so the renderer draws a single chart.
 //
-// Unlike the challan funnel, EVERY row here is counted in the same unit — distinct drivers —
-// so there is no unit seam and every retention percentage is a real percentage.
+// The app steps are all counted in distinct DRIVERS; the request tail appended after them is
+// counted in REQUESTS. That one unit seam is stated where it happens (the renderer prints
+// "unit changes to requests" and suppresses drop-off callouts across it) — the same crossing the
+// challan funnel has always made from drivers to challans.
 //
-// The funnel is a single ordered list of STEPS. Each step declares where it comes from
-// (`screens` = production.driverAppScreenCountEvents, or `where` = businessDataset.SuvidhaBorderTax)
-// and what kind of row it is:
+// The funnel is a single ordered list of STEPS, all sourced from
+// production.driverAppScreenCountEvents. Each declares what kind of row it is:
 //
 //   kind omitted   a funnel bar — a stage on the happy path
 //   kind 'leak'    a FAILURE the driver hit — red callout, no bar, no retention %
 //   kind 'exit'    a DIVERSION out of the flow that is not a failure (support, auto request)
 //
+// Stage order corrected 2026-08-13 to the flow the app actually runs: the Rahi instructions are
+// shown immediately after the module opens; the membership gate and the wallet top-up prompt are
+// MODALS raised when the driver taps pay; the payment screen is reached once every formality is
+// done; and the screenshot request is a VERIFICATION step after "waiting for the amount", used
+// when the payment cannot be confirmed — not the last thing the driver does.
+//
 //   1  bar   Border tax opened            borderTaxNew
 //   2  leak  Screen not available         border_tax_screen_not_available
-//   3  bar   Membership needed            border_tax_membership_needed        (conditional)
-//   4  bar   Add amount in wallet         border_tax_add_amount_in_wallet     (conditional)
-//   5  bar   Payment screen reached       parentPaymentStatus
-//   6  bar   Pay with Rahi app            border_tax_pay_with_rahi_app
+//   3  bar   Pay with Rahi app            border_tax_pay_with_rahi_app
+//   4  bar   Membership needed            border_tax_membership_needed        (conditional modal)
+//   5  bar   Add amount in wallet         border_tax_add_amount_in_wallet     (conditional modal)
+//   6  bar   Payment screen reached       parentPaymentStatus
 //   7  bar   Waiting for amount           border_tax_waiting_for_amount
-//   8  leak  Payment failed               border_tax_payment_failed
-//   9  leak  Payment not received         border_tax_payment_not_received
-//  10  leak  Payment expired              border_tax_payment_expired
-//  11  bar   Screenshots submitted        border_tax_screenshots_submitted
-//  12  bar   Request created              SuvidhaBorderTax
-//  13  bar   Request completed            ... completedAt IS NOT NULL
-//  14  leak  Receipt not available        border_tax_receipt_not_available
-//  15  exit  Contacted support            border_tax_contact_support
-//  16  exit  Auto request raised          border_tax_auto_request
+//   8  bar   Screenshots submitted        border_tax_screenshots_submitted
+//   9  leak  Payment failed               border_tax_payment_failed
+//  10  leak  Payment not received         border_tax_payment_not_received
+//  11  leak  Payment expired              border_tax_payment_expired
+//  12  leak  Receipt not available        border_tax_receipt_not_available
+//  13  exit  Contacted support            border_tax_contact_support
+//  14  exit  Auto request raised          border_tax_auto_request
+//  15+ REQUEST LIFECYCLE, in requests — see reports/request-lifecycle.js
 //
-// CONDITIONAL STEPS (ranks 3, 4). The membership gate and the wallet top-up prompt are shown
-// only to the drivers who need them — a member with a funded wallet never sees either. They are
-// therefore NOT links in the chain: each carries `compareTo: 1` so it reads as a share of module
-// opens, and `noDropoff` so the renderer does not invent a drop-off below it. Rank 5 also
-// compares back to rank 1 for the same reason — the payment screen is not a share of the wallet
-// prompt.
+// CONDITIONAL STEPS (ranks 4, 5). The membership gate and the wallet top-up prompt are modals
+// raised only for the drivers who need them — a member with a funded wallet never sees either.
+// They are therefore NOT links in the chain: each carries `compareTo: 1` so it reads as a share
+// of module opens, and `noDropoff` so the renderer does not invent a drop-off below it. Rank 6
+// carries it for the same reason — the payment screen is not a share of the wallet prompt.
+//
+// ⚠ THEY COMPARE TO RANK 1, NOT RANK 3, DELIBERATELY. In the real flow the modals are raised from
+// the pay tap on the Rahi screen, so rank 3 is the honest parent — but that screen only went live
+// 2026-08-11 and read 25 drivers MTD on 2026-08-12 against 2,466 who reached the payment screen.
+// Dividing by it prints 304% for the membership gate and 9,864% for the payment screen. Module
+// opens is the stable denominator until the new build has actually rolled out; revisit once rank
+// 3 is in the same order of magnitude as rank 6.
 //
 // ⚠ THE 12 NEW SCREEN NAMES WENT LIVE 2026-08-11 and had fired ZERO events before that date.
 // Every window reaching back past the app rollout under-reports them, and they will read 0 or
@@ -48,33 +60,28 @@
 // from BOTH modules in equal measure, so they are not a clean subset of either. The screens
 // added on 2026-08-11 are new-module only, so they do not have that problem.
 //
-// SuvidhaBorderTax has no status column — only completedAt — and runs ~99% completed, so there
-// is no request lifecycle to funnel. The whole drop-off story is in the app steps.
-//
 // Not a strict subset chain: ~10% of requesters have no 'borderTaxNew' event in the window
 // (deep link, or the legacy module). Counts still fall monotonically, so the funnel holds.
 //
-// SECOND BLOCK — REQUEST LIFECYCLE. Everything above counts DISTINCT DRIVERS moving through app
-// screens. Below it the section also carries a request-lifecycle block (section 'lifecycle',
-// reports/request-lifecycle.js) counted in REQUESTS from `production.borderTaxRequests` — the
-// only place the cancelled / refunded / expired side of the story exists. The two blocks are
-// kept separate precisely because their units differ; merging them would turn every retention
-// percentage above into a ratio of requests to drivers.
+// REQUEST TAIL. The steps above count DISTINCT DRIVERS through app screens; the funnel then
+// continues in REQUESTS from `production.borderTaxRequests` (reports/request-lifecycle.js) as one
+// continuous journey, so the whole end-to-end process — opened, paid, raised, completed, expired,
+// pending — reads on a single page.
+//
+// ⚠ `businessDataset.SuvidhaBorderTax` IS NO LONGER READ. It holds only the COMPLETED requests,
+// so its old "Request created" step (1,699) was really "distinct drivers who already had a
+// completed request" — reconciled 2026-08-13: its 2,614 rows / 1,699 drivers MTD are EXACTLY
+// production's completed count and completing drivers. It could never show a cancellation.
 const { query, weekStartMonday, monthStart } = require('./lib');
 const { buildLifecycle } = require('./request-lifecycle');
 
 const REPORT_NAME = 'border_tax_funnel';
 
-// The full-lifecycle table. `businessDataset.SuvidhaBorderTax` (REQ_TABLE below) holds only the
-// completed requests, so it cannot see a cancellation — see SUVIDHA_LOGIC.md.
 const PROD_TABLE = 'borderTaxRequests';
 
-const REQ_TABLE = '`bwi-cabswalle.businessDataset.SuvidhaBorderTax`';
-
-// The whole funnel, in rank order. `screens` steps are counted from the screen-event table;
-// `where` steps from the request table. `compareTo` names the rank a step is a share OF
-// (default: the bar above it); `noDropoff` suppresses the red drop-off callout for a screen
-// only some drivers are ever shown.
+// The app half of the funnel, in rank order, counted from production.driverAppScreenCountEvents.
+// `compareTo` names the rank a step is a share OF (default: the bar above it); `noDropoff`
+// suppresses the red drop-off callout for a modal only some drivers are ever shown.
 const STEPS = [
   {
     screens: ['borderTaxNew'],
@@ -88,34 +95,39 @@ const STEPS = [
     kind: 'leak',
   },
   {
+    screens: ['border_tax_pay_with_rahi_app'],
+    label: 'Pay-with-Rahi instructions shown',
+    note: 'told how to pay the border tax through the Rahi app — shown right after opening',
+  },
+  {
     screens: ['border_tax_membership_needed'],
     label: 'Membership gate shown',
-    note: 'shown only to drivers without membership — buy membership or pay a service charge',
+    note: 'modal on tapping pay — file border tax free daily with a membership, or pay a charge',
     compareTo: 1,
     noDropoff: true,
   },
   {
     screens: ['border_tax_add_amount_in_wallet'],
     label: 'Asked to add wallet money',
-    note: 'shown only when the wallet cannot cover the tax — top-up prompt',
+    note: 'shown only when the wallet cannot cover the tax — insufficient-balance top-up prompt',
     compareTo: 1,
     noDropoff: true,
   },
   {
     screens: ['parentPaymentStatus'],
     label: 'Payment screen reached',
-    note: 'reached the payment flow (QR / waiting / receipt all render here)',
+    note: 'every formality done and about to pay (QR / waiting / receipt all render here)',
     compareTo: 1,
-  },
-  {
-    screens: ['border_tax_pay_with_rahi_app'],
-    label: 'Pay-with-Rahi instructions shown',
-    note: 'told how to pay the border tax through the Rahi app',
   },
   {
     screens: ['border_tax_waiting_for_amount'],
     label: 'Waiting for the amount',
     note: 'holding while the tax amount comes back',
+  },
+  {
+    screens: ['border_tax_screenshots_submitted'],
+    label: 'Payment screenshots submitted',
+    note: 'asked for proof when the payment cannot be confirmed — a verification step',
   },
   {
     screens: ['border_tax_payment_failed'],
@@ -134,21 +146,6 @@ const STEPS = [
     label: 'Payment window expired',
     note: 'the payment window ran out before it completed',
     kind: 'leak',
-  },
-  {
-    screens: ['border_tax_screenshots_submitted'],
-    label: 'Payment screenshots submitted',
-    note: 'sent proof of payment — the last thing the driver does',
-  },
-  {
-    where: 'TRUE',
-    label: 'Request created',
-    note: 'a border tax request exists for this driver',
-  },
-  {
-    where: 'completedAt IS NOT NULL',
-    label: 'Request completed',
-    note: 'request fulfilled and settled',
   },
   {
     screens: ['border_tax_receipt_not_available'],
@@ -170,8 +167,9 @@ const STEPS = [
   },
 ];
 
-const SCREEN_STEPS = STEPS.filter((s) => s.screens);
-const REQUEST_STEPS = STEPS.filter((s) => s.where);
+// Every step is a screen step now — the two businessDataset request steps were replaced on
+// 2026-08-13 by the production request tail appended in build().
+const SCREEN_STEPS = STEPS;
 
 // Distinct drivers per screen step per window. COUNT(DISTINCT driverId) is computed per window,
 // never summed from daily counts — a driver active on several days must count once. A step
@@ -200,26 +198,6 @@ function appQuery() {
   `;
 }
 
-// One scalar row carrying every request step × window, all as distinct drivers.
-function requestQuery() {
-  const parts = [];
-  REQUEST_STEPS.forEach(({ where }, i) => {
-    parts.push(
-      `COUNT(DISTINCT IF(d = @reportDate AND (${where}), driverId, NULL))                   AS s${i}_prev`,
-      `COUNT(DISTINCT IF(d BETWEEN @wStart AND @reportDate AND (${where}), driverId, NULL)) AS s${i}_week`,
-      `COUNT(DISTINCT IF(d BETWEEN @mStart AND @reportDate AND (${where}), driverId, NULL)) AS s${i}_month`
-    );
-  });
-  return `
-    WITH x AS (
-      SELECT DATE(createdAt, 'Asia/Kolkata') AS d, driverId, completedAt
-      FROM ${REQ_TABLE}
-      WHERE driverId IS NOT NULL
-    )
-    SELECT ${parts.join(',\n           ')} FROM x;
-  `;
-}
-
 async function build(reportDate) {
   const params = {
     reportDate,
@@ -234,14 +212,6 @@ async function build(reportDate) {
     console.error(`  ${REPORT_NAME} — app-step query failed: ${e.message}`);
   }
 
-  let req = {};
-  try {
-    const rows = await query(requestQuery(), params);
-    if (rows && rows.length) req = rows[0];
-  } catch (e) {
-    console.error(`  ${REPORT_NAME} — request-step query failed: ${e.message}`);
-  }
-
   const byKey = {};
   appRows.forEach((r) => { byKey[r.step_key] = r; });
 
@@ -254,22 +224,13 @@ async function build(reportDate) {
   // `compare_rank` / `no_dropoff` rows are emitted only where the default (compare with the bar
   // above, and call the gap a drop-off) would be wrong.
   const metrics = [];
-  let reqIdx = -1;
-  const rows = [];
-
-  STEPS.forEach((step, idx) => {
-    const rank = idx + 1;
-    let vals;
-    if (step.screens) {
-      const r = byKey[step.screens.join('|')] || {};
-      vals = { prev: r.drivers_prev, week: r.drivers_week, month: r.drivers_month };
-    } else {
-      const i = (reqIdx += 1);
-      vals = {
-        prev: req[`s${i}_prev`], week: req[`s${i}_week`], month: req[`s${i}_month`],
-      };
-    }
-    rows.push({ step, rank, vals });
+  const rows = STEPS.map((step, idx) => {
+    const r = byKey[step.screens.join('|')] || {};
+    return {
+      step,
+      rank: idx + 1,
+      vals: { prev: r.drivers_prev, week: r.drivers_week, month: r.drivers_month },
+    };
   });
 
   rows.forEach(({ step, rank, vals }) => {
@@ -291,7 +252,8 @@ async function build(reportDate) {
     if (step.noDropoff) row('no_dropoff', 1);
   });
 
-  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params));
+  // The request tail, continuing the same funnel's rank order in REQUESTS.
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, STEPS.length));
 
   return { metrics, series: [] };
 }

@@ -1,16 +1,15 @@
 // State Tax drop-off funnel — the journey from opening the module to a completed request,
 // as ONE continuous funnel (section 'funnel') so the renderer draws a single chart.
 //
-// Every step is counted in the same unit — distinct drivers — so there is no unit seam and
-// every retention percentage is a real percentage:
+// The app steps are counted in distinct DRIVERS; the request tail appended after them is counted
+// in REQUESTS. That one unit seam is stated where it happens by the renderer.
 //
 //   1 State tax opened          production.driverAppScreenCountEvents, screenName 'stateTax'
 //   2 Payment method tapped     ... 'state_tax_upi_payment_tapped' OR 'state_tax_wallet_payment_tapped'
-//   3 Request created           businessDataset.SuvidhaStateTax, COUNT(DISTINCT driverId)
-//   4 Request completed         ... AND completedAt IS NOT NULL
 //   + Cancelled / refunded      leak row: 'state_tax_cancel_confirmed' OR 'state_tax_refund_confirmed'
 //   + Tapped Rahi Support       exit row: 'state_tax_rahi_support'
 //   + Support request generated exit row: 'state_tax_support_request_generated'
+//   then REQUEST LIFECYCLE, in requests — see reports/request-lifecycle.js
 //
 // Step 2 merges the UPI and wallet taps because they are the same decision point — the app
 // fires one or the other at the same call site. The split is reported in the caption.
@@ -26,15 +25,12 @@
 // production.driverAppScreenCountEvents, so it cannot be charted. Steps 2 and 3 therefore sit
 // either side of an unmeasured gap. If that event starts landing, add it between them.
 //
-// SuvidhaStateTax has no status column — only completedAt — and runs 100% completed, so there
-// is no payment lifecycle to funnel. The whole drop-off story is in the app steps.
-//
-// SECOND BLOCK — REQUEST LIFECYCLE. Everything above counts DISTINCT DRIVERS moving through app
-// screens. Below it the section also carries a request-lifecycle block (section 'lifecycle',
-// reports/request-lifecycle.js) counted in REQUESTS from `production.stateTaxRequests` — the
-// only place the cancelled / refunded / expired side of the story exists, and for state tax it
-// is most of the story: businessDataset saw 148 requests over the 30 days to 2026-08-13 against
-// 2,622 in production. The two blocks are kept separate because their units differ.
+// ⚠ `businessDataset.SuvidhaStateTax` IS NO LONGER READ. It holds only the COMPLETED requests —
+// it has no status column at all — so its old "Request created" / "Request completed" steps were
+// two views of the same completed set and ran 100% by construction. For state tax the omission
+// was almost the whole service: businessDataset saw 148 requests over the 30 days to 2026-08-13
+// against 2,622 in production, i.e. 5.6%. The funnel now continues into
+// `production.stateTaxRequests` instead (reports/request-lifecycle.js).
 const { query, weekStartMonday, monthStart } = require('./lib');
 const { buildLifecycle } = require('./request-lifecycle');
 
@@ -58,19 +54,8 @@ const APP_STEPS = [
   },
 ];
 
-// Request-table steps, in funnel order. `where` is applied on top of the window filter.
-const REQUEST_STEPS = [
-  {
-    label: 'Request created',
-    note: 'a state tax request exists for this driver',
-    where: 'TRUE',
-  },
-  {
-    label: 'Request completed',
-    note: 'request fulfilled and settled',
-    where: 'completedAt IS NOT NULL',
-  },
-];
+// The two businessDataset request steps that used to sit here were removed on 2026-08-13 — see
+// the ⚠ note at the top. Their replacement is the production request tail appended in build().
 
 // Rows that are NOT stages of the journey, drawn as callouts under the funnel rather than bars.
 //   'leak' — a red failure row
@@ -101,7 +86,7 @@ const TAIL_STEPS = [
   },
 ];
 
-const REQ_TABLE = '`bwi-cabswalle.businessDataset.SuvidhaStateTax`';
+
 
 // Distinct drivers per screen step per window. COUNT(DISTINCT driverId) is computed per window,
 // never summed from daily counts — a driver active on several days must count once. A step
@@ -130,25 +115,6 @@ function appQuery(steps) {
   `;
 }
 
-// One scalar row carrying every request step × window, all as distinct drivers.
-function requestQuery() {
-  const parts = [];
-  REQUEST_STEPS.forEach(({ where }, i) => {
-    parts.push(
-      `COUNT(DISTINCT IF(d = @reportDate AND (${where}), driverId, NULL))                   AS s${i}_prev`,
-      `COUNT(DISTINCT IF(d BETWEEN @wStart AND @reportDate AND (${where}), driverId, NULL)) AS s${i}_week`,
-      `COUNT(DISTINCT IF(d BETWEEN @mStart AND @reportDate AND (${where}), driverId, NULL)) AS s${i}_month`
-    );
-  });
-  return `
-    WITH x AS (
-      SELECT DATE(createdAt, 'Asia/Kolkata') AS d, driverId, completedAt
-      FROM ${REQ_TABLE}
-      WHERE driverId IS NOT NULL
-    )
-    SELECT ${parts.join(',\n           ')} FROM x;
-  `;
-}
 
 async function build(reportDate) {
   const params = {
@@ -164,14 +130,6 @@ async function build(reportDate) {
     appRows = await query(appQuery(allScreenSteps), params);
   } catch (e) {
     console.error(`  ${REPORT_NAME} — app-step query failed: ${e.message}`);
-  }
-
-  let req = {};
-  try {
-    const rows = await query(requestQuery(), params);
-    if (rows && rows.length) req = rows[0];
-  } catch (e) {
-    console.error(`  ${REPORT_NAME} — request-step query failed: ${e.message}`);
   }
 
   const byKey = {};
@@ -210,16 +168,11 @@ async function build(reportDate) {
   };
 
   APP_STEPS.forEach((step) => push(step, 'drivers', screenVals(step)));
-
-  REQUEST_STEPS.forEach((step, i) => {
-    push(step, 'drivers', {
-      prev: req[`s${i}_prev`], week: req[`s${i}_week`], month: req[`s${i}_month`],
-    });
-  });
-
   TAIL_STEPS.forEach((step) => push(step, step.kind, screenVals(step)));
 
-  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params));
+  // The request tail, continuing the same funnel's rank order in REQUESTS. `rank` has already
+  // advanced past every screen step, so it is the offset the lifecycle stages continue from.
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params, rank));
 
   return { metrics, series: [] };
 }

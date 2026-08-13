@@ -1,84 +1,88 @@
-// Request lifecycle from the PRODUCTION request tables — the failure side of Suvidha that
-// businessDataset.Suvidha* structurally cannot see.
+// Request lifecycle from the PRODUCTION request tables — the tail of the Suvidha funnels.
 //
 // WHY THIS EXISTS. `businessDataset.Suvidha*` carries only the COMPLETED requests (verified
-// 2026-08-12, see SUVIDHA_LOGIC.md). Any completion rate computed from it is completed ÷
-// completed ≈ 100% by construction. The whole lifecycle — completed / cancelled / refunded /
-// expired / pending / paymentInitiated — lives only in `production.<service>Requests`, and the
-// gap is enormous: over the 30 days to 2026-08-13 border tax read 6,690 requests in
-// businessDataset against 12,200 in production (55%), state tax 148 against 2,622 (5.6%).
+// 2026-08-12, see SUVIDHA_LOGIC.md), so the funnels used to end on a "Request created" step that
+// was really "distinct drivers who already had a completed request". Reconciled 2026-08-13 for
+// border tax MTD: businessDataset held 2,614 rows from 1,699 drivers — EXACTLY production's
+// completed count and its distinct completing drivers. The step never showed created requests at
+// all, and no cancellation could ever appear in it. The whole lifecycle — completed / cancelled /
+// refunded / expired / pending / paymentInitiated / amountAdded — lives only in
+// `production.<service>Requests`.
 //
-// The four stages, and why they are these four:
+// These stages are appended to the SAME funnel (section 'funnel'), continuing its rank order, so
+// the section reads as one end-to-end journey: app screens in DRIVERS, then the request tail in
+// REQUESTS. The unit change is real and is stated where it happens — `funnelSection` prints
+// "unit changes to requests" at the seam and suppresses drop-off callouts across it, the same way
+// the challan funnel has always crossed from drivers to challans.
 //
-//   Requests created            every request actually raised, all outcomes
-//   Completed                   the service was delivered — the only state that earns revenue
-//   Cancelled + refunded        ONE stage, because they are one outcome under two labels
-//   Still in flight / abandoned everything that reached neither terminal state
+// EVERY OUTCOME IS A SHARE OF "REQUEST CREATED", never of the row above: the outcomes are
+// SIBLINGS that partition the top stage, not links in a chain. Each carries `compare_rank`
+// pointing back at it, so the renderer divides by the right denominator.
 //
-// The three lower stages PARTITION the top one — a request is in exactly one of them — so
-// `created = completed + failed + inflight` always reconciles. That is deliberate: it means a
-// reader can never be left wondering where the missing requests went.
+// THE BUCKETS ARE EXHAUSTIVE AND MUTUALLY EXCLUSIVE — including an `other` catch-all and a
+// NULL-safe normalisation — so the outcome stages always add back to Request created. A status
+// this file has never seen lands in `other` and stays visible instead of vanishing.
 //
-// WHY CANCELLED AND REFUNDED ARE ONE STAGE. A cancelled request is refunded automatically, so
-// the two statuses are two faces of the same event. The data agrees and shows why splitting
-// them misleads: over the 30 days to 2026-08-13, border tax's `refunded` rows carry the
-// cancellation evidence (2,608 of 3,239 have `cancelledDetailsCancelledAt`, 2,263 have a
-// reason) while the `cancelled` rows are all but empty of it (92 timestamps, 6 reasons).
-// Neither status alone tells the story; together they are the failure count. Both sub-counts
-// are still emitted (unit 'sub') so the split stays visible under the combined total.
+// STATUS IS NORMALISED. production carries whitespace and spelling variants of one state —
+// challan alone has 'amountAdded', 'amountAdded ' (trailing space) and 'amountAddedByAgent' —
+// so every comparison runs on LOWER(TRIM(status)), with prefix matches for the amountAdded* and
+// paymentInitiated* families (state tax fires 'paymentInitiatedExtra' more than any other status).
 //
-// STATUS IS NORMALISED before matching. production carries whitespace and spelling variants of
-// the same state — challan alone has 'amountAdded', 'amountAdded ' (trailing space) and
-// 'amountAddedByAgent'. Matching raw status silently splits a bucket in two, so every
-// comparison here runs on LOWER(TRIM(status)).
+// DEDUP IS MANDATORY. The curated table is not perfectly unique (border tax: 28,838 rows /
+// 28,837 docIds over 90 days), so every count takes the newest row per docId. The sibling `*Raw`
+// tables are append-only change logs at ~3 rows per request and must never be counted.
 //
-// DEDUP IS MANDATORY. `production.<service>Requests` is the curated one-row-per-request table
-// but is not perfectly unique (border tax: 28,838 rows / 28,837 docIds over 90 days), so every
-// count takes the newest row per docId. The sibling `*Raw` tables are append-only change logs
-// at ~3 rows per request and must never be counted — they treble everything.
-//
-// ⚠ THE PREV-DAY WINDOW IS IMMATURE. Stages bucket by request CREATION day, so a request
-// created yesterday and completed today still counts as in-flight for yesterday. The prev-day
-// completion rate therefore always understates and the month-to-date column is the one to
-// read. The renderer draws its bars from the month window for exactly this reason.
+// ⚠ THE PREV-DAY COLUMN IS IMMATURE. Stages bucket by request CREATION day, so a request created
+// yesterday and completed today still counts as pending for yesterday. The prev-day completion
+// rate always understates; the bars are drawn from the month window for that reason.
 const { query } = require('./lib');
 
-// Terminal states, normalised. Anything outside these three lands in "still in flight /
-// abandoned" by subtraction, so a status this file has never seen can never go uncounted.
-const DONE = "'completed'";
-const GONE = "'cancelled', 'refunded'";
+// Normalised status expression. IFNULL'd so a NULL status lands in `other` rather than making
+// every NOT IN comparison NULL and going uncounted.
+const NS = "IFNULL(LOWER(TRIM(status)), '(none)')";
 
+// The terminal/known families, listed once so `other` can be their exact complement.
+const KNOWN = "'completed', 'cancelled', 'refunded', 'expired', 'pending', 'amountmissing', 'failed'";
+const OTHER_WHERE =
+  `ns NOT IN (${KNOWN}) AND ns NOT LIKE 'amountadded%' AND ns NOT LIKE 'paymentinitiated%'`;
+
+// unit 'requests' = a funnel bar; unit 'leak' = a red callout hanging off the bar above (used for
+// the cancelled/refunded split, which must NOT be bars — they would double-count the failures).
 const STAGES = [
-  {
-    key: 'created', label: 'Requests created', unit: 'requests', where: 'TRUE',
-    note: 'every request actually raised — the real denominator',
-  },
-  {
-    key: 'completed', label: 'Completed', unit: 'requests', where: `ns IN (${DONE})`,
-    note: 'the service was delivered — the only state that earns revenue',
-  },
-  {
-    key: 'failed', label: 'Cancelled + refunded', unit: 'requests', where: `ns IN (${GONE})`,
-    note: 'one outcome, two labels — a cancelled request is refunded automatically',
-  },
-  {
-    key: 'cancelled', label: '· of which cancelled', unit: 'sub', where: "ns = 'cancelled'",
-    note: 'status cancelled — carries almost none of the cancellation detail',
-  },
-  {
-    key: 'refunded', label: '· of which refunded', unit: 'sub', where: "ns = 'refunded'",
-    note: 'status refunded — this is where the cancel timestamp and reason actually sit',
-  },
-  {
-    key: 'inflight', label: 'Still in flight / abandoned', unit: 'requests',
-    where: `ns NOT IN (${DONE}, ${GONE})`,
-    note: 'reached neither terminal state — paymentInitiated, amountAdded, pending, expired',
-  },
+  { key: 'created', label: 'Request created', unit: 'requests', where: 'TRUE', top: true },
+  { key: 'completed', label: 'Completed', unit: 'requests', where: "ns = 'completed'",
+    note: 'the service was delivered — the only outcome that earns revenue' },
+  { key: 'failed', label: 'Cancelled + refunded', unit: 'requests',
+    where: "ns IN ('cancelled', 'refunded')",
+    note: 'one outcome, two labels — a cancelled request is refunded automatically' },
+  { key: 'cancelled', label: 'of which cancelled', unit: 'leak', where: "ns = 'cancelled'",
+    note: 'status cancelled — carries almost none of the cancellation detail' },
+  { key: 'refunded', label: 'of which refunded', unit: 'leak', where: "ns = 'refunded'",
+    note: 'status refunded — where the cancel timestamp and reason actually sit' },
+  { key: 'expired', label: 'Expired', unit: 'requests', where: "ns = 'expired'",
+    note: 'the request lapsed before anyone finished it' },
+  { key: 'pending', label: 'Pending', unit: 'requests', where: "ns = 'pending'",
+    note: 'accepted and waiting on us to fulfil it' },
+  { key: 'amountAdded', label: 'Amount added — awaiting fulfilment', unit: 'requests',
+    where: "ns LIKE 'amountadded%'",
+    note: 'money received; the tax/challan still has to be filed' },
+  { key: 'paymentInitiated', label: 'Payment initiated — money not received', unit: 'requests',
+    where: "ns LIKE 'paymentinitiated%'",
+    note: 'the driver started paying and it never landed (includes paymentInitiatedExtra)' },
+  { key: 'amountMissing', label: 'Amount missing', unit: 'requests', where: "ns = 'amountmissing'",
+    note: 'the amount could not be determined' },
+  // NOT "Payment failed" — the border tax app funnel already has a leak step by that exact name,
+  // and funnelSection groups steps by metricLabel, so a duplicate label silently merges the two
+  // into one row and drops a rank.
+  { key: 'failedPay', label: 'Request failed', unit: 'requests', where: "ns = 'failed'",
+    note: 'the request itself errored out' },
+  { key: 'other', label: 'Other / unrecognised status', unit: 'requests', where: OTHER_WHERE,
+    note: 'any status this report does not yet name — kept so the stages always reconcile' },
 ];
 
-// One scalar row: every stage × window (prev day / week-to-date / month-to-date), counted in
-// deduped requests by IST creation day.
-function lifecycleQuery(table) {
+// One scalar row: every stage × window, in deduped requests by IST creation day. The `created`
+// stage also carries DISTINCT DRIVERS, which is what makes the drivers -> requests seam legible.
+function lifecycleQuery(table, driverCol) {
   const parts = [];
   STAGES.forEach(({ key, where }) => {
     parts.push(
@@ -87,52 +91,81 @@ function lifecycleQuery(table) {
       `COUNTIF(d BETWEEN @mStart AND @reportDate AND (${where})) AS ${key}_month`
     );
   });
+  parts.push(
+    `COUNT(DISTINCT IF(d = @reportDate, drv, NULL))                   AS drv_prev`,
+    `COUNT(DISTINCT IF(d BETWEEN @wStart AND @reportDate, drv, NULL)) AS drv_week`,
+    `COUNT(DISTINCT drv)                                              AS drv_month`
+  );
   return `
     WITH dedup AS (
       SELECT DATE(createdAt, 'Asia/Kolkata') AS d,
-             LOWER(TRIM(status)) AS ns,
+             ${NS} AS ns,
+             ${driverCol} AS drv,
              ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) AS rn
       FROM \`bwi-cabswalle.production.${table}\`
       WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN @mStart AND @reportDate
     ),
-    x AS (SELECT d, ns FROM dedup WHERE rn = 1)
+    x AS (SELECT d, ns, drv FROM dedup WHERE rn = 1)
     SELECT ${parts.join(',\n           ')} FROM x;
   `;
 }
 
-// Emits section 'lifecycle' rows in the same shape the funnel sections use:
-//   priorValue  — position in the block, 1..n
-//   unit        — 'requests' (a bar) or 'sub' (an indented sub-count, no bar)
-//   insightText — the caption printed under the stage label
-// Returns [] on query failure so a production-table problem degrades this block only and never
-// takes the app-screen funnel above it down with it.
-async function buildLifecycle(reportName, table, params) {
+const num = (n) => Number(n || 0).toLocaleString('en-IN');
+
+// Emits section 'funnel' rows continuing the app funnel's rank order, in the shape
+// service/render.js funnelSection() already reads:
+//   metricKey   — prev_day_drivers / this_week_drivers / this_month_drivers (window counts),
+//                 plus compare_rank so each outcome is a share of "Request created"
+//   priorValue  — the rank
+//   unit        — 'requests' (bar) or 'leak' (callout)
+//   insightText — the caption under the label
+// Returns [] on failure so a production-table problem degrades this tail only and never takes
+// the app-screen funnel above it down.
+async function buildLifecycle(reportName, table, params, rankOffset, driverCol = 'partnerDetailsId') {
   let row = {};
   try {
-    const rows = await query(lifecycleQuery(table), params);
+    const rows = await query(lifecycleQuery(table, driverCol), params);
     if (rows && rows.length) row = rows[0];
   } catch (e) {
     console.error(`  ${reportName} — lifecycle query failed (${table}): ${e.message}`);
     return [];
   }
 
+  const createdRank = rankOffset + 1;
+  const reqs = Number(row.created_month || 0);
+  const drivers = Number(row.drv_month || 0);
+  // The seam caption: the funnel arrives here in drivers and continues in requests, so the step
+  // that changes unit names both sides of the change. Month-to-date, matching the bars.
+  const seamNote = drivers
+    ? `month to date, ${num(drivers)} drivers raised ${num(reqs)} requests — ` +
+      `${(reqs / drivers).toFixed(2)} each`
+    : 'every request actually raised — the real denominator';
+
   const metrics = [];
   STAGES.forEach((stage, i) => {
-    const rank = i + 1;
+    const rank = rankOffset + i + 1;
     const add = (metricKey, value) => metrics.push({
       reportName,
-      section: 'lifecycle',
+      section: 'funnel',
       metricKey,
       metricLabel: stage.label,
       value: Number(value || 0),
       priorValue: rank,
       pctDelta: null,
       unit: stage.unit,
-      insightText: stage.note,
+      insightText: stage.top ? seamNote : stage.note,
     });
-    add('prev_day_requests', row[`${stage.key}_prev`]);
-    add('this_week_requests', row[`${stage.key}_week`]);
-    add('this_month_requests', row[`${stage.key}_month`]);
+    add('prev_day_drivers', row[`${stage.key}_prev`]);
+    add('this_week_drivers', row[`${stage.key}_week`]);
+    add('this_month_drivers', row[`${stage.key}_month`]);
+    // Every outcome is a share of Request created, never of whichever stage precedes it.
+    if (!stage.top && stage.unit === 'requests') {
+      metrics.push({
+        reportName, section: 'funnel', metricKey: 'compare_rank',
+        metricLabel: stage.label, value: createdRank, priorValue: rank,
+        pctDelta: null, unit: stage.unit, insightText: stage.note,
+      });
+    }
   });
   return metrics;
 }

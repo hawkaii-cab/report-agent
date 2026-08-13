@@ -682,30 +682,31 @@ Building the block on `challanRequests` anyway would draw a funnel that flatline
 
 ## 23c. Border Tax Drop-off Funnel (`reports/border-tax-funnel.js` → `border_tax_funnel`)
 
-**One continuous funnel**, same section/row contract as §23b, but **every row is counted in distinct drivers** — there is no unit seam, so every retention percentage is a true share of the step it names.
+**One continuous funnel** covering the end-to-end process. Ranks 1–14 are app screens in **distinct drivers**; ranks 15+ are the request tail in **requests** (§23c-ii). There is exactly one unit seam, at rank 15, and it is stated where it happens.
 
-The module was re-instrumented on **2026-08-11**, taking the funnel from 4 rows to 16: the whole payment flow is now measured step by step, and every failure and support exit has its own row.
+The module was re-instrumented on **2026-08-11**, taking the funnel from 4 rows to 16. **Re-ordered 2026-08-13** to the sequence the app actually runs, and the two `businessDataset` request steps were replaced by the production tail.
 
 | Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
 | 1 | Border tax opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'borderTaxNew'` |
 | 2 | Border tax screen not available | `leak` | `screenName = 'border_tax_screen_not_available'` — blocked before the journey started |
-| 3 | Membership gate shown | `drivers` | `screenName = 'border_tax_membership_needed'` — **conditional**, `compare_rank = 1`, `no_dropoff` |
-| 4 | Asked to add wallet money | `drivers` | `screenName = 'border_tax_add_amount_in_wallet'` — **conditional**, `compare_rank = 1`, `no_dropoff` |
-| 5 | Payment screen reached | `drivers` | `screenName = 'parentPaymentStatus'` — `compare_rank = 1` |
-| 6 | Pay-with-Rahi instructions shown | `drivers` | `screenName = 'border_tax_pay_with_rahi_app'` |
+| 3 | Pay-with-Rahi instructions shown | `drivers` | `screenName = 'border_tax_pay_with_rahi_app'` — shown right after the module opens |
+| 4 | Membership gate shown | `drivers` | `screenName = 'border_tax_membership_needed'` — **modal on the pay tap**, `compare_rank = 1`, `no_dropoff` |
+| 5 | Asked to add wallet money | `drivers` | `screenName = 'border_tax_add_amount_in_wallet'` — **modal, insufficient balance**, `compare_rank = 1`, `no_dropoff` |
+| 6 | Payment screen reached | `drivers` | `screenName = 'parentPaymentStatus'` — every formality done, `compare_rank = 1` |
 | 7 | Waiting for the amount | `drivers` | `screenName = 'border_tax_waiting_for_amount'` |
-| 8 | Payment failed | `leak` | `screenName = 'border_tax_payment_failed'` |
-| 9 | Payment not received | `leak` | `screenName = 'border_tax_payment_not_received'` |
-| 10 | Payment window expired | `leak` | `screenName = 'border_tax_payment_expired'` |
-| 11 | Payment screenshots submitted | `drivers` | `screenName = 'border_tax_screenshots_submitted'` |
-| 12 | Request created | `drivers` | `businessDataset.SuvidhaBorderTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
-| 13 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
-| 14 | Receipt not available | `leak` | `screenName = 'border_tax_receipt_not_available'` |
-| 15 | Contacted support from border tax | `exit` | `screenName = 'border_tax_contact_support'` |
-| 16 | Auto request raised | `exit` | `screenName = 'border_tax_auto_request'` |
+| 8 | Payment screenshots submitted | `drivers` | `screenName = 'border_tax_screenshots_submitted'` — **verification** when payment cannot be confirmed |
+| 9 | Payment failed | `leak` | `screenName = 'border_tax_payment_failed'` |
+| 10 | Payment not received | `leak` | `screenName = 'border_tax_payment_not_received'` |
+| 11 | Payment window expired | `leak` | `screenName = 'border_tax_payment_expired'` |
+| 12 | Receipt not available | `leak` | `screenName = 'border_tax_receipt_not_available'` |
+| 13 | Contacted support from border tax | `exit` | `screenName = 'border_tax_contact_support'` |
+| 14 | Auto request raised | `exit` | `screenName = 'border_tax_auto_request'` |
+| 15+ | **Request tail** | `requests` | **§23c-ii** — `production.borderTaxRequests` |
 
-Screen rows come from **`production.driverAppScreenCountEvents`**, request rows from **`businessDataset.SuvidhaBorderTax`**. The module builds one ordered `STEPS` array and splits it by source (`screens` vs `where`) at query time, so rank order is the array order and nothing has to be kept in sync by hand.
+**What changed in the order and why.** The Rahi instructions are shown *immediately after the module opens*, so they moved from rank 6 to rank 3. The membership gate and the wallet top-up are **modals raised when the driver taps pay**, so they follow the instructions rather than preceding the payment screen. The payment screen is reached once every formality is done. The screenshot request is a **verification step** used when a payment cannot be confirmed — it belongs right after "waiting for the amount", not at the end of the journey (it was rank 11, implying it was the last thing a driver does).
+
+Every step now comes from **`production.driverAppScreenCountEvents`**; `STEPS` is one ordered array so rank order is array order.
 
 MTD 2026-08-10 (before the new screens went live): 5,657 → 2,207 (39% of opens) → 1,514 (69%) → 1,479 (98%).
 
@@ -715,32 +716,42 @@ MTD 2026-08-10 (before the new screens went live): 5,657 → 2,207 (39% of opens
 
 **Scope = the `borderTaxNew` module only.** A legacy `borderTax` screen also exists (~1,595 drivers/month) and is **excluded** — a different module with a different flow, so merging them yields a drop-off nobody can act on. The **older** `border_tax_*` custom events (`border_tax_pay_tapped` 406 drivers, `border_tax_upi_payment_selected` 200, `border_tax_wallet_payment_selected` 123, `border_tax_otp_submitted` 2) are **also excluded**: they fire from both modules in equal measure (193 of the 406 `pay_tapped` drivers saw `borderTaxNew`, and exactly 193 saw the legacy screen), so they are a clean subset of neither. The twelve screens added on 2026-08-11 are new-module only and do not have that problem.
 
-⚠ **No request lifecycle *in `businessDataset`*.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD), because it holds only the completed requests in the first place (see the ⚠ box at the top of SUVIDHA_LOGIC.md). The real lifecycle is charted in the separate **Request Lifecycle** block below, from the production table.
+⚠ **`businessDataset.SuvidhaBorderTax` is no longer read by this funnel.** It has **no status column** — only `completedAt` — because it holds only the completed requests (see the ⚠ box at the top of SUVIDHA_LOGIC.md). Its old ranks 12–13 were therefore **mislabelled**: reconciled 2026-08-13 for MTD, its **2,614 rows from 1,699 drivers are exactly production's completed count and its distinct completing drivers**. "Request created 1,699" was really *drivers who already had a completed request*, and "Request completed 1,660" was *those whose completed row also carries a `completedAt` timestamp* — the 39-row gap between the two ranks was a missing-timestamp artefact, not a drop-off. No cancellation could ever appear in either. Replaced by the production tail in §23c-ii.
 
-### 23c-ii. Request Lifecycle block (`reports/request-lifecycle.js`, section `lifecycle`)
+### 23c-ii. Request tail (`reports/request-lifecycle.js`) — ranks 15+, in **requests**
 
-Added **2026-08-13**. A **second block on its own page**, under the app funnel, reading **`production.borderTaxRequests`** — the only source that carries the cancelled / refunded / expired side. Counted in **requests**, not drivers; kept as a separate block precisely because of that unit change (merging it into the funnel above would divide requests by drivers on every retention line).
+Added **2026-08-13**. Not a separate block: these stages are appended to the **same** `funnel` section, continuing its rank order, so one page carries the end-to-end journey — module opened → paid → request raised → completed / cancelled / expired / pending. Source is **`production.borderTaxRequests`**, the only place the failure side exists.
 
-| Rank | Stage | Unit | Condition on `ns = LOWER(TRIM(status))` |
+| Rank | Stage | Unit | Condition on `ns` |
 |---|---|---|---|
-| 1 | Requests created | `requests` | `TRUE` — the real denominator |
-| 2 | Completed | `requests` | `ns = 'completed'` |
-| 3 | Cancelled + refunded | `requests` | `ns IN ('cancelled','refunded')` |
-| 4 | · of which cancelled | `sub` | `ns = 'cancelled'` |
-| 5 | · of which refunded | `sub` | `ns = 'refunded'` |
-| 6 | Still in flight / abandoned | `requests` | `ns NOT IN ('completed','cancelled','refunded')` |
+| 15 | Request created | `requests` | `TRUE` — the real denominator |
+| 16 | Completed | `requests` | `ns = 'completed'` |
+| 17 | Cancelled + refunded | `requests` | `ns IN ('cancelled','refunded')` |
+| 18 | of which cancelled | `leak` | `ns = 'cancelled'` |
+| 19 | of which refunded | `leak` | `ns = 'refunded'` |
+| 20 | Expired | `requests` | `ns = 'expired'` |
+| 21 | Pending | `requests` | `ns = 'pending'` |
+| 22 | Amount added — awaiting fulfilment | `requests` | `ns LIKE 'amountadded%'` |
+| 23 | Payment initiated — money not received | `requests` | `ns LIKE 'paymentinitiated%'` |
+| 24 | Amount missing | `requests` | `ns = 'amountmissing'` |
+| 25 | Request failed | `requests` | `ns = 'failed'` |
+| 26 | Other / unrecognised status | `requests` | everything else |
 
-Ranks 2, 3 and 6 **partition** rank 1 — a request is in exactly one — so `completed + failed + inflight = created` always reconciles, and every percentage is a share of **created**, never of the row above (they are siblings, not a chain). Ranks 4–5 are indented sub-counts under rank 3, drawn without a bar so the failures are not double-counted.
+`ns` = `IFNULL(LOWER(TRIM(status)), '(none)')`. Ranks 16–17 and 20–26 **partition** rank 15 — a request is in exactly one — so the outcomes always add back to Request created (verified 4,882 = 4,882 and 1,206 = 1,206 on 2026-08-12). Each carries `compare_rank = 15` so its percentage is a share of **created**, never of the row above: they are siblings, not a chain. Ranks 18–19 are `leak` callouts, not bars, so the failures are not double-counted.
 
-**Why cancelled and refunded are one stage.** A cancelled request is refunded automatically — two labels, one outcome. The data shows why splitting them misleads: over the 30 days to 2026-08-13 the **`refunded`** rows carry the cancellation evidence (2,608 of 3,239 have `cancelledDetailsCancelledAt`, 2,263 a reason) while the **`cancelled`** rows are nearly empty of it (92 timestamps, 6 reasons). Both sub-counts stay visible under the combined total.
+**Rank 15 names both units.** Its caption carries the driver count — *"month to date, 2,514 drivers raised 4,882 requests — 1.94 each"* — because this is where the funnel changes unit. `funnelSection` prints *"unit changes to requests — not comparable to the step above"* at the seam and suppresses drop-off callouts across it (drop-offs fire only for `kind === 'drivers'`).
 
-MTD 2026-08-12: **4,882 created → 2,614 completed (54%)**, 2,266 cancelled+refunded (889 + 1,377), 2 in flight. Against `businessDataset`'s completed-only view the same month implies ~100%.
+**Why cancelled and refunded are one stage.** A cancelled request is refunded automatically — two labels, one outcome. Splitting them misleads: over the 30 days to 2026-08-13 the **`refunded`** rows carry the cancellation evidence (2,608 of 3,239 have `cancelledDetailsCancelledAt`, 2,263 a reason) while the **`cancelled`** rows are nearly empty of it (92 timestamps, 6 reasons).
 
-⚠ **Status is normalised.** `LOWER(TRIM(status))` — production carries whitespace/spelling variants of one state (challan alone has `amountAdded`, `amountAdded ` and `amountAddedByAgent`); matching raw status silently splits a bucket.
+MTD 2026-08-12: **4,882 created → 2,614 completed (54%)**, 2,266 cancelled+refunded (889 + 1,377), 1 pending, 1 payment-initiated.
+
+⚠ **Rank 25 is "Request failed", not "Payment failed".** `funnelSection` groups steps by `metricLabel`, and the border tax app funnel already has a `Payment failed` leak at rank 9. The duplicate label silently merged the two rows into one and dropped a rank — caught on the first render. **Any new stage label must be unique within its section.**
+
+⚠ **Status is normalised**, with prefix matches for the `amountAdded*` and `paymentInitiated*` families — production carries whitespace/spelling variants of one state (challan alone has `amountAdded`, `amountAdded ` and `amountAddedByAgent`), and state tax fires `paymentInitiatedExtra` more than any other status. A status this file has never seen lands in **Other** rather than vanishing.
 
 ⚠ **Dedup is mandatory.** `ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) = 1` — the curated table is not perfectly unique (28,838 rows / 28,837 docIds over 90 days). The sibling **`*Raw` tables are append-only change logs at ~3 rows per request and must never be counted.**
 
-⚠ **The prev-day column is immature.** Stages bucket by request **creation** day, so a request raised yesterday and finished today still counts as in flight for yesterday; the prev-day completion rate always understates. The bars are drawn from the **month** window for that reason.
+⚠ **The prev-day column is immature.** Stages bucket by request **creation** day, so a request raised yesterday and finished today still counts as pending for yesterday; the prev-day completion rate always understates. Bars are drawn from the **month** window for that reason.
 
 ⚠ **`parentPaymentStatus` is still one route.** QR shown / waiting / receipt all render **inside** it, so rank 5 remains a single counter for the whole payment screen. Ranks 6–11 sit *alongside* it as the individually instrumented moments of that flow, they are not a decomposition of it — a driver can appear in rank 5 and in several of ranks 6–11.
 
@@ -750,19 +761,18 @@ MTD 2026-08-12: **4,882 created → 2,614 completed (54%)**, 2,266 cancelled+ref
 
 ## 23d. State Tax Drop-off Funnel (`reports/state-tax-funnel.js` → `state_tax_funnel`)
 
-Same contract as §23c — **every step in distinct drivers**, no unit seam.
+Same contract as §23c — app screens in **distinct drivers**, then the request tail in **requests**. **Re-sourced 2026-08-13**: the two `businessDataset` request steps were removed and the production tail appended, so the screen steps renumber 1–5 and the tail starts at rank 6. The screen order is unchanged — only border tax's order was corrected.
 
 | Rank | Step label | Unit | Source / condition |
 |---|---|---|---|
 | 1 | State tax opened | `drivers` | `driverAppScreenCountEvents`, `screenName = 'stateTax'` |
 | 2 | Payment method tapped | `drivers` | `screenName IN ('state_tax_upi_payment_tapped','state_tax_wallet_payment_tapped')` — counted **once** per driver across both |
-| 3 | Request created | `drivers` | `businessDataset.SuvidhaStateTax`, `COUNT(DISTINCT driverId)`, `driverId IS NOT NULL` |
-| 4 | Request completed | `drivers` | same **AND `completedAt IS NOT NULL`** |
-| 5 | Cancelled / refunded | `leak` | `screenName IN ('state_tax_cancel_confirmed','state_tax_refund_confirmed')` — terminal, red callout, no bar |
-| 6 | Tapped Rahi Support | `exit` | `screenName = 'state_tax_rahi_support'` — amber callout, no bar |
-| 7 | Support request generated | `exit` | `screenName = 'state_tax_support_request_generated'` — amber callout, no bar |
+| 3 | Cancelled / refunded | `leak` | `screenName IN ('state_tax_cancel_confirmed','state_tax_refund_confirmed')` — terminal, red callout, no bar |
+| 4 | Tapped Rahi Support | `exit` | `screenName = 'state_tax_rahi_support'` — amber callout, no bar |
+| 5 | Support request generated | `exit` | `screenName = 'state_tax_support_request_generated'` — amber callout, no bar |
+| 6+ | **Request tail** | `requests` | **§23d-ii** — `production.stateTaxRequests` |
 
-MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
+MTD 2026-08-12: 3,608 opened → 197 tapped a payment method (5.5%) → 1,206 requests created → 74 completed.
 
 ⚠ **Ranks 6–7 went live 2026-08-11** and had fired **zero** events before that date. Support is reachable from **anywhere** in the journey, so the two rows are deliberately **not** slotted between stages — they hang at the bottom with the cancel/refund leak, as amber callouts with no bar and no retention percentage. Rank 7 is the outcome of rank 6, but both are measured independently against nothing: a support request can also be raised without the Rahi Support tap.
 
@@ -772,17 +782,29 @@ MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
 
 ⚠ **Measurement gap between ranks 2 and 3.** The app is documented as firing `state_tax_request_submitted` when the submit bottom sheet is confirmed — the natural "intent" step immediately before payment method — but that event produces **zero rows** in `production.driverAppScreenCountEvents`. It is not reaching the analytics table, so it cannot be charted. If it starts landing, insert it between ranks 2 and 3.
 
-⚠ **No payment lifecycle *in `businessDataset`*.** `SuvidhaStateTax` has **no status column** — only `completedAt` — and ran **100%** completed MTD (141 of 141 rows), which is why ranks 3 and 4 are equal. That 100% is an artefact of the table holding only completed requests; the real lifecycle is the block below.
+⚠ **`businessDataset.SuvidhaStateTax` is no longer read by this funnel.** It has **no status column** — only `completedAt` — and ran **100%** completed MTD (141 of 141 rows), which is why its old ranks 3 and 4 were equal: they were two views of the same completed-only set. For state tax the omission was almost the entire service — 148 requests visible against 2,622 in production over the 30 days to 2026-08-13, i.e. **5.6%**. Replaced by the production tail in §23d-ii.
 
 ⚠ **Leak is app-event based, not table based.** The cancel/refund counts come from the app dialogs, not from `SuvidhaStateTax` (which has no cancelled state), so the leak is **not** subtractable from ranks 3–4. `state_tax_cancel_refund_confirmed` is documented in the app audit but produces zero rows and is not counted.
 
-### 23d-ii. Request Lifecycle block (`reports/request-lifecycle.js`, section `lifecycle`)
+### 23d-ii. Request tail (`reports/request-lifecycle.js`) — ranks 6+, in **requests**
 
-Added **2026-08-13**. Identical stage contract, normalisation, dedup rule and caveats to **§23c-ii** — same shared module, only the table differs: **`production.stateTaxRequests`**.
+Added **2026-08-13**. Identical stage contract, normalisation, dedup rule and caveats to **§23c-ii** — same shared module, only the table differs (**`production.stateTaxRequests`**) and the offset (state tax has 5 screen steps, so the tail starts at rank 6). Appended to the same `funnel` section, not a separate block.
 
-**State tax is where this block matters most.** `businessDataset.SuvidhaStateTax` saw **148** requests over the 30 days to 2026-08-13 against **2,622** in production — it was showing **5.6%** of the service.
+**State tax is where this matters most.** `businessDataset.SuvidhaStateTax` saw **148** requests over the 30 days to 2026-08-13 against **2,622** in production — it was showing **5.6%** of the service.
 
-MTD 2026-08-12: **1,206 created → 74 completed (6.1%)**, 352 cancelled+refunded (47 + 305), and **780 still in flight / abandoned (65%)**. That in-flight majority is the finding — `paymentInitiatedExtra`, `expired`, `amountAdded`, `paymentInitiated` and `amountMissing` between them hold two-thirds of every state tax request raised, so most requests never reach a terminal state at all. Border tax by contrast leaves only 2 requests in flight.
+MTD 2026-08-12, and the spread is the finding:
+
+| stage | requests | share of created |
+|---|---|---|
+| Request created | 1,206 | — (197 drivers tapped a payment method) |
+| Completed | 74 | **6.1%** |
+| Cancelled + refunded | 352 (47 + 305) | 29% |
+| **Payment initiated — money not received** | **434** | **36%** |
+| Expired | 219 | 18% |
+| Amount added — awaiting fulfilment | 117 | 9.7% |
+| Amount missing | 10 | 0.8% |
+
+**More than a third of state tax requests never see the money land**, and another 18% simply expire. Only 6% complete. Border tax by contrast ends with 1 pending and 1 payment-initiated out of 4,882.
 
 ---
 
