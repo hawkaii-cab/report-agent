@@ -666,6 +666,10 @@ Bars share **one scale**, anchored on rank 1. The payment stages are ~3% of it, 
 
 `partnerDetails_id` on `SubChallanRequests` **is** the driverId (119 of 125 rows join `production.drivers.driverId`; 39 of the 41 payer drivers also have `challanNew` events). See `SUVIDHA_LOGIC.md` §7 (Challan Analytics) for the money-side view of the same table.
 
+⚠ **No Request Lifecycle block — deliberately.** Border tax and state tax gained one on 2026-08-13 (§23c-ii, §23d-ii); challan did **not**, because it has no live production request table to read. Re-verified 2026-08-13: **`production.challanRequests` and `challanRequestsRaw` both end at 2026-07-17** (46,635 / 74,495 rows, first 2026-02-24) and `businessDataset.SuvidhaChallanRequests` ends 2026-07-16. The live table is **`businessDataset.SubChallanRequests`** (2026-07-09 → present, 213 rows), which carries **no `status` column at all** — its state lives in `challanWalaStatus`, `subStatus`, `aiAgentStatus_status` / `aiAgentWorkStatus`, a different vocabulary belonging to the challanWala + AI-agent pipeline that replaced the old flow.
+
+Building the block on `challanRequests` anyway would draw a funnel that flatlines to zero after 2026-07-17 — worse than no block. The intended stage ladder is known and recorded for when the mapping is done: **`paymentInitiated` (money not received) → `amountAdded` (money received, challan still to be filed) → `pending` → `completed` / `refunded` / `expired`**. Note that ladder makes `paymentInitiated` a *pre-payment* state, so a challan lifecycle block should count "created" from `amountAdded` onward, unlike §23c-ii where rank 1 is every row. Blocked on mapping `SubChallanRequests`' status fields onto it.
+
 ---
 
 ## 23c. Border Tax Drop-off Funnel (`reports/border-tax-funnel.js` → `border_tax_funnel`)
@@ -703,7 +707,32 @@ MTD 2026-08-10 (before the new screens went live): 5,657 → 2,207 (39% of opens
 
 **Scope = the `borderTaxNew` module only.** A legacy `borderTax` screen also exists (~1,595 drivers/month) and is **excluded** — a different module with a different flow, so merging them yields a drop-off nobody can act on. The **older** `border_tax_*` custom events (`border_tax_pay_tapped` 406 drivers, `border_tax_upi_payment_selected` 200, `border_tax_wallet_payment_selected` 123, `border_tax_otp_submitted` 2) are **also excluded**: they fire from both modules in equal measure (193 of the 406 `pay_tapped` drivers saw `borderTaxNew`, and exactly 193 saw the legacy screen), so they are a clean subset of neither. The twelve screens added on 2026-08-11 are new-module only and do not have that problem.
 
-⚠ **No request lifecycle.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD). There is nothing to chart between "created" and "completed"; the drop-off story is entirely in the app steps, which is what ranks 2–11 now measure.
+⚠ **No request lifecycle *in `businessDataset`*.** `SuvidhaBorderTax` has **no status column** — only `completedAt` — and runs ~99% completed (6,577 of 6,660 rows MTD), because it holds only the completed requests in the first place (see the ⚠ box at the top of SUVIDHA_LOGIC.md). The real lifecycle is charted in the separate **Request Lifecycle** block below, from the production table.
+
+### 23c-ii. Request Lifecycle block (`reports/request-lifecycle.js`, section `lifecycle`)
+
+Added **2026-08-13**. A **second block on its own page**, under the app funnel, reading **`production.borderTaxRequests`** — the only source that carries the cancelled / refunded / expired side. Counted in **requests**, not drivers; kept as a separate block precisely because of that unit change (merging it into the funnel above would divide requests by drivers on every retention line).
+
+| Rank | Stage | Unit | Condition on `ns = LOWER(TRIM(status))` |
+|---|---|---|---|
+| 1 | Requests created | `requests` | `TRUE` — the real denominator |
+| 2 | Completed | `requests` | `ns = 'completed'` |
+| 3 | Cancelled + refunded | `requests` | `ns IN ('cancelled','refunded')` |
+| 4 | · of which cancelled | `sub` | `ns = 'cancelled'` |
+| 5 | · of which refunded | `sub` | `ns = 'refunded'` |
+| 6 | Still in flight / abandoned | `requests` | `ns NOT IN ('completed','cancelled','refunded')` |
+
+Ranks 2, 3 and 6 **partition** rank 1 — a request is in exactly one — so `completed + failed + inflight = created` always reconciles, and every percentage is a share of **created**, never of the row above (they are siblings, not a chain). Ranks 4–5 are indented sub-counts under rank 3, drawn without a bar so the failures are not double-counted.
+
+**Why cancelled and refunded are one stage.** A cancelled request is refunded automatically — two labels, one outcome. The data shows why splitting them misleads: over the 30 days to 2026-08-13 the **`refunded`** rows carry the cancellation evidence (2,608 of 3,239 have `cancelledDetailsCancelledAt`, 2,263 a reason) while the **`cancelled`** rows are nearly empty of it (92 timestamps, 6 reasons). Both sub-counts stay visible under the combined total.
+
+MTD 2026-08-12: **4,882 created → 2,614 completed (54%)**, 2,266 cancelled+refunded (889 + 1,377), 2 in flight. Against `businessDataset`'s completed-only view the same month implies ~100%.
+
+⚠ **Status is normalised.** `LOWER(TRIM(status))` — production carries whitespace/spelling variants of one state (challan alone has `amountAdded`, `amountAdded ` and `amountAddedByAgent`); matching raw status silently splits a bucket.
+
+⚠ **Dedup is mandatory.** `ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) = 1` — the curated table is not perfectly unique (28,838 rows / 28,837 docIds over 90 days). The sibling **`*Raw` tables are append-only change logs at ~3 rows per request and must never be counted.**
+
+⚠ **The prev-day column is immature.** Stages bucket by request **creation** day, so a request raised yesterday and finished today still counts as in flight for yesterday; the prev-day completion rate always understates. The bars are drawn from the **month** window for that reason.
 
 ⚠ **`parentPaymentStatus` is still one route.** QR shown / waiting / receipt all render **inside** it, so rank 5 remains a single counter for the whole payment screen. Ranks 6–11 sit *alongside* it as the individually instrumented moments of that flow, they are not a decomposition of it — a driver can appear in rank 5 and in several of ranks 6–11.
 
@@ -735,9 +764,17 @@ MTD 2026-07-30: 7,299 → 421 (5.8%) → 134 (32%) → 134 (100%); leak 99.
 
 ⚠ **Measurement gap between ranks 2 and 3.** The app is documented as firing `state_tax_request_submitted` when the submit bottom sheet is confirmed — the natural "intent" step immediately before payment method — but that event produces **zero rows** in `production.driverAppScreenCountEvents`. It is not reaching the analytics table, so it cannot be charted. If it starts landing, insert it between ranks 2 and 3.
 
-⚠ **No payment lifecycle.** `SuvidhaStateTax` has **no status column** — only `completedAt` — and ran **100%** completed MTD (141 of 141 rows), which is why ranks 3 and 4 are equal.
+⚠ **No payment lifecycle *in `businessDataset`*.** `SuvidhaStateTax` has **no status column** — only `completedAt` — and ran **100%** completed MTD (141 of 141 rows), which is why ranks 3 and 4 are equal. That 100% is an artefact of the table holding only completed requests; the real lifecycle is the block below.
 
 ⚠ **Leak is app-event based, not table based.** The cancel/refund counts come from the app dialogs, not from `SuvidhaStateTax` (which has no cancelled state), so the leak is **not** subtractable from ranks 3–4. `state_tax_cancel_refund_confirmed` is documented in the app audit but produces zero rows and is not counted.
+
+### 23d-ii. Request Lifecycle block (`reports/request-lifecycle.js`, section `lifecycle`)
+
+Added **2026-08-13**. Identical stage contract, normalisation, dedup rule and caveats to **§23c-ii** — same shared module, only the table differs: **`production.stateTaxRequests`**.
+
+**State tax is where this block matters most.** `businessDataset.SuvidhaStateTax` saw **148** requests over the 30 days to 2026-08-13 against **2,622** in production — it was showing **5.6%** of the service.
+
+MTD 2026-08-12: **1,206 created → 74 completed (6.1%)**, 352 cancelled+refunded (47 + 305), and **780 still in flight / abandoned (65%)**. That in-flight majority is the finding — `paymentInitiatedExtra`, `expired`, `amountAdded`, `paymentInitiated` and `amountMissing` between them hold two-thirds of every state tax request raised, so most requests never reach a terminal state at all. Border tax by contrast leaves only 2 requests in flight.
 
 ---
 

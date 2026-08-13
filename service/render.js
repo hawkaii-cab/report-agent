@@ -2045,6 +2045,13 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       sectionContent.push(funnelSection(
         metrics.filter(m => m.reportName === sec.name), sec.color, FUNNEL_COPY[sec.name]));
     }
+    // Request-lifecycle block, drawn under the app-screen funnel it belongs to. Renders only
+    // for the sections whose service has a live production request table (LIFECYCLE_COPY), and
+    // returns empty if the rollup emitted no 'lifecycle' rows for the date.
+    if (LIFECYCLE_COPY[sec.name]) {
+      sectionContent.push(lifecycleSection(
+        metrics.filter(m => m.reportName === sec.name), sec.color, LIFECYCLE_COPY[sec.name]));
+    }
     if (sec.name === "app_usage") {
       // section 'usage_data' only — app_usage also emits a 'headline' total_app_users row
       // that belongs on the KEY METRICS page, not as a feature row in this table.
@@ -3201,6 +3208,213 @@ function funnelSection(metrics, color, opts) {
       { text: footnote || "", fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0] },
     ],
     margin: [0, 10, 0, 0],
+  };
+}
+
+// Per-section copy for the request-lifecycle block: which production table it reads and which
+// businessDataset table it is correcting. Absent = the section renders no lifecycle block.
+const LIFECYCLE_COPY = {
+  border_tax_funnel: {
+    source: "production.borderTaxRequests",
+    completedOnly: "businessDataset.SuvidhaBorderTax",
+  },
+  state_tax_funnel: {
+    source: "production.stateTaxRequests",
+    completedOnly: "businessDataset.SuvidhaStateTax",
+  },
+};
+
+// Request lifecycle block — what actually happened to the requests, drawn UNDER the app-screen
+// funnel of the same section (rows from reports/request-lifecycle.js, section 'lifecycle').
+//
+// Deliberately its own block rather than extra bars on the funnel above: that funnel counts
+// distinct DRIVERS through app screens, this counts REQUESTS. A bar chart that silently changes
+// unit halfway down produces retention percentages nobody can act on.
+//
+// Percentages are shares of "Requests created" — never of the row above — because the three
+// lower stages are SIBLINGS that partition the top one, not links in a chain. Outcome colours
+// (green / red / amber) rather than a funnel ramp, for the same reason: these are destinations.
+function lifecycleSection(metrics, color, opts) {
+  const accent = color || INDIGO;
+  const { source, completedOnly } = opts || {};
+
+  const byStage = {};
+  metrics.filter((m) => m.section === "lifecycle").forEach((m) => {
+    const s = (byStage[m.metricLabel] ||= {
+      label: m.metricLabel, note: m.insightText, rank: m.priorValue, kind: m.unit,
+      prev: 0, week: 0, month: 0,
+    });
+    if (m.metricKey === "prev_day_requests") s.prev = m.value;
+    if (m.metricKey === "this_week_requests") s.week = m.value;
+    if (m.metricKey === "this_month_requests") s.month = m.value;
+  });
+
+  const stages = Object.values(byStage).sort((a, b) => a.rank - b.rank);
+  if (!stages.length) return { text: "" };
+
+  const created = stages[0];
+  // Nothing raised in the window — a bar block would be four empty tracks saying nothing.
+  if (!created || !created.month) return { text: "" };
+
+  const TRACK = 290;
+  const MIN_BAR = 7;
+  const INSIDE_MIN = 46;
+  const LABEL_W = 190;
+  // created · completed · cancelled+refunded · in flight — outcome colours, in emit order.
+  const FILLS = [accent, "#15803d", "#b91c1c", "#b45309"];
+
+  const rows = [];
+  let barIdx = -1;
+  stages.forEach((s) => {
+    // Sub-count (cancelled / refunded): an indented figure under the combined stage, no bar —
+    // drawing a bar for each would read as two more stages and double-count the failures.
+    if (s.kind === "sub") {
+      const share = created.month ? (s.month / created.month) * 100 : 0;
+      rows.push({
+        columns: [
+          { width: 22, text: "" },
+          {
+            width: LABEL_W - 22,
+            stack: [
+              { text: s.label, fontSize: 8.5, color: INK },
+              { text: s.note || "", fontSize: 6.5, color: MUTED, margin: [0, 1, 0, 0] },
+            ],
+          },
+          {
+            width: "auto",
+            text: [
+              { text: num(s.month), bold: true, fontSize: 9.5, color: INK },
+              { text: `  ${share < 10 ? share.toFixed(1) : Math.round(share)}% of created`, fontSize: 7, color: MUTED },
+            ],
+            margin: [0, 1, 0, 0],
+          },
+          { width: "*", text: "" },
+        ],
+        columnGap: 0,
+        margin: [0, 0, 0, 5],
+        unbreakable: true,
+      });
+      return;
+    }
+
+    const i = (barIdx += 1);
+    const share = created.month ? (s.month / created.month) * 100 : 0;
+    const shareNote = i === 0
+      ? "the real denominator — 100%"
+      : `${share < 10 ? share.toFixed(1) : Math.round(share)}% of requests created`;
+
+    const barW = Math.max(MIN_BAR, Math.round((s.month / created.month) * TRACK));
+    const inside = barW >= INSIDE_MIN;
+    const countText = [
+      { text: num(s.month), bold: true, fontSize: 11 },
+      { text: " requests", fontSize: 7 },
+    ];
+
+    const barCell = {
+      table: {
+        widths: [barW],
+        body: [[{
+          text: inside ? countText : "",
+          color: "#FFFFFF", alignment: "left",
+          margin: inside ? [10, 6, 10, 6] : [0, 9, 0, 9],
+          fillColor: FILLS[Math.min(i, FILLS.length - 1)],
+        }]],
+      },
+      layout: "noBorders",
+      width: "auto",
+    };
+
+    rows.push({
+      columns: [
+        {
+          width: LABEL_W,
+          stack: [
+            { text: s.label, fontSize: 10, bold: true, color: INK },
+            { text: s.note || "", fontSize: 7, color: MUTED, margin: [0, 1, 0, 0] },
+            { text: shareNote, fontSize: 7, bold: true, color: accent, margin: [0, 1, 0, 0] },
+          ],
+        },
+        ...(inside ? [barCell] : [barCell, {
+          width: "auto",
+          text: countText.map((t) => ({ ...t, color: INK })),
+          margin: [6, 5, 0, 0],
+        }]),
+        { width: "*", text: "" },
+      ],
+      columnGap: 0,
+      margin: [0, 0, 0, 6],
+      unbreakable: true,
+    });
+  });
+
+  // Three-window counts, same table furniture as the funnel above it.
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+  const tableBody = [[
+    { text: "STAGE", ...headerStyle, alignment: "left" },
+    { text: "PREV DAY", ...headerStyle, alignment: "right" },
+    { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+    { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+  ]];
+  stages.forEach((s) => {
+    tableBody.push([
+      { text: s.label, ...cellStyle, color: s.kind === "sub" ? MUTED : INK },
+      { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  const completed = stages.find((s) => s.kind !== "sub" && /completed/i.test(s.label));
+  const rate = completed && created.month ? (completed.month / created.month) * 100 : null;
+
+  return {
+    stack: [
+      {
+        // Own page. The app-screen funnel above already fills one, so without this the block
+        // lands wherever the funnel happens to end and splits a stage across the fold — the
+        // state tax block broke between "Completed" and its own percentage on the first cut.
+        text: "REQUEST LIFECYCLE",
+        pageBreak: "before",
+        fontSize: 8, bold: true, color: accent, characterSpacing: 0.4,
+        margin: [12, 14, 0, 3],
+      },
+      {
+        text: `Counted in requests, not drivers, from ${source || "the production request table"} — ` +
+          `the only source that carries the cancelled / refunded side. The three lower stages ` +
+          `partition the top one, so they always add back to requests created.`,
+        fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
+      },
+      { stack: rows, margin: [12, 0, 0, 4] },
+      {
+        table: { headerRows: 1, widths: ["*", "auto", "auto", "auto"], body: tableBody },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => accent,
+          paddingLeft: (i) => (i === 0 ? 0 : 12),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 6, 0, 3],
+      },
+      {
+        text: rate != null
+          ? `True completion rate — ${rate < 10 ? rate.toFixed(1) : Math.round(rate)}% of all requests created this month. ` +
+            `${completedOnly || "The businessDataset table"} stores only the completed rows, so any rate computed there is ` +
+            `completed ÷ completed and reads near 100%.`
+          : "",
+        fontSize: 7.5, bold: true, color: INK, margin: [12, 8, 0, 0],
+      },
+      {
+        text: "Stages bucket by request CREATION day, so a request raised yesterday and finished today " +
+          "still counts as in flight for yesterday — the prev-day completion rate always understates. " +
+          "Read the month column. Counts take the newest row per docId; the *Raw change-log tables are never counted.",
+        fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0],
+      },
+    ],
+    margin: [0, 6, 0, 0],
   };
 }
 

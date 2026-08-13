@@ -28,9 +28,20 @@
 //
 // SuvidhaStateTax has no status column — only completedAt — and runs 100% completed, so there
 // is no payment lifecycle to funnel. The whole drop-off story is in the app steps.
+//
+// SECOND BLOCK — REQUEST LIFECYCLE. Everything above counts DISTINCT DRIVERS moving through app
+// screens. Below it the section also carries a request-lifecycle block (section 'lifecycle',
+// reports/request-lifecycle.js) counted in REQUESTS from `production.stateTaxRequests` — the
+// only place the cancelled / refunded / expired side of the story exists, and for state tax it
+// is most of the story: businessDataset saw 148 requests over the 30 days to 2026-08-13 against
+// 2,622 in production. The two blocks are kept separate because their units differ.
 const { query, weekStartMonday, monthStart } = require('./lib');
+const { buildLifecycle } = require('./request-lifecycle');
 
 const REPORT_NAME = 'state_tax_funnel';
+
+// The full-lifecycle table; `businessDataset.SuvidhaStateTax` holds only completed requests.
+const PROD_TABLE = 'stateTaxRequests';
 
 // Screen/event steps, in funnel order. `screens` is matched against
 // production.driverAppScreenCountEvents.screenName (custom events land in the same table).
@@ -207,6 +218,8 @@ async function build(reportDate) {
   });
 
   TAIL_STEPS.forEach((step) => push(step, step.kind, screenVals(step)));
+
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params));
 
   return { metrics, series: [] };
 }

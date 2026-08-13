@@ -53,9 +53,21 @@
 //
 // Not a strict subset chain: ~10% of requesters have no 'borderTaxNew' event in the window
 // (deep link, or the legacy module). Counts still fall monotonically, so the funnel holds.
+//
+// SECOND BLOCK — REQUEST LIFECYCLE. Everything above counts DISTINCT DRIVERS moving through app
+// screens. Below it the section also carries a request-lifecycle block (section 'lifecycle',
+// reports/request-lifecycle.js) counted in REQUESTS from `production.borderTaxRequests` — the
+// only place the cancelled / refunded / expired side of the story exists. The two blocks are
+// kept separate precisely because their units differ; merging them would turn every retention
+// percentage above into a ratio of requests to drivers.
 const { query, weekStartMonday, monthStart } = require('./lib');
+const { buildLifecycle } = require('./request-lifecycle');
 
 const REPORT_NAME = 'border_tax_funnel';
+
+// The full-lifecycle table. `businessDataset.SuvidhaBorderTax` (REQ_TABLE below) holds only the
+// completed requests, so it cannot see a cancellation — see SUVIDHA_LOGIC.md.
+const PROD_TABLE = 'borderTaxRequests';
 
 const REQ_TABLE = '`bwi-cabswalle.businessDataset.SuvidhaBorderTax`';
 
@@ -278,6 +290,8 @@ async function build(reportDate) {
     if (step.compareTo) row('compare_rank', step.compareTo);
     if (step.noDropoff) row('no_dropoff', 1);
   });
+
+  metrics.push(...await buildLifecycle(REPORT_NAME, PROD_TABLE, params));
 
   return { metrics, series: [] };
 }
