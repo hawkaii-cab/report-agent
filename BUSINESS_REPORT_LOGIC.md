@@ -222,8 +222,40 @@ Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by
 | **Booking / Suvidha / Other** (`booking_consumption`, `suvidha_consumption`, `others_consumption`) | per-category splits of Wallet Consumption. |
 | **Hold Amount (Guaranteed Trips)** (`guaranteed_hold_amount`) | from `businessDataset.guaranteedTrips`: `SUM(advanceAmount)` where `status IN ('driverAssigned','driverAssigningManually','tripLocked','started')`, by `createdAt` day. **Not** part of Wallet Consumption. |
 | **Border Tax / State Tax Check / Challan Check Wallet** (`suvidha_*_wallet`) | `v_suvidha_wallet_daily` subcategory splits — see SUVIDHA_LOGIC §3. |
+| **Wallet Lead Consumption** (`lead_wallet_consumption`) | **Not from `Wallet`** — `v_lead_model_daily.lead_wallet_spend` ← `businessDataset.LeadPayments`, `SUM(amount)` where `paymentDetails_status = TRUE` **AND `paymentDetails_source = 'wallet'`**, by `paymentDetails_at` IST day. A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Lead Panel (part of Other)". |
 
-**Check:** Wallet Consumption = Booking + Suvidha + Other.
+**Check:** Wallet Consumption = Booking + Suvidha + Other. **Lead is inside Other — do not add it to that sum.**
+
+### 5.1 Wallet Lead Consumption — the wallet side of the lead panel (added 2026-08-18)
+
+Money drivers spend buying leads, funded from their wallet. Rendered as a **Wallet Lead
+Consumption** KPI card in the Wallet group on all three horizons, and as a
+"Lead Panel (part of Other)" breakdown row in the Wallet section.
+
+⚠ **It cannot be derived from `businessDataset.Wallet`, which is why it reads the lead view
+instead.** A lead debit is indistinguishable inside `Wallet`: it lands under
+`category = 'others'` with a **NULL `subcategory`** (all 818 rows ever), and
+`LeadPayments.paymentDetails_ledgerId` matches **neither** `Wallet.walletTxId` **nor**
+`Wallet.referenceId` (0 of 110, both directions). So `others` wallet debits are a strict
+**superset** of lead spend — ₹1,727 vs ₹1,498 on 2026-08-17, and ₹7,416 vs ₹946 on 08-13 —
+and `LeadPayments` is the only usable source.
+
+⚠ **Therefore it does NOT reconcile into the Booking + Suvidha + Other check.** It is a
+sub-part of Other, reported for visibility. Adding it as a fourth term double-counts.
+
+⚠ **Same money as "Lead Sales Revenue" (`lead_revenue`) seen from the wallet side, but a
+deliberately SEPARATE key.** `lead_revenue` counts every lead purchase whatever funded it;
+`lead_wallet_consumption` counts only the wallet-funded ones. They are equal today
+(`paymentDetails_source = 'wallet'` on 110 of 110) and are allowed to diverge later without
+either label becoming a lie — the reason the source filter is written into the view rather
+than relying on the current data happening to be 100% wallet. Contrast §2.1, where **Lead
+Collection** deliberately *reuses* `lead_deposit_collected`: there the two labels describe the
+same quantity by definition, here they only coincide.
+
+Values on 2026-08-17: prev day **₹1,498** · month-to-date **₹5,248** · year-to-date **₹5,248**.
+
+Emitted by `reports/consumption.js` (prev-day) and by `month-progress.js` / `year-progress.js`
+(MTD / YTD) — the four-place path in CLAUDE.md, minus a forecast entry (no trend chart).
 
 ---
 

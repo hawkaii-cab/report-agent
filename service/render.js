@@ -1921,6 +1921,20 @@ const COVER_KPIS = [
       { key: "wallet_consumption", label: "Wallet Consumption" },
       { key: "booking_consumption", label: "Wallet Booking Consumption" },
       { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      // Lead-panel spend funded from driver wallets. Source-filtered at the view
+      // (`v_lead_model_daily.lead_wallet_spend`, paymentDetails_source='wallet'), NOT derived
+      // from businessDataset.Wallet — a lead debit is indistinguishable there (category
+      // 'others', NULL subcategory, no join key back to LeadPayments).
+      //
+      // ⚠ This is a NAMED SUB-PART of the 'others' slice of Wallet Consumption, not a fourth
+      // sibling of Booking / Suvidha. `others` carries non-lead spend too and stays larger
+      // (₹1,727 vs ₹1,498 on 2026-08-17), so these cards do NOT sum to Wallet Consumption.
+      //
+      // Same money as the Revenue group's "Lead Sales Revenue" seen from the wallet side, but
+      // deliberately a SEPARATE key: lead_revenue counts every purchase whatever funded it,
+      // this one counts only the wallet-funded ones. They agree today (110/110 wallet) and are
+      // allowed to diverge later without either label becoming a lie.
+      { key: "lead_wallet_consumption", label: "Wallet Lead Consumption" },
       { key: "driver_wallet_balance", label: "Driver Wallet Balance" },
     ]
   },

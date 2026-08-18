@@ -33,6 +33,7 @@ const LABELS = {
   suvidha_state_tax_check_wallet: 'State Tax Check Wallet',
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   guaranteed_hold_amount: 'Hold Amount (Guaranteed Trips)',
+  lead_wallet_consumption: 'Lead Panel Wallet Spend',
   suvidha_tax: 'Suvidha Govt Amount Paid',
   suvidha_govt_amount_collection: 'Suvidha Govt Amount Collection',
   suvidha_revenue_collection: 'Suvidha Revenue Collection',
@@ -223,7 +224,11 @@ async function build(reportDate) {
   // and render.js labels their cards "current level" instead of "year-to-date".
   const [led] = await query(
     'SELECT IFNULL(SUM(lead_revenue), 0) AS lead_revenue, ' +
-    `IFNULL(SUM(lead_new_deposits), 0) * ${DEPOSIT_AMOUNT} AS lead_deposit_collected ` +
+    `IFNULL(SUM(lead_new_deposits), 0) * ${DEPOSIT_AMOUNT} AS lead_deposit_collected, ` +
+    // Wallet-funded lead spend — a THIRD flow that sums over the window, alongside
+    // lead_revenue and the deposit flow. Source-filtered in the view; see
+    // reports/sql/v_lead_model_daily.sql and reports/consumption.js.
+    'IFNULL(SUM(lead_wallet_spend), 0) AS lead_wallet_consumption ' +
     'FROM `bwi-cabswalle.reporting.v_lead_model_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
   // As of the report date, not live — see reports/month-progress.js.

@@ -22,7 +22,22 @@ WITH payments AS (
     DATE(paymentDetails_at, 'Asia/Kolkata') AS istDate,
     SUM(amount)                             AS lead_revenue,
     COUNT(*)                                AS lead_purchases,
-    COUNT(DISTINCT driverDetails_id)        AS lead_paying_drivers
+    COUNT(DISTINCT driverDetails_id)        AS lead_paying_drivers,
+    -- Wallet-funded slice of the same money, for the Wallet section's
+    -- `lead_wallet_consumption` card (reports/consumption.js).
+    --
+    -- Today this equals lead_revenue exactly: every lead purchase is paid from the driver's
+    -- wallet (paymentDetails_source = 'wallet', 110 of 110). The filter is written anyway so
+    -- the number can never quietly stop meaning "from wallet" — if a gateway-funded purchase
+    -- ever appears, this column drops it and lead_revenue does not, which is the whole point
+    -- of reporting it separately instead of relabelling lead_revenue.
+    --
+    -- ⚠ There is NO way to derive this from businessDataset.Wallet. A lead debit lands under
+    -- category='others' with a NULL subcategory (all 818 rows), and LeadPayments'
+    -- paymentDetails_ledgerId matches neither Wallet.walletTxId nor Wallet.referenceId
+    -- (0 of 110, both ways). So `others` wallet debits are a strict SUPERSET of lead spend
+    -- (₹1,727 vs ₹1,498 on 2026-08-17) and LeadPayments is the only usable source.
+    SUM(IF(paymentDetails_source = 'wallet', amount, 0)) AS lead_wallet_spend
   FROM `bwi-cabswalle.businessDataset.LeadPayments`
   WHERE paymentDetails_status = TRUE AND paymentDetails_at IS NOT NULL
   GROUP BY istDate
@@ -97,6 +112,7 @@ SELECT
   IFNULL(p.lead_revenue, 0)          AS lead_revenue,
   IFNULL(p.lead_purchases, 0)        AS lead_purchases,
   IFNULL(p.lead_paying_drivers, 0)   AS lead_paying_drivers,
+  IFNULL(p.lead_wallet_spend, 0)     AS lead_wallet_spend,
   IFNULL(dep.lead_new_deposits, 0)   AS lead_new_deposits,
   IFNULL(s.leads_sold, 0)            AS leads_sold,
   IFNULL(s.leads_sold_value, 0)      AS leads_sold_value,
