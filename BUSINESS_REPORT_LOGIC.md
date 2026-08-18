@@ -266,6 +266,10 @@ Money Aging table added. The section is now **one headline card + one table, no 
 (`noChart: true` on the `SECTIONS` entry in `service/render.js`). The report **name** stays
 `driver_wallet_balance` — only the display title changed.
 
+It is the **first section in the report**, immediately after the KEY METRICS pages (page 10 of
+49 on 2026-08-17: cover, index, prev-day, month-to-date, year-to-date, then this). That is set
+purely by its position in the `SECTIONS` array, which is the single source of layout order.
+
 | Number | Logic |
 |---|---|
 | **Driver Wallet Balance** (`driver_wallet_balance`) | `SUM(balance)` over `businessDataset.currentDriverBalance` **WHERE `balance > 0`, test drivers excluded** — snapshotted into `reporting.t_current_driver_balance_daily`.`total_liability` by a MERGE in `reports/run.js` at rollup time (one row per day, keyed `syncedAt`). |

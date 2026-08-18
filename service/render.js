@@ -188,6 +188,19 @@ let CFG = { ...DEFAULT_CFG };
 // otherwise a single-series chart of `series` in the section colour — `chartType`
 // 'area' for revenue trends, 'bar' for daily counts.
 const SECTIONS = [
+  // FIRST section, immediately after the KEY METRICS pages — the wallet liability is the
+  // number the report opens on. One headline card (the balance) + the FIFO Money Aging
+  // table, and NO trend chart: `noChart` skips the whole chart stage for this section. The
+  // aging rows are drawn by their own table, not by the generic breakdown table, so the
+  // `dwb_aging_*` keys are filtered out of `breakdown` in reportSection().
+  {
+    name: "driver_wallet_balance",
+    title: "Driver Wallet Analytics",
+    series: "driver_wallet_balance",
+    color: "#4f46e5",
+    chartType: "area-basic",
+    noChart: true,
+  },
   {
     name: "value_drivers",
     title: "Drivers Benefited",
@@ -239,18 +252,6 @@ const SECTIONS = [
       { series: "booking_consumption", title: "Booking" },
       { series: "suvidha_consumption", title: "Suvidha" },
     ],
-  },
-  {
-    // One headline card (the balance) + the FIFO Money Aging table, and NO trend chart —
-    // `noChart` skips the whole chart stage for this section. The aging rows are drawn by
-    // their own table (see `moneyAgingTable`), not by the generic breakdown table, so the
-    // `dwb_aging_*` keys are filtered out of `breakdown` in reportSection().
-    name: "driver_wallet_balance",
-    title: "Driver Wallet Analytics",
-    series: "driver_wallet_balance",
-    color: "#4f46e5",
-    chartType: "area-basic",
-    noChart: true,
   },
   {
     name: "driver_ltv",
