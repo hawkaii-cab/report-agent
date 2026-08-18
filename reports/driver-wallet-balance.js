@@ -20,15 +20,25 @@ const REPORT_NAME = 'driver_wallet_balance';
 // snapshot to reconstruct from; freezing one nightly is the fix if this ever needs history.
 //
 // ⚠ IT USES A DIFFERENT BASIS FROM THE HEADLINE CARD and the two totals do NOT match:
-//   card  (t_current_driver_balance_daily) = SUM(balance) over ALL rows, negatives included,
-//                                            test drivers included, frozen nightly
-//   aging (currentDriverBalance)           = SUM(balance) where balance >= 0, test drivers
-//                                            excluded, read live
-// On 2026-08-18 that is Rs.1,06,25,986 (card, 08-17 snapshot) vs Rs.1,09,78,013 (aging).
-// The gap is the 2,060 drivers in overdraft (-Rs.3,52,027) plus Rs.1,64,557 of test-driver
-// balance. The aging basis is the truer LIABILITY — you do not owe a negative — but the card
-// is left on its own historical basis so its trend and prev-day delta stay comparable.
-// See BUSINESS_REPORT_LOGIC.md section 6.
+//   card  = t_current_driver_balance_daily, frozen nightly by the MERGE in reports/run.js
+//           from `businessDataset.currentDriverBalance` — SUM(balance) with NO filter at all,
+//           so overdrawn drivers net OFF the total
+//   aging = `production.currentDriverBalance`, read live, balance >= 0, test drivers excluded
+//
+// THE WHOLE GAP IS THE OVERDRAFTS — it reconciles to the rupee:
+//   card                     Rs.1,06,25,986   (08-17 snapshot)
+//   + overdrafts removed     Rs.   3,52,027   (2,060 drivers with balance < 0)
+//   = aging total            Rs.1,09,78,013
+//
+// The test-driver exclusion is a NO-OP against the card's basis, despite appearances:
+// `businessDataset.currentDriverBalance` already contains ZERO test drivers, while
+// `production.currentDriverBalance` carries 29 of them holding Rs.1,64,557. Filtering them
+// out of production is exactly what lands it back on the businessDataset population — it is
+// not a second component of the gap. (An earlier version of this comment claimed it was.)
+//
+// The aging basis is the truer LIABILITY — you do not owe a driver a negative balance — but
+// the card is left on its own historical basis so its trend and prev-day delta stay
+// comparable with every previously issued report. See BUSINESS_REPORT_LOGIC.md section 6.1.
 const AGING_SQL = `
 WITH testing AS (
   -- Exclude test drivers

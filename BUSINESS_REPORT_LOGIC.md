@@ -271,7 +271,28 @@ Money Aging table added. The section is now **one headline card + one table, no 
 | **Driver Wallet Balance** (`driver_wallet_balance`) | `SUM(balance)` over `businessDataset.currentDriverBalance`, snapshotted into `reporting.t_current_driver_balance_daily` by a MERGE in `reports/run.js` at rollup time (one row per day, keyed `syncedAt`). |
 | **Money Aging** (`dwb_aging_1` … `dwb_aging_7`) | FIFO age distribution of that balance — see §6.1. |
 
-⚠ The snapshot reads the **live** balance table at run time — re-running an old `REPORT_DATE` overwrites that day's row with **today's** total. Days with no row are skipped (the series is still emitted, it is simply no longer charted).
+**How the card number is built, end to end** (₹1,06,25,986 on 2026-08-17):
+
+```
+businessDataset.currentDriverBalance      one row per driver: driverId, balance, syncedAt
+        ↓   SUM(balance) — NO WHERE CLAUSE (reports/run.js MERGE, at rollup time)
+reporting.t_current_driver_balance_daily  one row per day: syncedAt, total_balance
+        ↓   SELECT ... WHERE syncedAt = reportDate   (reports/driver-wallet-balance.js)
+ReportMetrics.driver_wallet_balance       → the KPI card + the section headline
+```
+
+⚠ **No filter is applied at any step.** Overdrawn drivers (`balance < 0`) are summed in and
+therefore *net off* the total — 2,060 drivers, −₹3,52,027 as of 2026-08-18. Test drivers need
+no exclusion here: `businessDataset.currentDriverBalance` already contains **zero** of them
+(`production.currentDriverBalance` carries 29, holding ₹1,64,557).
+
+⚠ The MERGE reads the **live** balance table at run time and stamps it with `@d` — re-running
+an old `REPORT_DATE` overwrites that day's row with **today's** total. Days with no row are
+skipped (the series is still emitted, it is simply no longer charted).
+
+⚠ **`businessDataset.currentDriverBalance` ≠ `production.currentDriverBalance`.** The former is
+a lagging mirror (559,231 rows vs 559,260) with test drivers stripped. The card reads the
+mirror; §6.1's aging reads production. That is the source of the two different totals below.
 
 ### 6.1 Money Aging — FIFO age of the wallet liability (added 2026-08-18)
 
@@ -305,17 +326,28 @@ Values on 2026-08-18 (total **₹1,09,78,013**):
 
 ⚠ **THE TABLE TOTAL DOES NOT MATCH THE CARD ABOVE IT, BY DESIGN — different bases:**
 
-| | source | negatives | test drivers | timing |
+| | source table | negatives | test drivers | timing |
 |---|---|---|---|---|
-| **card** | `t_current_driver_balance_daily` | **included** (net of overdraft) | included | frozen nightly |
-| **aging** | `currentDriverBalance` | **excluded** (`balance >= 0`) | excluded | **live at render** |
+| **card** | `businessDataset.currentDriverBalance` (via the daily snapshot) | **summed in** — overdrafts net off | none present in that table | frozen nightly |
+| **aging** | `production.currentDriverBalance` | **excluded** (`balance >= 0`) | excluded (29 rows, ₹1,64,557) | **live at render** |
 
-On 2026-08-18 that is **₹1,06,25,986** (card, 08-17 snapshot) vs **₹1,09,78,013** (aging). The
-gap is 2,060 drivers in overdraft (−₹3,52,027) plus ₹1,64,557 of test-driver balance. The
-aging basis is the truer **liability** — you do not owe a negative balance — but the card is
-deliberately left on its historical basis so its trend and prev-day delta stay comparable with
-every previously issued report. Aligning them is a separate decision; it would move the
-headline and the Wallet KPI card.
+**The whole gap is the overdrafts, and it reconciles to the rupee:**
+
+```
+card                    ₹1,06,25,986    (08-17 snapshot)
++ overdrafts removed    ₹    3,52,027   (2,060 drivers with balance < 0)
+= aging total           ₹1,09,78,013
+```
+
+The test-driver exclusion is a **no-op against the card's basis**, despite appearances:
+`businessDataset.currentDriverBalance` already holds zero test drivers, so filtering them out
+of `production` is precisely what lands it back on the same population. It is *not* a second
+component of the gap.
+
+The aging basis is the truer **liability** — you do not owe a driver a negative balance — but
+the card is deliberately left on its historical basis so its trend and prev-day delta stay
+comparable with every previously issued report. Aligning them is a separate decision; it would
+move the headline and the Wallet KPI card.
 
 ⚠ **The aging is LIVE, not as-of the report date.** It reads a current-state table and buckets
 against today. Re-running an old `REPORT_DATE` returns **today's** aging — the same drift
