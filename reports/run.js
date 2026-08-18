@@ -117,6 +117,24 @@ async function runRollup(reportDate) {
 
   await applyViews();
 
+  // Two bases are frozen every day, and the report reads the SECOND one:
+  //   total_balance   — SUM(balance), no filter. The ORIGINAL definition. Overdrawn drivers
+  //                     net off, so it is a NET POSITION, not a liability. Kept only so the
+  //                     pre-2026-08-18 history stays intact and the basis change is auditable.
+  //   total_liability — SUM(balance) WHERE balance > 0, test drivers excluded. The CURRENT
+  //                     definition of `driver_wallet_balance` (redefined 2026-08-18): what
+  //                     cabswale actually owes drivers. You do not owe a negative balance.
+  //
+  // ⚠ total_liability CANNOT BE BACKFILLED. Rows written before 2026-08-18 have it NULL and
+  // must stay NULL. `currentDriverBalance` is current-state only, there is no frozen per-day
+  // balance anywhere (DriverDailySnapshot has no balance column), and replaying
+  // driverWalletTransactions misestimates the overdraft component by ~60% (-Rs.5.66L replayed
+  // vs -Rs.3.52L actual), so any reconstruction would be invented precision. The reader in
+  // reports/driver-wallet-balance.js therefore SKIPS null days rather than falling back to
+  // total_balance — silently mixing the two bases would put a fake ~3.3% step in the trend.
+  //
+  // The test-driver exclusion is a no-op on this table (it holds none) but is written out
+  // anyway so the definition is self-documenting and survives the mirror gaining one.
   console.log("  syncing daily driver wallet balance...");
   try {
     await query(`
@@ -124,14 +142,21 @@ async function runRollup(reportDate) {
       USING (
         SELECT
           DATE(@d) AS syncedAt,
-          SUM(balance) AS total_balance
+          SUM(balance) AS total_balance,
+          SUM(IF(balance > 0
+                 AND driverId NOT IN (
+                   SELECT driverId
+                   FROM \`bwi-cabswalle.businessDataset.TestingDriverId\`
+                   WHERE driverId IS NOT NULL
+                 ), balance, 0)) AS total_liability
         FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
       ) S
       ON T.syncedAt = S.syncedAt
       WHEN MATCHED THEN
-        UPDATE SET total_balance = S.total_balance
+        UPDATE SET total_balance = S.total_balance, total_liability = S.total_liability
       WHEN NOT MATCHED THEN
-        INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
+        INSERT (syncedAt, total_balance, total_liability)
+        VALUES (S.syncedAt, S.total_balance, S.total_liability)
     `, { d: reportDate });
   } catch (err) {
     console.warn("  WARNING: Could not sync driver wallet balance:", err.message);

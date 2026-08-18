@@ -1436,13 +1436,13 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             },
             margin: [12, 0, 0, 4],
           },
-          // Both caveats are load-bearing: the driver column genuinely does not add up, and
-          // the total genuinely does not match the card above it.
+          // Since the 2026-08-18 redefinition the TOTAL row ties to the card above it, so the
+          // old "these two do not match" note is gone. The driver-column caveat is still
+          // load-bearing — that column genuinely does not add up.
           {
-            text: "Live as of render, not the report date. Drivers do not sum — one driver's balance can "
-              + "survive as several FIFO layers and is counted in every slab it has money in; the liability "
-              + "column does sum. Aging counts balances ≥ 0 with test drivers excluded, so its total differs "
-              + "from the Driver Wallet Balance card above, which is a nightly snapshot net of overdrafts.",
+            text: "Total ties to the Driver Wallet Balance above. Live as of render, not the report date. "
+              + "Drivers do not sum — one driver's balance can survive as several FIFO layers and is counted "
+              + "in every slab it has money in; the liability column does sum.",
             fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
           },
         ],

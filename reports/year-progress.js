@@ -190,10 +190,12 @@ async function build(reportDate) {
   let driver_wallet_balance = 0;
   try {
     const [balRow] = await query(
-      'SELECT total_balance FROM `bwi-cabswalle.reporting.t_current_driver_balance_daily` WHERE syncedAt = DATE(@d)',
+      'SELECT total_liability FROM `bwi-cabswalle.reporting.t_current_driver_balance_daily` WHERE syncedAt = DATE(@d)',
       p
     );
-    driver_wallet_balance = balRow ? Number(balRow.total_balance) || 0 : 0;
+    // total_liability, not total_balance — see the MERGE in reports/run.js. Null on days
+    // rolled up before the 2026-08-18 redefinition; those cannot be backfilled.
+    driver_wallet_balance = balRow ? Number(balRow.total_liability) || 0 : 0;
   } catch (err) {
     console.warn("  WARNING: Could not fetch YTD driver wallet balance:", err.message);
   }

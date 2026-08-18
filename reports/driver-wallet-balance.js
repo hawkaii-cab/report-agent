@@ -19,26 +19,13 @@ const REPORT_NAME = 'driver_wallet_balance';
 // CLAUDE.md warns about for production.drivers. There is no historical balance-by-age
 // snapshot to reconstruct from; freezing one nightly is the fix if this ever needs history.
 //
-// ⚠ IT USES A DIFFERENT BASIS FROM THE HEADLINE CARD and the two totals do NOT match:
-//   card  = t_current_driver_balance_daily, frozen nightly by the MERGE in reports/run.js
-//           from `businessDataset.currentDriverBalance` — SUM(balance) with NO filter at all,
-//           so overdrawn drivers net OFF the total
-//   aging = `production.currentDriverBalance`, read live, balance >= 0, test drivers excluded
-//
-// THE WHOLE GAP IS THE OVERDRAFTS — it reconciles to the rupee:
-//   card                     Rs.1,06,25,986   (08-17 snapshot)
-//   + overdrafts removed     Rs.   3,52,027   (2,060 drivers with balance < 0)
-//   = aging total            Rs.1,09,78,013
-//
-// The test-driver exclusion is a NO-OP against the card's basis, despite appearances:
-// `businessDataset.currentDriverBalance` already contains ZERO test drivers, while
-// `production.currentDriverBalance` carries 29 of them holding Rs.1,64,557. Filtering them
-// out of production is exactly what lands it back on the businessDataset population — it is
-// not a second component of the gap. (An earlier version of this comment claimed it was.)
-//
-// The aging basis is the truer LIABILITY — you do not owe a driver a negative balance — but
-// the card is left on its own historical basis so its trend and prev-day delta stay
-// comparable with every previously issued report. See BUSINESS_REPORT_LOGIC.md section 6.1.
+// Since the 2026-08-18 redefinition this TIES to the headline card: the card is now
+// SUM(balance) WHERE balance > 0 with test drivers excluded, which is the same basis this
+// query totals to. Both were Rs.1,09,78,013 on 2026-08-17. Before that the card was an
+// unfiltered SUM(balance) — a net position — and the two disagreed by the Rs.3,52,027 of
+// overdrafts. They read different tables (card -> businessDataset, this -> production) but
+// identical populations once test drivers are out of both, so they should stay tied.
+// See BUSINESS_REPORT_LOGIC.md section 6.1.
 const AGING_SQL = `
 WITH testing AS (
   -- Exclude test drivers
@@ -154,12 +141,21 @@ async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
 
+  // Reads total_liability — SUM(balance) WHERE balance > 0, test drivers excluded — which has
+  // been the definition of `driver_wallet_balance` since 2026-08-18. The older total_balance
+  // column (no filter, so overdrafts net off) is still written by run.js but is NOT read here.
+  //
+  // `IS NOT NULL` is doing real work: days rolled up before the redefinition have no
+  // total_liability and cannot get one (see the run.js MERGE comment). Skipping them keeps
+  // the metric single-basis — a COALESCE onto total_balance would silently mix a net position
+  // into a liability series and show a fake ~3.3% jump on the changeover day. Missing days
+  // simply have no metric, which the existing balanceMap lookup already handles.
   let balanceRows = [];
   try {
     balanceRows = await query(
-      'SELECT CAST(syncedAt AS STRING) AS istDate, total_balance AS amount ' +
+      'SELECT CAST(syncedAt AS STRING) AS istDate, total_liability AS amount ' +
       'FROM `bwi-cabswalle.reporting.t_current_driver_balance_daily` ' +
-      'WHERE syncedAt BETWEEN DATE(@start) AND DATE(@d)',
+      'WHERE syncedAt BETWEEN DATE(@start) AND DATE(@d) AND total_liability IS NOT NULL',
       { start: windowStart, d: reportDate }
     );
   } catch (err) {
