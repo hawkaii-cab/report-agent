@@ -241,11 +241,16 @@ const SECTIONS = [
     ],
   },
   {
+    // One headline card (the balance) + the FIFO Money Aging table, and NO trend chart —
+    // `noChart` skips the whole chart stage for this section. The aging rows are drawn by
+    // their own table (see `moneyAgingTable`), not by the generic breakdown table, so the
+    // `dwb_aging_*` keys are filtered out of `breakdown` in reportSection().
     name: "driver_wallet_balance",
-    title: "Driver Wallet Balance",
+    title: "Driver Wallet Analytics",
     series: "driver_wallet_balance",
     color: "#4f46e5",
     chartType: "area-basic",
+    noChart: true,
   },
   {
     name: "driver_ltv",
@@ -1011,7 +1016,11 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
   const headline = rows.filter((m) => m.section === "headline");
-  const breakdown = rows.filter((m) => m.section === "breakdown");
+  // dwb_aging_* are breakdown rows only so they reach the renderer; they are drawn by the
+  // Money Aging table below, which needs three columns per row, and would be meaningless in
+  // the generic two/four-column breakdown table (their priorValue is a driver COUNT, not a
+  // prior-day value). Keep them out of it.
+  const breakdown = rows.filter((m) => m.section === "breakdown" && !m.metricKey.startsWith("dwb_aging_"));
 
   if (sec.name === "suvidha") {
     const headOrder = ["suvidha_total_collection", "suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
@@ -1118,7 +1127,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   // ones to reclaim a page-worth of height. Keep suvidha's full headline (it's the only
   // place the "including GST" gross + total collection appear) and keep headline-only
   // metrics like active_users_daily that have no chart block.
-  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha")
+  // `noChart` sections are exempt from that drop: with no chart block there is nothing to
+  // duplicate, and filtering would delete the number from the report entirely (which is what
+  // happened to Driver Wallet Balance the moment its chart was removed).
+  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha" && !sec.noChart)
     ? headline.filter((m) => !chartedKeys.includes(m.metricKey))
     : headline;
   if (headlineToShow.length) {
@@ -1348,7 +1360,101 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     }
   }
 
+  // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
+  // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
+  // dynamic index lists it as an indented sub-row under this section.
+  // Defined at section scope (not inside the mergedHorizons branch) because the Money Aging
+  // table below needs it too, and that table renders in every report layout.
+  const blockHeader = (label, desc) => {
+    const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+    SUB_INDEX.push({ section: sec.name, label, id });
+    return {
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+        {
+          width: "*", margin: [9, 0, 0, 0], stack: [
+            // The anchor id lives on the leaf TEXT node — pdfmake only records layout
+            // positions (which pageReference needs) for laid-out leaves, not wrappers.
+            { id, text: label, fontSize: 12.5, bold: true, color: INK },
+            { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+          ]
+        },
+      ],
+      margin: [0, 5, 0, 3],
+    };
+  };
+
+  // ─── Money Aging (Driver Wallet Analytics only) ───
+  // How old is the money sitting in driver wallets, FIFO-aged. Needs three columns per row
+  // (drivers / liability / % of total) which the generic breakdown table cannot carry, so it
+  // gets its own. Rows are the dwb_aging_* metrics, ordered by their slab number.
+  //   value = liability · priorValue = driver count · insightText = pct_of_total
+  // See reports/driver-wallet-balance.js for why those three ride on one metric row.
+  {
+    const aging = rows
+      .filter((m) => m.metricKey.startsWith("dwb_aging_"))
+      .sort((a, b) => Number(a.metricKey.slice(10)) - Number(b.metricKey.slice(10)));
+    if (aging.length) {
+      const totalLiability = aging.reduce((s, m) => s + (Number(m.value) || 0), 0);
+      const th = (t, al) => ({
+        text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3,
+        alignment: al, border: [false, false, false, true],
+      });
+      const td = (t, al, bold) => ({ text: t, fontSize: 10, bold: !!bold, color: INK, alignment: al });
+      block.push({
+        stack: [
+          blockHeader("Money Aging", "How long the wallet balance has been sitting, FIFO by credit date"),
+          {
+            table: {
+              headerRows: 1,
+              widths: ["*", "auto", "auto", "auto"],
+              body: [
+                [th("AGE OF MONEY", "left"), th("DRIVERS", "right"), th("LIABILITY", "right"), th("% OF TOTAL", "right")],
+                ...aging.map((m) => [
+                  td(m.metricLabel, "left"),
+                  td(num(m.priorValue), "right"),
+                  td(fmtValue(m.value, "inr"), "right", true),
+                  td((Number(m.insightText) || 0).toFixed(2) + "%", "right"),
+                ]),
+                [
+                  td("TOTAL", "left", true),
+                  td("—", "right"),
+                  td(fmtValue(totalLiability, "inr"), "right", true),
+                  td("100.00%", "right", true),
+                ],
+              ],
+            },
+            layout: {
+              // rule under the header AND above the total row
+              hLineWidth: (i, node) => (i === 1 || i === node.table.body.length - 1 ? 1.2 : 0),
+              vLineWidth: () => 0,
+              hLineColor: () => sec.color,
+              paddingLeft: (i) => (i === 0 ? 0 : 16),
+              paddingRight: () => 0,
+              paddingTop: () => 5,
+              paddingBottom: () => 5,
+            },
+            margin: [12, 0, 0, 4],
+          },
+          // Both caveats are load-bearing: the driver column genuinely does not add up, and
+          // the total genuinely does not match the card above it.
+          {
+            text: "Live as of render, not the report date. Drivers do not sum — one driver's balance can "
+              + "survive as several FIFO layers and is counted in every slab it has money in; the liability "
+              + "column does sum. Aging counts balances ≥ 0 with test drivers excluded, so its total differs "
+              + "from the Driver Wallet Balance card above, which is a nightly snapshot net of overdrafts.",
+            fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
+          },
+        ],
+        unbreakable: true,
+      });
+    }
+  }
+
   // ─── Charts ───
+  // `noChart` sections stop here — they are a card (+ table) and nothing else.
+  if (sec.noChart) return block;
+
   const actualDates = [
     ...new Set(
       seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
@@ -1364,27 +1470,6 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
-    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
-    // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
-    // dynamic index lists it as an indented sub-row under this section.
-    const blockHeader = (label, desc) => {
-      const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
-      SUB_INDEX.push({ section: sec.name, label, id });
-      return {
-        columns: [
-          { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-          {
-            width: "*", margin: [9, 0, 0, 0], stack: [
-              // The anchor id lives on the leaf TEXT node — pdfmake only records layout
-              // positions (which pageReference needs) for laid-out leaves, not wrappers.
-              { id, text: label, fontSize: 12.5, bold: true, color: INK },
-              { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-            ]
-          },
-        ],
-        margin: [0, 5, 0, 3],
-      };
-    };
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
     if (sec.components) {

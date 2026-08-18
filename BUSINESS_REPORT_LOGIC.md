@@ -259,13 +259,80 @@ Emitted by `reports/consumption.js` (prev-day) and by `month-progress.js` / `yea
 
 ---
 
-## 6. Driver Wallet Balance (`reports/driver-wallet-balance.js` → `driver_wallet_balance`)
+## 6. Driver Wallet Analytics (`reports/driver-wallet-balance.js` → `driver_wallet_balance`)
+
+Renamed from "Driver Wallet Balance" on 2026-08-18, when the trend chart was dropped and the
+Money Aging table added. The section is now **one headline card + one table, no chart**
+(`noChart: true` on the `SECTIONS` entry in `service/render.js`). The report **name** stays
+`driver_wallet_balance` — only the display title changed.
 
 | Number | Logic |
 |---|---|
 | **Driver Wallet Balance** (`driver_wallet_balance`) | `SUM(balance)` over `businessDataset.currentDriverBalance`, snapshotted into `reporting.t_current_driver_balance_daily` by a MERGE in `reports/run.js` at rollup time (one row per day, keyed `syncedAt`). |
+| **Money Aging** (`dwb_aging_1` … `dwb_aging_7`) | FIFO age distribution of that balance — see §6.1. |
 
-⚠ The snapshot reads the **live** balance table at run time — re-running an old `REPORT_DATE` overwrites that day's row with **today's** total. Days with no row are skipped in the chart (not drawn as 0).
+⚠ The snapshot reads the **live** balance table at run time — re-running an old `REPORT_DATE` overwrites that day's row with **today's** total. Days with no row are skipped (the series is still emitted, it is simply no longer charted).
+
+### 6.1 Money Aging — FIFO age of the wallet liability (added 2026-08-18)
+
+How long the money in driver wallets has been sitting there. Per driver, ledger **credits**
+(`production.driverWalletTransactions`, `type='credit'`) are consumed oldest-first by that
+driver's total `debit + hold`; whatever survives is their balance, and each surviving layer is
+aged by **its own credit date** against `CURRENT_DATE('Asia/Kolkata')`.
+
+Surviving layers are then **scaled to `production.currentDriverBalance` per driver**
+(`remaining × balance / total_remaining`), so the table always ties to the authoritative
+balance even where the ledger is incomplete. A driver with a balance but no usable credit
+layers falls into slab 7, *unaged (no ledger basis)*.
+
+Cleaning: test drivers (`businessDataset.TestingDriverId`) excluded; one corrupt ledger row
+(`transactionId = 'uzZsqATLCwNPmgOvipEa'`) excluded; NULL `partnerId` / `createdAt` / `type`
+excluded.
+
+Slabs: `0-15` · `16-30` · `31-90` · `91-180` · `181-365` · `365+` days · `unaged`.
+
+Values on 2026-08-18 (total **₹1,09,78,013**):
+
+| slab | drivers | liability | % |
+|---|---|---|---|
+| 0–15 days | 906 | ₹3,60,108 | 3.28% |
+| 16–30 days | 655 | ₹2,27,427 | 2.07% |
+| 31–90 days | 4,261 | ₹15,70,028 | 14.30% |
+| 91–180 days | 7,776 | ₹26,38,984 | 24.04% |
+| **181–365 days** | **15,334** | **₹61,12,350** | **55.68%** |
+| 365+ days | 62 | ₹13,342 | 0.12% |
+| unaged | 165 | ₹55,775 | 0.51% |
+
+⚠ **THE TABLE TOTAL DOES NOT MATCH THE CARD ABOVE IT, BY DESIGN — different bases:**
+
+| | source | negatives | test drivers | timing |
+|---|---|---|---|---|
+| **card** | `t_current_driver_balance_daily` | **included** (net of overdraft) | included | frozen nightly |
+| **aging** | `currentDriverBalance` | **excluded** (`balance >= 0`) | excluded | **live at render** |
+
+On 2026-08-18 that is **₹1,06,25,986** (card, 08-17 snapshot) vs **₹1,09,78,013** (aging). The
+gap is 2,060 drivers in overdraft (−₹3,52,027) plus ₹1,64,557 of test-driver balance. The
+aging basis is the truer **liability** — you do not owe a negative balance — but the card is
+deliberately left on its historical basis so its trend and prev-day delta stay comparable with
+every previously issued report. Aligning them is a separate decision; it would move the
+headline and the Wallet KPI card.
+
+⚠ **The aging is LIVE, not as-of the report date.** It reads a current-state table and buckets
+against today. Re-running an old `REPORT_DATE` returns **today's** aging — the same drift
+CLAUDE.md warns about for `production.drivers`. There is no historical balance-by-age snapshot
+to reconstruct from; freezing one nightly is the fix if this ever needs history.
+
+⚠ **The `drivers` column does not sum** (29,159 across slabs vs 26,715 distinct drivers
+holding a balance). One driver's balance can survive as several FIFO layers of different ages
+and is counted in every slab it has money in. The **liability column does sum** — that is the
+one the TOTAL row adds. Both caveats are printed under the table in the PDF.
+
+**Storage shape** — three numbers ride on one metric row: `value` = liability,
+`priorValue` = driver count (display metadata, **not** a prior-day value — same stash-a-number
+precedent as the subscription renewal-rate rows), `insightText` = `pct_of_total` as a string.
+`pctDelta` is null: a live snapshot has no prior-day baseline. The `dwb_aging_*` rows are
+`section: 'breakdown'` so they reach the renderer, but `reportSection()` filters them out of
+the generic breakdown table — they are drawn only by the Money Aging table.
 
 ---
 
