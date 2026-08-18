@@ -4,47 +4,56 @@
 -- folder. Run it with:
 --     node reports/sql/analysis/export-csv.js sold_leads_by_route
 --
--- Population = a SOLD lead is a PAID row in businessDataset.LeadPayments
--- (paymentDetails_status = TRUE). Pending/failed rows are not a sale. Same definition the
--- lead_purchase_routes.sql analysis uses.
+-- The companion row-level export is sold_leads_detail.sql (same population, one row per
+-- lead). The two MUST agree: both read the `sold` definition below.
 --
--- No de-duplication is needed and none is applied: as of 2026-08-18 the 110 paid rows are
--- 110 DISTINCT tripIds bought by 22 distinct drivers — every lead has exactly one buyer, so
--- COUNT(*) is both "purchases" and "leads sold". Re-check that if the panel ever resells a
--- lead; then this would need COUNT(DISTINCT tripDetails_tripId).
+-- ── POPULATION: what counts as SOLD ──
+-- `production.trips` WHERE leadAssigned = TRUE AND leadAssignedToAt IS NOT NULL — exactly
+-- the `sold` CTE in reports/sql/v_lead_model_daily.sql, so this file and the leads_sold
+-- chart can never disagree. As of 2026-08-18 that is 118 leads over 105 distinct routes.
 --
--- The route comes straight off the payment row (tripDetails_customer_pickupCity /
--- _dropCity), so no join to production.trips is required — the same reason
--- lead_purchase_routes.sql reads it inline.
+-- ⚠ Three different numbers exist for "leads sold". Do not mix them up:
+--   137  production.trips WHERE leadAssigned = TRUE            <- WRONG, includes artifacts
+--   118  ...AND leadAssignedToAt IS NOT NULL                   <- THIS FILE
+--   110  paid rows in businessDataset.LeadPayments             <- complete days only
+-- The 19 dropped rows are a stale flag (processType='noExchange', status='pending', no
+-- assignee at all); the 8 extra vs LeadPayments are real 2026-08-18 sales whose payment row
+-- had not synced yet. Full reasoning in sold_leads_detail.sql.
 --
--- Counted on the PAYMENT day (paymentDetails_at), the event-day convention used by the
--- leads_sold / lead_revenue charts.
+-- One lead has exactly one buyer (110 paid rows = 110 distinct tripIds = 22 buyers), so
+-- COUNT(*) is both "purchases" and "leads sold" and no de-duplication is applied. Re-check
+-- that if the panel ever resells a lead.
 --
--- ⚠ ROUTE-LEVEL COUNTS ARE ALMOST ALL 1. 110 leads spread over 98 distinct routes, 89 of
--- them sold exactly once; the biggest single route is 4. So "which route do sold leads
--- belong to" has no meaningful answer at route level yet — read the city rollups instead.
--- The `dimension` column is why all four live in one query.
+-- ⚠ ROUTE-LEVEL COUNTS ARE ALMOST ALL 1. 118 leads spread over 105 distinct routes; the
+-- biggest single route is 4. So "which route do sold leads belong to" has no meaningful
+-- answer at route level yet — read the city rollups instead. The `dimension` column is why
+-- all four live in one query.
 --
 -- ⚠ CITY NAMES ARE RAW CUSTOMER INPUT and are NOT canonicalised upstream:
 --   * 'Delhi' and 'New Delhi' are separate values (so are Gurugram / Noida / Faridabad,
---     which are one travel market) — the 'pickup_metro' grouping below folds the obvious
---     NCR / MMR / Pune clusters together, and is the only grouping that does so.
---   * three rows carry Devanagari names ('हवाईअड्डा' = "airport", 'शिर्डी' = Shirdi), which
+--     which are one travel market) — the 'pickup_metro' dimension folds the obvious
+--     NCR / MMR / Pune clusters together, and is the only one that does so.
+--   * a few rows carry Devanagari names ('हवाईअड्डा' = "airport", 'शिर्डी' = Shirdi), which
 --     will never match their Latin-script twins.
--- Treat every city figure as a floor, not an exact count.
+-- Treat every raw city figure as a floor, not an exact count.
+--
+-- revenue_inr is the LIST price (trips.leadPrice), not cash received — it therefore covers
+-- all 118 including the 8 whose payment row is still in flight. Paid-only revenue is
+-- Rs.5,248 across the 110 settled leads.
 
 WITH sold AS (
   SELECT
-    LOWER(TRIM(tripDetails_customer_pickupCity)) AS pickup_raw,
-    LOWER(TRIM(tripDetails_customer_dropCity))   AS drop_raw,
-    amount,
-    driverDetails_id                             AS driver_id
-  FROM `bwi-cabswalle.businessDataset.LeadPayments`
-  WHERE paymentDetails_status = TRUE
+    LOWER(TRIM(customerPickupCity)) AS pickup_raw,
+    LOWER(TRIM(customerDropCity))   AS drop_raw,
+    leadPrice                       AS price,
+    leadAssignedToId                AS buyer_id
+  FROM `bwi-cabswalle.production.trips`
+  WHERE leadAssigned = TRUE
+    AND leadAssignedToAt IS NOT NULL
 ),
 
 -- Fold the city clusters that are one travel market but many spellings. Only applied to the
--- 'pickup_metro' grouping, so the plain 'pickup' rollup stays a faithful view of the source.
+-- 'pickup_metro' dimension, so the plain 'pickup' rollup stays a faithful view of the source.
 metro AS (
   SELECT
     CASE
@@ -56,27 +65,27 @@ metro AS (
       WHEN pickup_raw IN ('pune', 'pimpri-chinchwad', 'lonavala')      THEN 'PUNE'
       ELSE INITCAP(pickup_raw)
     END AS label,
-    amount, driver_id
+    price, buyer_id
   FROM sold
 )
 
 SELECT 'route' AS dimension,
        CONCAT(INITCAP(pickup_raw), ' -> ', INITCAP(drop_raw)) AS label,
        COUNT(*)                          AS leads_sold,
-       ROUND(SUM(amount))                AS revenue_inr,
-       COUNT(DISTINCT driver_id)         AS buyers
+       ROUND(SUM(price))                 AS revenue_inr,
+       COUNT(DISTINCT buyer_id)          AS buyers
 FROM sold GROUP BY label
 
 UNION ALL
-SELECT 'pickup', INITCAP(pickup_raw), COUNT(*), ROUND(SUM(amount)), COUNT(DISTINCT driver_id)
+SELECT 'pickup', INITCAP(pickup_raw), COUNT(*), ROUND(SUM(price)), COUNT(DISTINCT buyer_id)
 FROM sold GROUP BY 2
 
 UNION ALL
-SELECT 'drop', INITCAP(drop_raw), COUNT(*), ROUND(SUM(amount)), COUNT(DISTINCT driver_id)
+SELECT 'drop', INITCAP(drop_raw), COUNT(*), ROUND(SUM(price)), COUNT(DISTINCT buyer_id)
 FROM sold GROUP BY 2
 
 UNION ALL
-SELECT 'pickup_metro', label, COUNT(*), ROUND(SUM(amount)), COUNT(DISTINCT driver_id)
+SELECT 'pickup_metro', label, COUNT(*), ROUND(SUM(price)), COUNT(DISTINCT buyer_id)
 FROM metro GROUP BY 2
 
 ORDER BY dimension, leads_sold DESC, revenue_inr DESC;
