@@ -205,7 +205,7 @@ const SECTIONS = [
     series: "total_collection",
     color: "#2563eb",
     chartType: "area-basic",
-    seriesLabel: "Total Collection (subscription + wallet + suvidha)",
+    seriesLabel: "Total Collection (subscription + wallet + suvidha + lead deposits)",
   },
   {
     name: "revenue",
@@ -1863,6 +1863,30 @@ const COVER_KPIS = [
       { key: "subscription_collection", label: "Subscription Collection" },
       { key: "wallet_collection", label: "Wallet Collection" },
       { key: "suvidha_collected", label: "Suvidha Collection (Direct)" },
+      // Lead Collection — the lead-panel Rs.5,000 advance deposits, which are the ONLY lead
+      // money that is gateway collection. They reach businessDataset.Payments under
+      // `category='others'`, so they were ALREADY inside Total Collection from 2026-08-12
+      // with no line of their own — this card is what makes the four streams reconcile to
+      // the total again (BUSINESS_REPORT_LOGIC.md section 2).
+      //
+      // Same metricKey as the Leads group's "Deposit Collected" card, deliberately: one
+      // source of truth, so the two can never print different numbers for the same money.
+      // Relabelled here because in a Collections context what matters is that it is the
+      // fourth stream of Total Collection, not that it happens to be a deposit. The two
+      // labels never collide on one page — the business report hides the Leads group
+      // (excludeKpiGroups) and the Lead Model Report whitelists it and drops Collections.
+      //
+      // Needs no rollup change: lead_model carries the key prev-day, and month_progress /
+      // year_progress carry the MTD / YTD sums, so all three horizons resolve as-is.
+      //
+      // NOT a stock — the deposit FLOW sums over a window, unlike lead_deposit_float, which
+      // is the level and lives in STOCK_KEYS. Keep it out of that set.
+      //
+      // Lead SALES revenue (`lead_revenue`) is deliberately NOT added to this group: every
+      // lead purchase is paid by wallet debit (paymentDetails_source='wallet', 110 of 110),
+      // so that money already entered as Wallet Collection at top-up time. Adding it here
+      // would double-count it and push the parts above the total.
+      { key: "lead_deposit_collected", label: "Lead Collection" },
     ]
   },
   {

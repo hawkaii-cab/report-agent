@@ -48,8 +48,58 @@ Gross money in. View: `reporting.v_collection_daily` = all of `businessDataset.P
 | **Wallet Collection** (`wallet_collection`) | `category = 'wallet'` — wallet top-ups paid through the payment gateway. |
 | **Suvidha Collection (Direct)** (`suvidha_collected`) | `category = 'suvidha'` — gross, tax included. |
 | **Suvidha Tax Amount** (`suvidha_tax`) | From `v_suvidha_daily` instead: `SUM(SuvidhaTax)` of **completed** requests (see SUVIDHA_LOGIC §1.3) — informational sub-line, not a stack component. |
+| **Lead Collection** (`lead_deposit_collected`) | The lead-panel **₹5,000 advance deposits** — `v_lead_model_daily.lead_new_deposits × ₹5,000`. **KPI card only** (Collections group); `reports/collection.js` does not emit it, because the money is already inside `total_collection` via `category = 'others'`. |
 
-**Check:** Total = subscription + wallet + suvidha + any other Payments categories.
+### 2.1 Lead Collection — the fourth stream (added 2026-08-18)
+
+**Total Collection sums EVERY Payments category, but only three had a line.** `total_collection`
+is defined `cat: null` (`reports/collection.js`), so a category with no breakdown row still lands
+in the total and silently widens the gap between the headline and the parts.
+
+That fourth category is **`others`**. It has existed since 2024-08-20 but was a rounding error
+(₹1–₹3,000 in a *whole month*) until **2026-08-12**, when the lead-panel ₹5,000 advance deposits
+started flowing through it — August alone is ₹116,446. Composition of `others` all-time:
+`securityDeposit`/`duty` ₹115,049 (the lead deposits) · untyped legacy ₹4,495 ·
+`guaranteedTrip`/`serviceCharge` ₹4,424.
+
+**Reconciliation** — `total − subscription − wallet − suvidha − lead`:
+
+| day | total | `others` | Lead Collection | leftover |
+|---|---|---|---|---|
+| 2026-08-13 | 208,179 | 25,898 | 25,000 | **+898** ← guaranteed-trip service charges |
+| 2026-08-14 | 173,465 | 20,000 | 20,000 | 0 |
+| 2026-08-15 | 179,278 | 15,499 | 15,000 | **+499** ← guaranteed-trip service charge |
+| 2026-08-16 | 196,099 | 10,000 | 10,000 | 0 |
+| 2026-08-17 | 163,038 | 25,000 | 25,000 | **0** |
+
+⚠ **It reconciles to zero on most days but is not guaranteed to.** Two known residuals:
+1. **`others` is not purely lead money** — guaranteed-trip service charges ride in the same
+   category (₹898 on 08-13, ₹499 on 08-15). Give them their own card if they ever grow.
+2. **The card counts deposit ROWS × ₹5,000, not the gateway amount.** On **2026-08-12** that
+   reads ₹15,000 against only ₹10,000 of real `others` money (leftover −₹5,000): three rows in
+   `LeadAdvanceDeposit`, but one driver's matching `Payments` row carries a ₹5 **test** value.
+   This is deliberate — the ₹5,000 business constant is the single source of truth for the
+   deposit everywhere (§13), and `LeadAdvanceDeposit.amount` is explicitly not trusted.
+
+⚠ **Lead SALES revenue (`lead_revenue`) is NOT in this group, on purpose.** Every lead purchase
+is paid by **wallet debit** (`LeadPayments.paymentDetails_source = 'wallet'`, 110 of 110), so it
+never touches `Payments` at all — that money already entered as **Wallet Collection** at top-up
+time and leaves as Wallet Consumption. Adding it to Collection would double-count it. It stays a
+Revenue-group card.
+
+⚠ **Same `metricKey` as the Leads group's "Deposit Collected" card**, deliberately — one source
+of truth, so the two can never print different numbers for the same money. They never appear on
+one page: the business report hides the Leads group (`excludeKpiGroups`), and the Lead Model
+Report whitelists it and drops Collections. **KPI-card only** — there is no `lead_collection`
+metric, no series and no forecast tail; the card resolves the existing key on all three horizons
+(`lead_model` prev-day, `month_progress` MTD, `year_progress` YTD), so no rollup change was
+needed. It is a **flow**, so it must stay OUT of render's `STOCK_KEYS` (only the *float* is a
+level).
+
+⚠ **A refundable deposit is arguably not "collection" at all** — it is the ₹105,000 Deposit
+Float Held liability (§13). It is included here because `total_collection` already contains it
+and the parts must reconcile to the headline. Excluding it instead would mean changing
+`total_collection`, which also feeds Profit and the MTD/YTD pages — a separate decision.
 
 ---
 
