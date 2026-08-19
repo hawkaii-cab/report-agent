@@ -216,6 +216,10 @@ module.exports = {
   addWeeks, weekStartMonday, lastCompleteWeekEnd, weekBuckets, formatWeekLabel, formatWeekRange,
   addMonths, monthStart, lastCompleteMonthEnd, monthBuckets, formatMonthLabel, formatMonthRange,
   query, pctDelta, priorMetricValue,
+  // Exported for reporting.* tables outside the Metrics/Timeseries pair — the exception
+  // summary writes its own table (reports/run-exception.js) and needs the same
+  // DELETE-then-load-job scoping so re-runs stay idempotent.
+  replaceScope,
   writeReportMetrics, writeReportTimeseries,
   writeReportMetricsWeekly, writeReportTimeseriesWeekly,
   writeReportMetricsMonthly, writeReportTimeseriesMonthly,

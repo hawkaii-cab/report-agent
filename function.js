@@ -5,6 +5,7 @@ require("dotenv").config({
 const functions = require("@google-cloud/functions-framework");
 const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays, query } = require("./reports/lib");
 const { runRollup } = require("./reports/run");
+const { runExceptionRollup } = require("./reports/run-exception");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
 const { runSuvidhaRollup } = require("./reports/run-suvidha");
@@ -12,6 +13,7 @@ const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
 const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
 const { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG } = require("./service/render");
 const { renderSuvidhaPdf } = require("./service/render-suvidha");
+const { renderExceptionPdf } = require("./service/render-exception");
 const { notify } = require("./service/notify");
 const {
   uploadSuvidhaReport, cleanupOldSuvidhaReports,
@@ -26,7 +28,9 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 // report (every metric at 3 horizons); the weekly/monthly runs only refresh their rollup
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
-//   POST /                  → daily rollup + merged PDF + WhatsApp, THEN render the Suvidha
+//   POST /                  → daily rollup, THEN the exception summary (rollup + 1-page PDF +
+//                             WhatsApp, sent FIRST so it lands ahead of the full report),
+//                             THEN the merged PDF + WhatsApp, THEN render the Suvidha
 //                             and Product PDFs and upload each to its rolling Google Drive
 //                             folder (the business report's closing-page buttons link to
 //                             them; neither is WhatsApp'd)
@@ -169,6 +173,27 @@ functions.http("runDailyReport", async (req, res) => {
       durations.monthlyRollup = Date.now() - t;
     }
 
+    // Exception summary — the one-page "what needs attention" brief across all four reports.
+    // Runs AFTER runRollup (it reads the ReportMetrics rows and forecast bands just written)
+    // and is SENT BEFORE the full report, so it lands first in the WhatsApp thread.
+    // Fully isolated: a detector, AI or missing-template failure must never delay or block
+    // the business report that executives already depend on.
+    let exception = null;
+    try {
+      t = Date.now();
+      await runExceptionRollup(reportDate);
+      durations.exceptionRollup = Date.now() - t;
+      t = Date.now();
+      await renderExceptionPdf(reportDate, OUT_DIR);
+      durations.exceptionRender = Date.now() - t;
+      t = Date.now();
+      exception = await notify(reportDate, OUT_DIR, "summary");
+      durations.exceptionNotify = Date.now() - t;
+    } catch (e) {
+      console.error("EXCEPTION SUMMARY failed (non-fatal):", e.stack || e.message || e);
+      exception = { error: String(e.message || e) };
+    }
+
     t = Date.now();
     await renderPdf(reportDate, OUT_DIR, MERGED_CFG);
     durations.render = Date.now() - t;
@@ -262,6 +287,7 @@ functions.http("runDailyReport", async (req, res) => {
       totalMs: Date.now() - t0,
       durations,
       notify: r,
+      exception,
       suvidhaDrive,
       productDrive,
       leadDrive,
