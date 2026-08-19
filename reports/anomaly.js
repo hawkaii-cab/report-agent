@@ -206,6 +206,26 @@ const REPORT_RULES = {
 // Metrics that are point-in-time LEVELS rather than per-day flows, outside the registry.
 const STOCK_KEYS = new Set(['active_membership', 'premium_users']);
 
+// Some sections put the GROUP in metricLabel and the measure in metricKey, so the label
+// alone does not identify the number. challan_analytics/settlement is the live case: four
+// different figures all carry the label 'Cabswale' (its own share, the counterparty's share,
+// the total and the challan count). Without this a finding reads as an unqualified party
+// name and the reader cannot tell which number moved.
+const KEY_QUALIFIER = [
+  [/_cabswale_sc$/, 'cabswale share'],
+  [/_challanwala_sc$/, 'challanwala share'],
+  [/_total_sc$/, 'total service charge'],
+  [/_count$/, 'challan count'],
+];
+function qualifyLabel(row) {
+  const label = String(row.metricLabel || row.metricKey);
+  if (row.section !== 'settlement') return label;
+  for (const [re, suffix] of KEY_QUALIFIER) {
+    if (re.test(row.metricKey)) return `${label} ${suffix}`;
+  }
+  return label;
+}
+
 // Subscription cohort / waterfall rows are forward-looking or month-to-date constructs
 // sitting in the same section as genuine daily figures; they do not move day to day.
 const COHORT_LABEL = /^(Expiring|Recharged|Active at|Waterfall|Renewed of)/;
@@ -220,6 +240,19 @@ function classify(row) {
   if (rule && rule.skip) return null;
   if (STOCK_KEYS.has(row.metricKey)) return { good: 'up', tier: 2, basis: 'stock' };
   if (row.reportName === 'subscription' && COHORT_LABEL.test(String(row.metricLabel || ''))) return null;
+
+  // support_tickets breakdown is ALL-TIME CUMULATIVE, per category — 'Wallet' ran
+  // category_total_tickets 2,533 -> 2,596 and category_open_count 203 -> 227 over seven days,
+  // never once falling. The structural isCumulative() guard catches the fast-moving ones but
+  // needs 5 strict rises in the window, so a category that ticks up two or three times a week
+  // slips through and, scored as a level, reads as a record backlog every single day.
+  //
+  // Skipped wholesale until the rollup emits a per-day derivative (opened today / resolved
+  // today / current backlog). When it does, direction comes from the metricKey, NOT the label
+  // — the label is only the category name: category_resolved_count is higher-is-better, every
+  // other category_* counter is lower-is-better. Support is covered via support_funnel
+  // meanwhile, which carries true daily steps.
+  if (row.reportName === 'support_tickets') return null;
 
   const u = baseUnit(row.unit);
   const label = String(row.metricLabel || '');
@@ -442,7 +475,7 @@ function scanSeries(fullHist, reportDate) {
         : Math.abs(wt.pct) >= WINDOW_MIN_MOVE * 3);
   const windowGood = wt != null && reg.good === 'down' && wt.pct <= -WINDOW_MIN_MOVE;
 
-  const label = reg.label || today.metricLabel;
+  const label = reg.label || qualifyLabel(today);
   const sectionName = today.reportName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   // Funnel rows label the STEP, not the metric — 'Hit an error window' means nothing without
   // 'Challan'. Build a name that stands alone on the page.

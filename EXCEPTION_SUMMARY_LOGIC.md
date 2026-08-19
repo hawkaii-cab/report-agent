@@ -62,7 +62,7 @@ All four reports read the same `reporting.ReportMetrics` table and differ only i
 | Report | Owns |
 |---|---|
 | BUSINESS | revenue, collection, profit, subscription, booking, consumption, trips, expense, wallet balance, ARPU, value drivers |
-| PRODUCT | all `*_funnel`, app_usage, feature_time, active_users, users, support_tickets, club_analytics |
+| PRODUCT | all `*_funnel`, app_usage, feature_time, active_users, users, club_analytics (support_tickets is owned by PRODUCT but currently excluded — see below) |
 | SUVIDHA | suvidha, suvidha_per_service, border_tax_requests, challan_analytics, challanwala |
 | LEAD MODEL | lead_model |
 
@@ -89,12 +89,21 @@ Excluded in code (`EXCLUDE_KEYS`):
 
 - `profit_revenue` — the profit section's copy of `total_revenue`; scanning both double-reports.
 - `driver_ltv` — cumulative all-time, only ever ratchets.
-- `total_tickets`, `total_open`, `total_hold`, `total_in_progress`, `total_resolved` —
-  **all-time cumulative counters** (`total_tickets` ran 47,381 → 49,077 over seven days with
-  `priorValue` always null), not the daily or queue figures their labels suggest. Support is
-  still covered through `support_funnel`, which carries true daily steps. Making these usable
-  needs a per-day derivative (opened today / resolved today / current backlog) that the
-  rollup does not yet emit.
+- **The whole `support_tickets` report** — both its five headlines (`total_tickets` ran
+  47,381 → 49,207 over seven days with `priorValue` always null) and its 150 per-category
+  breakdown rows (`Wallet` ran `category_total_tickets` 2,533 → 2,596 and
+  `category_open_count` 203 → 227, never once falling). These are **all-time cumulative
+  counters**, not the daily or queue figures their labels suggest. The structural
+  `isCumulative()` guard catches the fast-moving ones, but it needs 5 strict rises inside the
+  window, so a category ticking up two or three times a week slips through and — scored as a
+  level — reads as a record backlog every single day.
+
+  Support is still covered through `support_funnel`, which carries true daily steps. Making
+  these usable needs a per-day derivative (opened today / resolved today / current backlog)
+  that the rollup does not yet emit. **When it does, direction must come from the `metricKey`,
+  not the label** — the label is only the category name (`Wallet`, `KYC / Verification`):
+  `category_resolved_count` is higher-is-better, every other `category_*` counter is
+  lower-is-better. Without that, a surge in complaints reads as an improvement.
 - The three expense components — see **Expense** below.
 - Subscription **cohort / waterfall** rows (`Expiring …`, `Recharged …`, `Active at …`,
   `Waterfall: …`, `Renewed of …`) — forward-looking or month-to-date constructs sitting in the
@@ -126,6 +135,13 @@ Headline metrics come from the explicit `REGISTRY`. Everything else is classifie
 
 This is what lets one scanner cover hundreds of funnel steps, app-usage counts and feature
 timings without enumerating every key.
+
+**Ambiguous labels.** Some sections put the GROUP in `metricLabel` and the measure in
+`metricKey`, so the label alone does not identify the number. `challan_analytics/settlement`
+is the live case: `challan_settle_1_cabswale_sc`, `_challanwala_sc`, `_total_sc` and `_count`
+all carry the label `Cabswale`, i.e. four different figures under one name. `qualifyLabel()`
+appends the measure from the key — "Cabswale cabswale share", "Cabswale total service charge",
+"Cabswale challan count" — so a finding says which number moved.
 
 ---
 
@@ -312,8 +328,8 @@ re-runs are idempotent and never streaming-buffered.
 
 ## Known gaps
 
-- **Support ticket headlines stay excluded** until the rollup emits a per-day derivative.
-  Support is covered via `support_funnel` in the meantime.
+- **The whole support_tickets report stays excluded** until the rollup emits a per-day
+  derivative. Support is covered via `support_funnel` in the meantime.
 - **Per-entity alerting** (per agent, per route, per buyer, per state) is out of scope; it
   needs per-entity baselines and a separate page.
 - **De-averaged expense values are lumpy** because the source backfills in batches (12 Aug 2026
@@ -321,5 +337,7 @@ re-runs are idempotent and never streaming-buffered.
   the source reports evenly. Comparing month-to-date totals at the same day-of-month across
   months would be sturdier.
 - **Expense figures lag ~1 day** — billing settles late, and `syncGcpCostToTechExp` only fills
-  up to day-before-yesterday. Dates are not shifted, so an expense value on the page is
-  typically the previous day's spend.
+  up to day-before-yesterday. Dates are deliberately **not** shifted: moving expense alone
+  would misalign it against every other metric on the page. Instead the PDF prints a footnote
+  whenever an expense finding appears, stating that an expense value is typically the previous
+  day's spend.

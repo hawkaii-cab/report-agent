@@ -448,6 +448,18 @@ function buildDoc(rows, reportDate) {
       { text: " inside expected range", color: MUTED, fontSize: 8 },
     ],
   });
+  // Expense figures settle late — syncGcpCostToTechExp only fills up to day-before-yesterday,
+  // and ad billing lands a day behind. Dates are NOT shifted (that would misalign expense
+  // against every other metric on the page), so the lag is stated instead.
+  const hasExpense = rows.some((r) =>
+    r.kind === "stall" || r.kind === "squeeze" || r.metricKey === "profit_total_expense");
+  if (hasExpense) {
+    content.push({
+      text: "Expense figures settle roughly one day late — an expense value here is typically the " +
+        "previous day's spend. Dates are not shifted, so it stays comparable with the full report.",
+      fontSize: 6.5, color: MUTED, italics: true, margin: [0, 6, 0, 0],
+    });
+  }
   content.push({
     text: "Flags are computed from AI.FORECAST 95% prediction intervals, 28-day z-scores, decline streaks, " +
       "14-day window trends and declared divergence rules. Written commentary is AI-generated from those " +
