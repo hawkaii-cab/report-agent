@@ -11,9 +11,11 @@ REPORT_DATE=2026-05-19 npm run report:run
 REPORT_DATE=2026-05-19 npm run report:pdf
 AI_INSIGHTS=true  npm run report:run     # opt in to AI insight prose (off by default)
 npm run report:exception:run             # exception summary rollup -> reporting.ReportExceptions
-npm run report:exception:pdf             # render out/exception-summary-<date>.pdf
+npm run report:exception:pdf             # render out/summary-<date>.pdf
 EXCEPTION_AI=false npm run report:exception:run   # skip its AI prose (numbers still computed)
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
+npm run sheet:b2c                        # B2C Google Sheet: insert yesterday's row at the top + fill it
+B2C_SHEET_DRY=true npm run sheet:b2c     # print the plan, write nothing
 ```
 
 Both entry points read the **`REPORT_DATE` env var, NOT argv** — passing the date as a positional argument to `node service/render.js` is silently ignored and you'll get a PDF for the default day. See `service/render.js:354` and `reports/run.js`.

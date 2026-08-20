@@ -28,6 +28,7 @@
     "report:suvidha:notify": "cross-env REPORT_TYPE=suvidha node service/notify.js",
     "report:suvidha:drive": "node service/drive.js",
     "gcp:sheet": "node service/gcp-sheet.js",
+    "sheet:b2c": "node service/b2c-sheet.js",
     "deploy": "node deploy.js"
   },
   "dependencies": {

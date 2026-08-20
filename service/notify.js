@@ -115,10 +115,10 @@ const GRAINS = {
   // approved template name once Meta clears it. Until then the default below will 4xx, which
   // is why function.js isolates this send — a missing template must never block the report.
   summary: {
-    filePrefix: "exception-summary",
+    filePrefix: "summary",
     templateName:
       process.env.WHATSAPP_TEMPLATE_NAME_SUMMARY || "daily_exception_summary",
-    fileLabel: (d) => `cabswale-exception-summary-${d}.pdf`,
+    fileLabel: (d) => `cabswale-summary-${d}.pdf`,
     bodyValues: (d) => [fmtDateForTemplate(d)],
     recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS),
   },

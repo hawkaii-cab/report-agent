@@ -45,6 +45,7 @@ Required env vars when `WHATSAPP_NOTIFY=true`:
 | `WHATSAPP_RECIPIENTS_SUVIDHA` | `+919999999999,…` | Override for the Suvidha report list (default: built-in list in `service/notify.js`). |
 | `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default for the daily business send. Must be an approved template tied to a PublicAPI campaign. |
 | `WHATSAPP_TEMPLATE_NAME_SUVIDHA` | `daily_suvidha_report` | Default for the Suvidha send (body "Daily Suvidha Report for {{1}}"). Distinct template so the message reads "Suvidha", not "Business". |
+| `SUMMARY_WHATSAPP` | `true` | **Default off.** Gates only the exception-summary send (`function.js`); its rollup and PDF run daily either way. Set it once the summary template is approved and the exec list expects the message. |
 | `WHATSAPP_TEMPLATE_LANG` | `en` | Default. |
 | `WHATSAPP_GCS_BUCKET` | `bwi-cabswalle.appspot.com` | Default — the existing cabswale Firebase Storage bucket (Firebase Storage *is* GCS; same `@google-cloud/storage` client). PDFs upload to `reports/report-<date>.pdf`. Override only if you want a separate bucket. |
 

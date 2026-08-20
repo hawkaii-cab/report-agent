@@ -1,6 +1,6 @@
 # Exception Summary — logic
 
-Where every flag on `out/exception-summary-<date>.pdf` comes from. Companion to
+Where every flag on `out/summary-<date>.pdf` comes from. Companion to
 `BUSINESS_REPORT_LOGIC.md` and `SUVIDHA_LOGIC.md`; same rule applies — **change a threshold,
 a direction, a rule or an exclusion, and update this file in the same commit.**
 
@@ -22,7 +22,7 @@ reports/run-exception.js             ← orchestrator → reporting.ReportExcept
         ↓
 service/render-exception.js          ← pdfmake, reads ONLY reporting.ReportExceptions
         ↓
-out/exception-summary-<date>.pdf     → service/notify.js grain `summary` → WhatsApp
+out/summary-<date>.pdf     → service/notify.js grain `summary` → WhatsApp
 ```
 
 ```
@@ -316,6 +316,10 @@ re-runs are idempotent and never streaming-buffered.
 
 `service/notify.js` grain `summary` → GCS (7-day signed URL) → Interakt template.
 
+- **Gate: `SUMMARY_WHATSAPP` (default OFF).** `function.js` runs the rollup and renders the PDF
+  every day regardless, but skips the send unless `SUMMARY_WHATSAPP=true` is in the deploy env.
+  Held on purpose until the Meta template is approved and the exec audience has been briefed —
+  add it to `ENV_VARS` in `deploy.sh` to go live.
 - Recipients: **the same exec list as the daily report** (`WHATSAPP_RECIPIENTS`) — no separate
   variable by design; everyone who reads the full report should get the summary ahead of it.
 - Template: `WHATSAPP_TEMPLATE_NAME_SUMMARY`, default `daily_exception_summary`. **Set this to

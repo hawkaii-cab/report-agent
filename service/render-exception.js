@@ -1,7 +1,8 @@
 // Render the daily exception summary PDF from reporting.ReportExceptions.
 // reports/run-exception.js computes every flag and number; this module only lays them out.
 //   REPORT_DATE=YYYY-MM-DD   override the report day (default: yesterday IST)
-// Output: ./out/exception-summary-<date>.pdf
+// Output: ./out/summary-<date>.pdf  (filename must stay in sync with the `summary` grain's
+// filePrefix in service/notify.js — that is how notify locates the rendered file.)
 //
 // Render contract, same as service/render.js: this file reads ONLY reporting.* — never a
 // source table. If something is missing from the page, check ReportExceptions first.
@@ -490,7 +491,7 @@ async function renderExceptionPdf(reportDate, outDir) {
     throw new Error(`no rows in reporting.ReportExceptions for ${reportDate} — run the exception rollup first`);
   }
   fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, `exception-summary-${reportDate}.pdf`);
+  const outFile = path.join(outDir, `summary-${reportDate}.pdf`);
   await pdfmake.createPdf(buildDoc(rows, reportDate)).write(outFile);
   console.log(`wrote ${outFile}`);
   return outFile;

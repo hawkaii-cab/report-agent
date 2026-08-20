@@ -1205,6 +1205,43 @@ Flow metrics get an in-progress week-to-date and month-to-date point (`kind 'wtd
 
 ---
 
+## 27. B2C sheet export (`service/b2c-sheet.js`)
+
+Writes the **"B2C Report"** tab of the B2C spreadsheet, newest row first. Runs inside the 04:00 IST daily job (`function.js`, right after the GCP cost sheet sync) for that run's `reportDate`; also runnable by hand with `npm run sheet:b2c`.
+
+Each run **inserts a fresh row directly under the header** for the report day and fills it, so the most recent day is always the top row. If that day already has a row, nothing is inserted and only still-empty cells are filled.
+
+| Sheet column | Source | Definition |
+|---|---|---|
+| Day | the report date | written as a Sheets date serial, `yyyy-mm-dd` format |
+| Currency code | constant | `INR` |
+| Cost | **not written** | Google Ads spend, owned by the ads side. `expenses.marketingExpense` is NULL from 2026-08-13 and diverges from the sheet where both have values (₹22,625.62 vs ₹11,784.17 on 08-12), so it is **not** a usable source |
+| Cost without GST | sheet formula | `= Cost / 1.18` — the sheet's own existing convention |
+| Total Trips | `v_trips_daily.created_trips` | trips created that IST day |
+| Phone No Exchange Count | `v_booking_daily.trips_phone_exchange` | `COUNT(DISTINCT tripId)` in `businessDataset.TripsConfirmed` |
+| Phone No Exchange | `v_booking_daily.booking_revenue` | `SUM(amount) / 1.18` — pre-GST |
+| Leads Sold Count | `v_lead_model_daily.lead_purchases` | successful `LeadPayments` rows, bucketed on `paymentDetails_at` |
+| Lead Sales | `v_lead_model_daily.lead_revenue` | `SUM(amount) / 1.18` — pre-GST |
+| Total Earned | sheet formula | `= Phone No Exchange + Lead Sales` |
+| Profit | sheet formula | `= IF(Cost="", "", Total Earned − Cost)` — the **GST-inclusive** cost |
+| Repeat % for Leads | `businessDataset.LeadPayments` | of the leads sold **that day**, the share bought by drivers who took **2+ leads that same day**: group the day's purchases by driver, then `SUM(n WHERE n ≥ 2) / SUM(n) × 100`. Lead-weighted, not driver-weighted — both of a repeat buyer's leads count |
+| Depositors count | `businessDataset.LeadAdvanceDeposit` | active depositors **as of** that day: deposit paid on/before it, refund not released on/before it. Same reconstruction as `ACTIVE_DEPOSITORS_ASOF` in `reports/lead-model.js` — never the live `active` flag |
+| Total Deposit Amount | derived | depositors × ₹5,000 = the float **held** that day, not the day's intake |
+
+**Profit is deliberately not like-for-like.** Revenue is pre-GST, the cost it subtracts is GST-inclusive (column `Cost`, not `Cost without GST`) — set that way on the sheet owner's instruction on 2026-08-20. It understates profit by the GST on the ad spend (~15% of it). Point the formula at `Cost without GST` to make both sides pre-GST. The `IF` guard blanks the cell while `Cost` is empty, so a day whose ad spend hasn't been entered shows blank instead of reporting the whole day's earnings as profit.
+
+**GST on revenue.** ⚠ Pre-GST here makes `Lead Sales` **1.18× smaller than the report's `lead_revenue` headline (§24)**, which is reported GROSS — `reports/lead-model.js` does not divide. The two are meant to differ; do not "fix" either to match the other.
+
+**`Repeat % for Leads` is same-day and lead-weighted — it is NOT the report's `lead_repeat_rate`.** The sheet column asks "how much of today's lead volume went to drivers who took more than one lead today"; `lead_repeat_rate` (§24) asks "what share of everyone who has ever bought a lead has bought more than once". Both read 2026-08-19 differently and both are right: sheet 84.21% (32 of the day's 38 leads), report 84.85% (28 of 33 lifetime buyers). Do not reconcile them.
+
+Its denominator is the day's total lead purchases, which is exactly the `Leads Sold Count` column, so the two always tie out. Days with no lead purchases at all (1–11 Aug, before the product had buyers) store `0`. Stored as the percentage itself (84.21, not 0.8421) with a `#,##0.0"%"` pattern.
+
+**`Leads Sold Count` ≠ the report's funnel "Sold (number unlocked)".** This column buckets by the day the driver paid; `flow_sold_*` buckets by the trip-creation cohort, so they legitimately differ on any given day (38 vs 24 on 2026-08-19).
+
+**Write rules.** Never overwrites a filled cell — a cell counts as filled if it has either a value or a formula, so the blank-rendering `Profit` formula is not rewritten each run. Only rows dated ≤ yesterday IST are written (today is incomplete). Self-healing: each run refills whatever is still blank, so a missed run costs nothing. Row 2's `"1 August 2026 - 19 August 2026"` caption has its end date kept in step with the newest row. `B2C_SHEET_DRY=true` prints the plan and writes nothing; `B2C_SHEET_ID` / `B2C_SHEET_TAB` retarget it.
+
+---
+
 ## Appendix — Known quirks to remember
 
 1. **Monthly-averaged expenses** (§12–14): daily expense and profit numbers for a month change retroactively as expense rows land.

@@ -18,6 +18,9 @@ TEST_RECIPIENTS="+919083346516,+918882511472"
 # Both daily and weekly go to the built-in DEFAULT_RECIPIENTS (the exec list in
 # service/notify.js). To scope weekly to a subset, set WHATSAPP_RECIPIENTS_WEEKLY here
 # (comma-separated) and add it to --set-env-vars below.
+# The exception summary is rolled up and rendered daily but NOT WhatsApp'd: its send is
+# gated by SUMMARY_WHATSAPP (default off, see function.js). To start sending it to the exec
+# list, append |SUMMARY_WHATSAPP=true to ENV_VARS below.
 # timeout=1500s mirrors the live fix (Sun/month-end folds extra rollups into the daily run);
 # do NOT drop back to 540s or a deploy reverts it.
 # No --no-allow-unauthenticated here on purpose: passing it makes gcloud reconcile the Cloud

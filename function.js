@@ -21,15 +21,25 @@ const {
   uploadLeadReport, cleanupOldLeadReports, LEAD_FOLDER_ID,
 } = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
+const { syncB2cSheet } = require("./service/b2c-sheet");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
+
+// Exception-summary WhatsApp gate — DEFAULT OFF, deliberately opt-in.
+// The summary rollup and its PDF run regardless (ReportExceptions stays populated and the
+// file is rendered); only the SEND is gated. Flip it on by adding SUMMARY_WHATSAPP=true to
+// the deploy env once the `daily_exception_summary` Interakt template is approved and the
+// exec audience has been told to expect it. Until then a deploy can ship other fixes without
+// silently starting a new daily blast to the exec list.
+const SUMMARY_WHATSAPP = process.env.SUMMARY_WHATSAPP === "true";
 
 // One HTTP entry point, dispatched by ?type. The DAILY run produces and sends the merged
 // report (every metric at 3 horizons); the weekly/monthly runs only refresh their rollup
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
-//   POST /                  → daily rollup, THEN the exception summary (rollup + 1-page PDF +
-//                             WhatsApp, sent FIRST so it lands ahead of the full report),
+//   POST /                  → daily rollup, THEN the exception summary (rollup + 1-page PDF;
+//                             its WhatsApp send is gated by SUMMARY_WHATSAPP, default OFF —
+//                             when enabled it goes FIRST so it lands ahead of the full report),
 //                             THEN the merged PDF + WhatsApp, THEN render the Suvidha
 //                             and Product PDFs and upload each to its rolling Google Drive
 //                             folder (the business report's closing-page buttons link to
@@ -174,8 +184,9 @@ functions.http("runDailyReport", async (req, res) => {
     }
 
     // Exception summary — the one-page "what needs attention" brief across all four reports.
-    // Runs AFTER runRollup (it reads the ReportMetrics rows and forecast bands just written)
-    // and is SENT BEFORE the full report, so it lands first in the WhatsApp thread.
+    // Runs AFTER runRollup (it reads the ReportMetrics rows and forecast bands just written).
+    // The rollup and PDF happen every day; the send is held unless SUMMARY_WHATSAPP=true, and
+    // when enabled it goes BEFORE the full report so it lands first in the WhatsApp thread.
     // Fully isolated: a detector, AI or missing-template failure must never delay or block
     // the business report that executives already depend on.
     let exception = null;
@@ -186,9 +197,15 @@ functions.http("runDailyReport", async (req, res) => {
       t = Date.now();
       await renderExceptionPdf(reportDate, OUT_DIR);
       durations.exceptionRender = Date.now() - t;
-      t = Date.now();
-      exception = await notify(reportDate, OUT_DIR, "summary");
-      durations.exceptionNotify = Date.now() - t;
+      if (SUMMARY_WHATSAPP) {
+        t = Date.now();
+        exception = await notify(reportDate, OUT_DIR, "summary");
+        durations.exceptionNotify = Date.now() - t;
+      } else {
+        // Held: rollup + PDF are done above, only the send is skipped (see SUMMARY_WHATSAPP).
+        console.log("exception summary WhatsApp held — set SUMMARY_WHATSAPP=true to send.");
+        exception = { held: true, sent: 0, reason: "SUMMARY_WHATSAPP not enabled" };
+      }
     } catch (e) {
       console.error("EXCEPTION SUMMARY failed (non-fatal):", e.stack || e.message || e);
       exception = { error: String(e.message || e) };
@@ -280,6 +297,21 @@ functions.http("runDailyReport", async (req, res) => {
       }
     }
 
+    // B2C sheet — inserts today's row at the TOP of the "B2C Report" tab and fills every column
+    // it owns (trips, phone-exchange, lead sales, deposits + the Total Earned / Profit formulas).
+    // Runs for `reportDate`, so a dated backfill fills that day rather than yesterday. Never
+    // overwrites a filled cell and never touches the Cost column (the ads side owns that).
+    // Isolated so a Sheets failure never fails the report.
+    let b2cSheet = null;
+    try {
+      t = Date.now();
+      b2cSheet = await syncB2cSheet(reportDate);
+      durations.b2cSheet = Date.now() - t;
+    } catch (e) {
+      console.error("B2C sheet sync failed (non-fatal):", e.stack || e.message || e);
+      b2cSheet = { error: String(e.message || e) };
+    }
+
     return res.status(200).json({
       ok: true,
       type,
@@ -292,6 +324,7 @@ functions.http("runDailyReport", async (req, res) => {
       productDrive,
       leadDrive,
       gcpSheet,
+      b2cSheet,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);
