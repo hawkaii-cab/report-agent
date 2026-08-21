@@ -51,7 +51,8 @@ async function build(reportWeekEnd) {
     mk('headline', 'lead_deposit_float', 'Deposit Float Held',
       activeDepositors * DEPOSIT_AMOUNT, null, 'inr'),
     mk('headline', 'lead_active_depositors', 'Active Depositors', activeDepositors, null, 'count'),
-    mk('breakdown', 'leads_sold', 'Leads Sold', val(cur, 'leads_sold'), val(prior, 'leads_sold'), 'count'),
+    mk('breakdown', 'leads_sold', 'Leads Sold', val(cur, 'lead_purchases'), val(prior, 'lead_purchases'), 'count'),
+    mk('headline', 'leads_sold_total', 'Leads Sold (paid)', val(cur, 'lead_purchases'), val(prior, 'lead_purchases'), 'count'),
     mk('breakdown', 'leads_expired', 'Leads Expired Unsold',
       val(cur, 'leads_expired'), val(prior, 'leads_expired'), 'count'),
   ];
@@ -63,7 +64,10 @@ async function build(reportWeekEnd) {
     add('lead_revenue', ws, revenue(ws));
     add('lead_new_deposits', ws, deposits(ws));
     add('lead_avg_leads_per_buyer', ws, avgPerBuyer(ws));
-    add('leads_sold', ws, val(ws, 'leads_sold'));
+    // payment-backed, same swap as reports/lead-model.js (leadAssigned was TRUE on
+    // trips with no successful payment, so leads_sold overstated sales).
+    add('leads_sold', ws, val(ws, 'lead_purchases'));
+    add('leads_sold_total', ws, val(ws, 'lead_purchases'));
     add('leads_expired', ws, val(ws, 'leads_expired'));
     add('lead_refund_requests', ws, val(ws, 'refund_requests'));
   }

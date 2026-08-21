@@ -57,8 +57,13 @@ const FLOW_STAGES = [
   { key: 'unpriced',  label: 'Not yet priced',        of: 'converted',
     note: 'in the panel but carries no leadPrice — no driver can buy it yet',
     where: "processType = 'lead' AND leadPrice IS NULL" },
+  // PAYMENT-BACKED, not the leadAssigned flag. On 2026-08-21 the flag was TRUE on 22 trips
+  // that had no successful LeadPayments row (233 assigned vs 211 paid, Rs 1,196 of lead value),
+  // so the funnel was overstating sales by ~10% and could never tie to lead_revenue. `leadPaid`
+  // below is the join to a successful payment; expired/live use NOT leadPaid for the same
+  // reason, keeping sold + expired + live exactly equal to converted.
   { key: 'sold',      label: 'Sold (number unlocked)', of: 'converted',
-    note: 'a driver bought the lead — customer number revealed', where: 'leadAssigned = TRUE' },
+    note: 'a driver PAID for the lead — customer number revealed', where: 'leadPaid' },
   // A lead dies on the CUSTOMER'S TRAVEL DATE, not when leadPriceValidUpto lapses — once the
   // trip has gone, nobody will ever buy it. Expired and Still-sellable are therefore the two
   // halves of "unsold", split on whether that travel date has passed, which makes
@@ -66,12 +71,12 @@ const FLOW_STAGES = [
   // reports/sql/v_lead_model_daily.sql so the funnel and the chart can never disagree.
   { key: 'expired',   label: 'Expired unsold (lost twice)', of: 'converted',
     note: 'the trip has already travelled with no buyer — wasted a second time',
-    where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
+    where: "processType = 'lead' AND NOT leadPaid " +
            "AND startDate IS NOT NULL " +
            "AND DATE(startDate, 'Asia/Kolkata') <= @reportDate" },
   { key: 'live',      label: 'Still sellable (trip ahead)', of: 'converted',
     note: 'unsold, but the customer has not travelled yet — it can still be bought',
-    where: "processType = 'lead' AND IFNULL(leadAssigned, FALSE) = FALSE " +
+    where: "processType = 'lead' AND NOT leadPaid " +
            "AND (startDate IS NULL " +
            "     OR DATE(startDate, 'Asia/Kolkata') > @reportDate)" },
 ];
@@ -90,10 +95,17 @@ function funnelQuery() {
     );
   });
   return `
-    WITH x AS (
-      SELECT IFNULL(DATE(createdAtTimestamp, 'Asia/Kolkata'), createdAt) AS d,
-             numberExchangedCount, processType, leadPrice, leadAssigned, startDate
-      FROM ${TRIPS}
+    WITH paid AS (
+      SELECT DISTINCT tripDetails_tripId AS tripId
+      FROM ${LEAD_PAYMENTS}
+      WHERE paymentDetails_status = TRUE AND tripDetails_tripId IS NOT NULL
+    ),
+    x AS (
+      SELECT IFNULL(DATE(t.createdAtTimestamp, 'Asia/Kolkata'), t.createdAt) AS d,
+             t.numberExchangedCount, t.processType, t.leadPrice, t.startDate,
+             p.tripId IS NOT NULL AS leadPaid
+      FROM ${TRIPS} t
+      LEFT JOIN paid p ON p.tripId = t.tripId
     )
     SELECT ${parts.join(',\n           ')} FROM x;
   `;
@@ -283,6 +295,13 @@ async function build(reportDate) {
   const revenue = val(reportDate, 'lead_revenue');
   push('headline', 'lead_revenue', 'Lead Sales Revenue', revenue, val(prior, 'lead_revenue'), 'inr');
 
+  // Leads actually PAID for on the report day, bucketed on the PAYMENT day — independent of
+  // when the trip was created. A lead listed on the 5th and bought today counts today. This is
+  // the sales number: it ties to lead_revenue and to the B2C sheet's "Leads Sold Count".
+  // NOT the same as the funnel's flow_sold_* rows, which count a trip-CREATION cohort.
+  push('headline', 'leads_sold_total', 'Leads Sold (paid)',
+    val(reportDate, 'lead_purchases'), val(prior, 'lead_purchases'), 'count');
+
   // Both levels are now derived AS OF the report date from the dated refund columns, so the
   // prior day is a real recomputation rather than whatever last night's run happened to store —
   // priorMetricValue is no longer needed here, and re-running an old date is stable.
@@ -368,7 +387,10 @@ async function build(reportDate) {
     add('lead_revenue', ds, val(ds, 'lead_revenue'));
     add('lead_new_deposits', ds, val(ds, 'lead_new_deposits'));
     add('lead_avg_leads_per_buyer', ds, payers ? val(ds, 'lead_purchases') / payers : 0);
-    add('leads_sold', ds, val(ds, 'leads_sold'));
+    // lead_purchases, not leads_sold: both bucket on an event day, but only the payment
+    // count is money-backed (leadAssigned was TRUE on 22 unpaid trips as of 2026-08-21).
+    add('leads_sold', ds, val(ds, 'lead_purchases'));
+    add('leads_sold_total', ds, val(ds, 'lead_purchases'));
     add('leads_expired', ds, val(ds, 'leads_expired'));
     add('lead_refund_requests', ds, val(ds, 'refund_requests'));
   }

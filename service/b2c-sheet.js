@@ -17,16 +17,18 @@
 //   Leads Sold Count         leads bought that day             v_lead_model_daily.lead_purchases
 //   Lead Sales               that money, PRE-GST (/1.18)       v_lead_model_daily.lead_revenue
 //   Total Earned             formula, = Phone No Exchange + Lead Sales
-//   Profit                   formula, = Total Earned - Cost   (the GST-INCLUSIVE cost, column C)
+//   Profit                   formula, = Total Earned - the "Cost without GST" cell, as entered
 //   Repeat % for Leads       share of THAT DAY'S leads bought by drivers who took 2+ leads that day
 //   Depositors count         active panel depositors AS OF that day (deposit paid, refund not released)
 //   Total Deposit Amount     that count x Rs 5,000 = the deposit float held on that day
 //
-// ⚠ Profit deliberately subtracts the GST-INCLUSIVE cost from PRE-GST revenue, per the sheet
-// owner's instruction. That is not a like-for-like comparison — it understates profit by the
-// GST on the ad spend. To make it like-for-like, point the formula at "Cost without GST".
-// The formula is blanked while Cost is empty, so a missing ad-spend figure shows as blank
-// rather than as a full day's earnings masquerading as profit.
+// ⚠ Profit subtracts the "Cost without GST" COLUMN, whatever value that cell holds — it does
+// NOT compute a GST-stripped cost of its own. The sheet used to carry both a raw "Cost" and a
+// derived "Cost without GST"; on 2026-08-21 it was collapsed to the single column, which the
+// owner maintains. Profit is a plain `Total Earned - <that cell>`; deriving the cost inside the
+// formula was tried on 2026-08-21 and reverted — do not reintroduce it.
+// The formula is blanked while the cost cell is empty, so a missing ad-spend figure shows as
+// blank rather than as a full day's earnings masquerading as profit.
 //
 // ⚠ Lead Sales here is PRE-GST; the daily business report shows Lead Sales Revenue GROSS
 // (reports/lead-model.js does not divide), so this column is deliberately 1.18x smaller.
@@ -144,7 +146,15 @@ const longDate = (iso) => {
 const COLUMNS = [
   { header: "Day", scaffold: true, fmt: DATE_FMT, value: (m) => dateSerial(m.istDate) },
   { header: "Currency code", scaffold: true, value: () => CURRENCY },
-  { header: "Cost without GST", scaffold: true, fmt: MONEY_FMT, formula: (r, C) => `=${C["Cost"]}${r}/${GST}` },
+  // Only derived when the sheet carries BOTH cost columns. Since 2026-08-21 it carries just
+  // one ("Cost without GST"), which is then an INPUT owned by the ads side, not ours to write.
+  {
+    header: "Cost without GST",
+    scaffold: true,
+    fmt: MONEY_FMT,
+    onlyIf: (idx) => "Cost" in idx,
+    formula: (r, C) => `=${C["Cost"]}${r}/${GST}`,
+  },
   { header: "Total Trips", fmt: COUNT_FMT, value: (m) => Number(m.total_trips) },
   { header: "Phone No Exchange Count", fmt: COUNT_FMT, value: (m) => Number(m.px_count) },
   { header: "Phone No Exchange", fmt: MONEY_FMT, value: (m) => round2(m.px_revenue) },
@@ -156,11 +166,14 @@ const COLUMNS = [
     formula: (r, C) => `=${C["Phone No Exchange"]}${r}+${C["Lead Sales"]}${r}`,
   },
   {
-    // Blank until the ad spend is entered — an empty Cost cell would otherwise read as zero
+    // Total Earned minus the "Cost without GST" cell EXACTLY AS ENTERED. No arithmetic on the
+    // cost: the sheet owner enters that column, and Profit just subtracts it. Do not divide it
+    // by 1.18 here — that was tried on 2026-08-21 and reverted the same day.
+    // Blank until the ad spend is entered — an empty cost cell would otherwise read as zero
     // cost and report the whole day's earnings as profit.
     header: "Profit",
     fmt: MONEY_FMT,
-    formula: (r, C) => `=IF(${C["Cost"]}${r}="","",${C["Total Earned"]}${r}-${C["Cost"]}${r})`,
+    formula: (r, C) => `=IF(${C.__cost}${r}="","",${C["Total Earned"]}${r}-${C.__cost}${r})`,
   },
   { header: "Repeat % for Leads", fmt: PCT_FMT, value: (m) => round2(m.repeat_pct) },
   { header: "Depositors count", fmt: COUNT_FMT, value: (m) => Number(m.depositors) },
@@ -221,8 +234,17 @@ async function readSheet(sheets) {
     letters[h] = colLetter(i);
   });
 
-  const missing = COLUMNS.map((c) => c.header)
-    .concat("Cost")
+  // Whichever cost column the sheet currently carries is what Profit subtracts. The sheet had
+  // both "Cost" and a derived "Cost without GST" until 2026-08-21, when it was collapsed to the
+  // single "Cost without GST" column (holding the same GST-inclusive ad spend). Resolve rather
+  // than hard-require, so either shape works.
+  letters.__cost = letters["Cost"] || letters["Cost without GST"];
+  if (!letters.__cost) {
+    throw new Error(`no cost column in row ${HEADER_ROW} — expected "Cost" or "Cost without GST"`);
+  }
+
+  const missing = COLUMNS.filter((c) => !c.onlyIf || c.onlyIf(idx))
+    .map((c) => c.header)
     .filter((h) => !(h in idx));
   if (missing.length) throw new Error(`column(s) not found in row ${HEADER_ROW}: ${missing.join(", ")}`);
 
@@ -318,6 +340,7 @@ async function syncB2cSheet(reportDate) {
       continue;
     }
     for (const col of COLUMNS) {
+      if (col.onlyIf && !col.onlyIf(sheet.idx)) continue; // e.g. the derived cost column, once dropped
       const i = sheet.idx[col.header];
       const existing = [t.cells[i], t.formulas[i]].find((v) => v != null && String(v).trim() !== "");
       if (existing != null) {

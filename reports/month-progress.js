@@ -53,6 +53,7 @@ const LABELS = {
   suvidha_challan_payment_requests: 'Challan Payment Requests',
   suvidha_state_tax_payment_requests: 'State Tax Payment Requests',
   unique_suvidha_drivers: 'Unique Suvidha Drivers',
+  leads_sold_total: 'Leads Sold (paid)',
   lead_revenue: 'Lead Sales Revenue',
   lead_deposit_collected: 'Deposit Collected',
   lead_deposit_float: 'Deposit Float Held',
@@ -64,6 +65,7 @@ const COUNT_KEYS = new Set([
   'suvidha_total_requests', 'suvidha_taxes_requests', 'suvidha_challan_check_requests',
   'suvidha_state_tax_check_requests', 'suvidha_challan_payment_requests',
   'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers', 'lead_active_depositors',
+  'leads_sold_total',
 ]);
 
 async function build(reportDate) {
@@ -211,6 +213,9 @@ async function build(reportDate) {
   // render.js labels their cards "current level" instead of "month-to-date".
   const [led] = await query(
     'SELECT IFNULL(SUM(lead_revenue), 0) AS lead_revenue, ' +
+    // Leads actually PAID for in the window, bucketed on the payment day — a lead listed on
+    // the 5th and bought today counts today, not on the 5th. See reports/lead-model.js.
+    'IFNULL(SUM(lead_purchases), 0) AS leads_sold_total, ' +
     `IFNULL(SUM(lead_new_deposits), 0) * ${DEPOSIT_AMOUNT} AS lead_deposit_collected, ` +
     // Wallet-funded lead spend — a THIRD flow that sums over the window, alongside
     // lead_revenue and the deposit flow. Source-filtered in the view; see

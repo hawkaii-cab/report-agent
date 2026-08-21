@@ -648,7 +648,7 @@ All stages count **trips by their IST creation day** (`createdAtTimestamp`, fall
 | Converted to leads | wasted | `processType = 'lead'` |
 | Priced & listed | converted | `processType = 'lead' AND leadPrice IS NOT NULL` |
 | Not yet priced | converted | `processType = 'lead' AND leadPrice IS NULL` |
-| Sold (number unlocked) | converted | `leadAssigned = TRUE` |
+| Sold (number unlocked) | converted | **payment-backed**: the trip has a successful `LeadPayments` row (`paymentDetails_status = TRUE`, joined on `tripDetails_tripId`). **Changed 2026-08-21** — it used to read `leadAssigned = TRUE`, which was TRUE on 22 trips with no payment (233 assigned vs 211 paid, ₹1,196 of lead value), overstating sales ~10% and never tying to `lead_revenue`. `expired` and `live` use `NOT leadPaid` for the same reason, so sold + expired + live still equals converted exactly. |
 | Expired unsold (lost twice) | converted | `processType = 'lead'`, not assigned, `DATE(startDate) < CURRENT_DATE` — the customer has already travelled |
 | Still sellable (trip ahead) | converted | `processType = 'lead'`, not assigned, `DATE(startDate) >= CURRENT_DATE` (or no startDate) |
 
@@ -682,7 +682,8 @@ day/week/month chart blocks line up without any renderer special-casing:
 | `lead_revenue` | successful `LeadPayments.amount`, by payment day (also registered in `forecast.js`) |
 | `lead_new_deposits` | paid deposits by `createdAt` day — deliberately **not** filtered on `active`, which flips on refund and would rewrite history |
 | `lead_avg_leads_per_buyer` | purchases ÷ distinct paying drivers **in that period** (never a sum of daily ratios) |
-| `leads_sold` | leads bought, by `leadAssignedToAt` day |
+| `leads_sold` | leads bought, by **payment day** (`lead_purchases`) — switched off `leadAssignedToAt` on 2026-08-21 so every sold number in the report is money-backed |
+| `leads_sold_total` | same figure, emitted as its own key for the **Overall Leads Sold** section and the prev-day / MTD / YTD KPI card |
 | `leads_expired` | unsold leads counted on the customer's **travel date** (`DATE(startDate)`), once that date has passed. One bucket therefore mixes leads listed on several earlier days — 2026-08-06 holds 106 leads: 86 listed that day plus 20 listed on the 5th. ⚠ Different date basis from `leads_sold`, so their sum is not a population. |
 | `lead_refund_requests` | deposit refund requests, by `refundRequestDetails_at` day |
 
@@ -1203,6 +1204,16 @@ One BigQuery `AI.FORECAST` (TimesFM) call over the union of all headline series 
 ### WTD/MTD partial chart points (`reports/partials.js`)
 Flow metrics get an in-progress week-to-date and month-to-date point (`kind 'wtd'/'mtd'`) on the weekly/monthly charts, computed as of the report day. Stock/ratio metrics (LTV, ARPU, active users, premium users) get none. ⚠ its revenue composite divides the **whole** sum (suvidha included) by 1.18, unlike `v_profit_daily` where suvidha net_revenue is not re-divided.
 
+
+### Overall Leads Sold (`overall_leads` section, `service/render.js`)
+A payment-day view of lead sales, rendered right after the State Tax funnel in the business and Lead Model reports. The recovery funnel above it answers "of the trips created on day X, how many sold"; this section answers "how many leads were bought on day X", so a lead listed on the 5th and bought today counts **today**.
+
+- Series `leads_sold_total` at all three grains — `reports/lead-model.js` (7 days), `reports/weekly/lead-model.js` (7 weeks), `reports/monthly/lead-model.js` (7 months). Source is `v_lead_model_daily.lead_purchases` = successful `LeadPayments` bucketed on `paymentDetails_at`.
+- KPI card **Leads Sold (paid)** in the `Leads` group, present at all three horizons: prev day from `lead_model`, MTD from `month-progress.js`, YTD from `year-progress.js`.
+- ⚠ The monthly chart stays empty until September — the lead model launched 2026-08-12 and the monthly grain only covers **complete** months.
+- Not registered in `reports/forecast.js`, so it renders without a dashed forecast tail.
+
+
 ---
 
 ## 27. B2C sheet export (`service/b2c-sheet.js`)
@@ -1236,7 +1247,7 @@ Each run **inserts a fresh row directly under the header** for the report day an
 
 Its denominator is the day's total lead purchases, which is exactly the `Leads Sold Count` column, so the two always tie out. Days with no lead purchases at all (1–11 Aug, before the product had buyers) store `0`. Stored as the percentage itself (84.21, not 0.8421) with a `#,##0.0"%"` pattern.
 
-**`Leads Sold Count` ≠ the report's funnel "Sold (number unlocked)".** This column buckets by the day the driver paid; `flow_sold_*` buckets by the trip-creation cohort, so they legitimately differ on any given day (38 vs 24 on 2026-08-19).
+**`Leads Sold Count` ≠ the report's funnel "Sold (number unlocked)".** This column buckets by the day the driver paid; `flow_sold_*` buckets by the trip-creation cohort, so they legitimately differ on any given day. Since 2026-08-21 both are payment-backed, so the only difference left is the date basis — and the sheet's figure now equals the report's `leads_sold_total` KPI exactly (42 on 2026-08-20).
 
 **Write rules.** Never overwrites a filled cell — a cell counts as filled if it has either a value or a formula, so the blank-rendering `Profit` formula is not rewritten each run. Only rows dated ≤ yesterday IST are written (today is incomplete). Self-healing: each run refills whatever is still blank, so a missed run costs nothing. Row 2's `"1 August 2026 - 19 August 2026"` caption has its end date kept in step with the newest row. `B2C_SHEET_DRY=true` prints the plan and writes nothing; `B2C_SHEET_ID` / `B2C_SHEET_TAB` retarget it.
 
@@ -1247,7 +1258,7 @@ Its denominator is the day's total lead purchases, which is exactly the `Leads S
 1. **Monthly-averaged expenses** (§12–14): daily expense and profit numbers for a month change retroactively as expense rows land.
 2. **Run-time anchored views**: state-wise distribution (§20) and guaranteed booking routes (§23) use `CURRENT_DATE`, so re-running an old `REPORT_DATE` gives windows relative to *today*.
 3. **Live-table snapshots**: driver wallet balance (§6) freezes the live total at rollup time — old dates can't be faithfully re-run.
-4. **Current-status funnels** (guaranteed trips, challan, club): counts shift as requests progress, even for past creation dates.
+4. **Current-status funnels** (guaranteed trips, challan, club, **lead model**): counts shift as requests progress, even for past creation dates. The lead funnel (§24) counts a trip-creation cohort against the LIVE `leadAssigned` flag, so "Sold (number unlocked)" keeps rising through the day — 2026-08-20 read 29 at the 04:00 run and 31 by 11:00. The rendered PDF is a snapshot; a re-run will not reproduce it. Payment-date columns (the B2C sheet's Leads Sold Count) are stable because the event date never moves.
 5. **Window styles differ**: app usage & border-tax manual/auto = **to-date**; guaranteed trips, challan, club = **full week/month**; progress pages = to-date.
 6. **`driver_assigned` mismatch** (§21): prev-day includes `driverAssigningManually`, week/month don't.
 7. **Test-driver exclusion** only on Wallet-based numbers; `isTest` filter missing on guaranteed booking routes.

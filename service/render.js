@@ -375,6 +375,15 @@ const SECTIONS = [
       { series: "trip_cost", title: "Trip Cost (Google Ads ÷ Trips Confirmed)" },
     ],
   },
+  // Payment-day view of lead sales — see overallLeadsSection(). Its data lives under
+  // reportName 'lead_model'; only the presentation is separate. Deliberately placed BEFORE
+  // the funnel section: it is the headline sales number, so it lands on page 4 of the Lead
+  // Model Report (straight after KEY METRICS) rather than behind the funnel detail.
+  {
+    name: "overall_leads",
+    title: "Overall Leads Sold",
+    color: "#0f766e",
+  },
   {
     name: "lead_model",
     title: "Lead Model Analytics",
@@ -1107,7 +1116,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "overall_leads" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -2049,6 +2058,10 @@ const COVER_KPIS = [
   // because the standalone Lead Model Report whitelists it, and it IS that report's summary.
   {
     title: "Leads", color: "#0f766e", items: [
+      // Bucketed on the PAYMENT day, so prev-day / MTD / YTD all answer "leads actually bought
+      // in this window" regardless of when the trip was created. Emitted by lead-model.js
+      // (prev day) and month-progress.js / year-progress.js (MTD / YTD).
+      { key: "leads_sold_total", label: "Leads Sold (paid)" },
       { key: "lead_revenue", label: "Lead Sales Revenue" },
       { key: "lead_deposit_collected", label: "Deposit Collected" },
       { key: "lead_deposit_float", label: "Deposit Float Held" },
@@ -2164,6 +2177,12 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
           metrics.filter(m => m.reportName === "lead_model"),
           sec,
           detailLinks.lead));
+    }
+    if (sec.name === "overall_leads") {
+      sectionContent.push(overallLeadsSection(
+        metrics.filter((m) => m.reportName === "lead_model"),
+        series.filter((sr) => sr.reportName === "lead_model"),
+        sec));
     }
     if (FUNNEL_COPY[sec.name]) {
       sectionContent.push(funnelSection(
@@ -2568,7 +2587,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-lead_model" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-lead_model" || currentNode.id === "pb-sec-overall_leads" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -3487,6 +3506,90 @@ function leadModelSummarySection(metrics, sec, detailUrl) {
     ],
     margin: [0, 10, 0, 0],
   };
+}
+
+// --- Overall Leads Sold -------------------------------------------------------------------
+// The PAYMENT-DAY view of lead sales, deliberately independent of the recovery funnel above.
+// The funnel counts a trip-CREATION cohort ("of the trips created on the 20th, how many sold"),
+// so a lead listed on the 5th and bought today never appears in today's funnel row. This
+// section answers the other question — how many leads were actually bought today, this week,
+// this month — by bucketing successful LeadPayments on the day the driver paid.
+// Series `leads_sold_total`, emitted at all three grains by reports/lead-model.js and its
+// weekly/monthly siblings.
+function overallLeadsSection(metrics, seriesRows, sec) {
+  const accent = sec.color || BRAND;
+  const KEY = "leads_sold_total";
+  const dPts = seriesRows
+    .filter((s) => s.seriesKey === KEY && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  const wPts = (CFG._wk && CFG._wk[KEY]) || [];
+  const mPts = (CFG._mo && CFG._mo[KEY]) || [];
+  if (!dPts.length && !wPts.length && !mPts.length) return null;
+
+  const prev = metrics.find((m) => m.metricKey === KEY);
+  const sum = (pts) => pts.reduce((a, b) => a + (Number(b.value) || 0), 0);
+  // This section renders its numbers in plain BLACK, not the brand ink or the grain colour:
+  // the coral daily line read as an alert to the people using the page. Line colours below
+  // follow suit for the daily chart; weekly/monthly keep their grain hues.
+  const NUMBER_COLOR = "#000000";
+  const grainLab = (t) => ({ text: t, fontSize: 7.5, bold: true, color: NUMBER_COLOR, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+  const draw = (pts, w, h, color, fmt) => miniTrendChart(pts, {
+    width: w, height: h, color, labelColor: NUMBER_COLOR, xLabelFormatter: fmt,
+    denseX: fmt === formatMonthLabel,
+    ...(w < 300 ? { gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 } : {}),
+  });
+
+  // KPI strip: the day, then what the 7-point windows add up to.
+  const kpi = (label, value) => ({
+    width: "*",
+    stack: [
+      { text: label, fontSize: 7.5, bold: true, color: MUTED, characterSpacing: 0.3 },
+      { text: fmtValue(value, "count"), fontSize: 17, bold: true, color: NUMBER_COLOR, margin: [0, 1, 0, 0] },
+    ],
+  });
+
+  const out = [
+    {
+      text: "Leads bought, counted on the day the driver paid — not the day the trip was created.",
+      fontSize: 8, color: MUTED, italics: true, margin: [12, 0, 0, 6],
+    },
+    {
+      columns: [
+        kpi("PREV DAY", prev ? Number(prev.value) || 0 : 0),
+        kpi("LAST 7 DAYS", sum(dPts)),
+        kpi("LAST 7 WEEKS", sum(wPts)),
+        kpi("LAST 7 MONTHS", sum(mPts)),
+      ],
+      columnGap: 10, margin: [12, 0, 0, 8],
+    },
+  ];
+
+  if (wPts.length || mPts.length) {
+    out.push({
+      stack: [
+        grainLab("WEEKLY · last 7 weeks"),
+        { svg: draw(wPts, 515, 135, GRAIN_WEEKLY, formatWeekLabel), width: 515 },
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+        {
+          columns: [
+            { width: 247, stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 247, 120, NUMBER_COLOR, CFG.xLabelFormatter), width: 247 }] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [grainLab("MONTHLY · last 7 months"), { svg: draw(mPts, 247, 120, GRAIN_MONTHLY, formatMonthLabel), width: 247 }] },
+          ],
+          columnGap: 9,
+        },
+      ],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    });
+  } else {
+    // Plain daily report — no horizon rollups in scope, so one full-width daily chart.
+    out.push({
+      stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 515, 150, NUMBER_COLOR, CFG.xLabelFormatter), width: 515 }],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    });
+  }
+  return { stack: out };
 }
 
 function leadModelSection(metrics, seriesRows, sec) {
@@ -4512,7 +4615,7 @@ const LEAD_CFG = {
   includeYearPage: true,
   heroTitle: "LEAD MODEL REPORT",
   filePrefix: "lead-report",
-  sectionNames: ["lead_model"],
+  sectionNames: ["lead_model", "overall_leads"],
   kpiGroups: ["Leads"],
   includeDetailHandoff: false, // a detail report itself — nothing to hand off to
   // The ONLY report that renders the lead model in full. The business report carries
