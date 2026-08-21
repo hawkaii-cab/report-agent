@@ -73,6 +73,7 @@ const DEFAULT_RECIPIENTS = [
   "+919582104311",
   "+919997751340",
   "+918882511472",
+  "+917470468734",
 ];
 
 // Suvidha report audience — its own list, distinct from the exec daily list above.
