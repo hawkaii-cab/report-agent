@@ -1253,6 +1253,765 @@ Its denominator is the day's total lead purchases, which is exactly the `Leads S
 
 ---
 
+## 28. B2C trip-level export (`service/b2c-trips-sheet.js` + `reports/sql/analysis/b2c_trips_monthly.sql`)
+
+`npm run sheet:b2c-trips` writes **one Google Sheet per calendar month** into the Drive folder
+`1mL-hlNvSRsTB_02Fx9fkrcWHCZm81H6-`, named `B2C Trips <YYYY-MM>` with a single tab named `<YYYY-MM>`.
+Row 1 is a caveat banner, row 2 the headers, then **one row per B2C trip**, 21 columns.
+
+This is the only ROW-LEVEL export in the report agent; §27 (`service/b2c-sheet.js`) is its aggregated
+sibling — one row per *day*, not per trip. The two are independent and are meant to differ (see the
+GST and date-basis notes below).
+
+Not part of the 04:00 IST job. It is a manual, fully re-runnable bulk export: each run **rewrites**
+its month's tab from source, which is what keeps late-settling columns (a lead sold weeks after the
+trip, a second number exchange) correct.
+
+`B2C_TRIPS_DRY=true` prints the month plan and row counts and writes nothing.
+`B2C_TRIPS_MONTHS=2026-04,2026-05` limits the run. `B2C_TRIPS_FOLDER_ID` retargets the folder.
+
+**Population — no B2C filter exists or is needed.** B2C vs B2B is a separate-tables split, not a
+column: every row in `production.trips` is a B2C trip. `tripType` there is `one-way` / `round-trip`
+and is **not** a B2B/B2C discriminator; the B2B marketplace lives in `production.leads` /
+`businessDataset.B2bCalls`, keyed on `leadId`, and is untouched here. Trips whose date is null
+(22 rows) are excluded — they cannot be filed to a month.
+
+**Source is `production.trips`, not `businessDataset.Trips`.** Verified 501,742 rows = 501,742
+distinct `tripId`, so it needs no `GROUP BY`. The mirror carries neither `numberExchangedCount`,
+`quotationsAcceptedCount` nor `callMetaConnectedCallCount`, and holds duplicate rows per trip.
+
+**Bucketing.** `IFNULL(DATE(createdAtTimestamp,'Asia/Kolkata'), createdAt)` — `createdAt` is a bare
+DATE, `createdAtTimestamp` the real instant. Same coalesce as `reports/lead-model.js:104`.
+
+### Columns
+
+| # | Column | Source table | Filter / formula |
+|---|---|---|---|
+| 1 | Trip ID | `production.trips` | `tripId` (row key) |
+| 2 | Customer ID | `production.trips` | `customerId` |
+| 3 | Pickup City | `production.trips` | `INITCAP(LOWER(TRIM(customerPickupCity)))` |
+| 4 | Drop City | `production.trips` | `INITCAP(LOWER(TRIM(customerDropCity)))` |
+| 5 | Trip Created At (IST) | `production.trips` | `IFNULL(DATETIME(createdAtTimestamp,'Asia/Kolkata'), DATETIME(createdAt))` |
+| 6 | Quotations Sent | `production.trips` | `IFNULL(quotationsAcceptedCount, 0)` |
+| 7 | Highest Quotation | `reporting.TripQuotations` | `maxQut` — hand-loaded, partial coverage |
+| 8 | Lowest Quotation | `reporting.TripQuotations` | `minQut` — hand-loaded, partial coverage |
+| 9 | Avg Quotation | `reporting.TripQuotations` | `ROUND(avgQut, 2)` — hand-loaded, partial coverage |
+| 10 | Total Calls | `production.trips` | `IFNULL(callMetaTriggerCallCount, 0)` — all call attempts |
+| 11 | Calls Connected | `production.trips` | `IFNULL(callMetaConnectedCallCount, 0)` |
+| 12 | Calls Missed | `production.trips` | `GREATEST(total − connected, 0)` |
+| 13 | Triggered by Driver | `production.trips` | `IFNULL(callMetaDriverTriggeredCallCount, 0)` |
+| 14 | Triggered by Customer | `production.trips` | `IFNULL(callMetaCustomerTriggeredCallCount, 0)` |
+| 15 | Number Exchanged | `businessDataset.TripsConfirmed` | a row exists for the trip |
+| 16 | Number Exchange Count | `businessDataset.TripsConfirmed` | `COUNT(*)` per `tripId` |
+| 17 | Number Exchange At (IST) | `businessDataset.TripsConfirmed` | `MIN(createdAt)` — the FIRST exchange |
+| 18 | Number Exchange Amount (INR) | `businessDataset.TripsConfirmed` | `SUM(amount)`, **gross incl. GST** |
+| 19 | Sold As Lead | `businessDataset.LeadPayments` | a row with `paymentDetails_status = TRUE` exists |
+| 20 | Lead Amount (INR) | `businessDataset.LeadPayments` | `MAX(amount)`, gross |
+| 21 | Lead Purchased At (IST) | `businessDataset.LeadPayments` | `MIN(paymentDetails_at)` |
+
+Both join CTEs are pre-aggregated to one row per `tripId`, so neither `LEFT JOIN` can fan the trip
+grain out.
+
+### Quotation amounts — hand-loaded, not synced
+
+`Highest / Lowest / Avg Quotation` come from **`reporting.TripQuotations`** (`service/load-trip-quotations.js`).
+**Nothing syncs it** — it is hand-loaded, and covers only what has been put into it.
+
+Both sources are already aggregated per trip (`tripId, maxQut, minQut, avgQut`); the export **passes
+those through and does not aggregate**. If a future source is per-quotation instead, aggregate it in
+the loader, not in the export SQL.
+
+**Two load modes, and they behave very differently:**
+
+| Command | Behaviour |
+|---|---|
+| `npm run load:quotations -- <csv>` | `WRITE_TRUNCATE` — **replaces** the whole table |
+| `npm run load:quotations -- --table <dataset.table>` | **insert-missing-only** — existing rows are never overwritten |
+
+Either way, re-run `npm run sheet:b2c-trips` afterwards to push the values into the sheets.
+
+⚠ **It lives in `reporting.`, not `businessDataset.`**, because `businessDataset` tables are owned by
+the Firestore sync (`bwi-cabswalle/functions/process/bigQuerySync.js`) and a hand-loaded table there
+could collide with it. If the app team ever syncs quotations natively, repoint
+`reports/sql/analysis/b2c_trips_monthly.sql` at that table and delete this one.
+
+### How the table was built (both passes on 2026-08-26)
+
+| Pass | Source | Rows | Coverage |
+|---|---|---|---|
+| 1 | CSV dump | 44,819 | 8.9% — almost all in 2026-06 / 2026-07 |
+| 2 | merge of `testing1.qut_trip_stats` | +393,333 → **438,152** | **87.0%** |
+
+⚠ **The second pass was a MERGE, not a replace, and that mattered.** `qut_trip_stats` (436,216 trips)
+is *not* a superset: **1,936 trips existed only in the CSV, 1,932 of them in 2026-07**. Replacing
+outright would have cut that month from **91.7% → 55.9%**. Insert-missing-only kept them, and also left
+the 42,883 trips present in both sources on their **original** values — including the **1,305** where
+the two sources disagree on `maxQut`. Verified after the merge: those 1,305 still hold the CSV value.
+
+**⚠ A blank quotation cell means "not loaded", NOT "no quotations on this trip".**
+
+| Month | Trips | With quotations | | Month | Trips | With quotations |
+|---|---|---|---|---|---|---|
+| 2025-08 | 1,044 | 473 (45.3%) | | 2026-03 | 50,909 | 47,885 (94.1%) |
+| 2025-09 | 5,027 | 4,216 (83.9%) | | 2026-04 | 58,876 | 52,678 (89.5%) |
+| 2025-10 | 20,109 | 15,085 (75.0%) | | 2026-05 | 66,700 | 56,221 (84.3%) |
+| 2025-11 | 27,968 | 24,051 (86.0%) | | 2026-06 | 43,920 | 38,485 (87.6%) |
+| 2025-12 | 66,881 | 61,795 (92.4%) | | 2026-07 | 5,402 | 4,953 (91.7%) |
+| 2026-01 | 77,021 | 72,680 (94.4%) | | **2026-08** | **15,107** | **1 (0.0%)** |
+| 2026-02 | 63,811 | 59,137 (92.7%) | | **Total** | **502,775** | **437,660 (87.0%)** |
+
+**2026-08 remains uncovered** — neither source contains it.
+
+### ⚠ Values are stored AS-IS — no outlier filtering
+
+By request. The merged source holds implausible amounts that will skew any average or chart built on
+these columns:
+
+- **8 trips above ₹10 crore**, the largest **₹54,84,85,45,45,454**
+- 40 above ₹10 lakh, 415 between ₹1 lakh and ₹10 lakh
+- **486 below ₹100**, including values of ₹1, ₹2 and ₹10
+
+Filter downstream if that matters. The loader also drops a NULL `tripId` and de-duplicates the source
+(`qut_trip_stats` had 436,217 rows over 436,216 distinct ids) before inserting.
+
+⚠ **A `NOT IN` against this source silently returns nothing** because of that NULL `tripId` — use
+`LEFT JOIN … IS NULL` or `EXCEPT DISTINCT` instead. That trap produced a wrong "zero rows affected"
+result during this work before it was caught.
+
+The join is grain-safe: June returned 43,920 rows before and after adding quotations. Sanity-checked
+on the CSV load: no row has `minQut > maxQut`, and no `avgQut` falls outside `[minQut, maxQut]`.
+
+The 2026-08 gap is confirmed as expected by the data owner; it is a property of the dump, not a bug in
+this export.
+
+**Where the amounts are NOT available.** No native per-quotation amount exists anywhere in
+`production` or `businessDataset` — verified against live data, not just schema:
+
+- `production.trips.amount` — **0 on 463,779 of 501,742 trips (92%)**, min `-1`. Not a quotation.
+- `production.driverWalletTransactions.quotationPrice` — `-1` on every row, `tripId` empty.
+- `businessDataset.TripFares` / `production.tripFarePrice` — vehicle-class base-fare **bands** shown
+  to the customer, not what any driver quoted.
+- `production.tripsRaw` (3.4M snapshots) — `quotationsAcceptedCount` moves over time but `amount`
+  never does (1 distinct value per trip), so even the event log carries no quotation price.
+- `production.driverDailyStats.quotation` — wrong grain (per driver per day) and a retired table.
+
+**`Quotations Sent` is a different thing from the three amount columns.** It is
+`production.trips.quotationsAcceptedCount` — quotations **ACCEPTED**, not strictly sent, and it is
+populated for every trip regardless of whether the dump covers it. Do not silently relabel it, and do
+not expect it to agree with the amount columns' coverage.
+
+### ⚠ `trips.callsCount` is unsound and is deliberately unused
+
+Measured over 330,073 trips (2026 onward) joined to the real per-call log `production.realTimeCall`:
+
+| | trip counter | actual call log |
+|---|---|---|
+| `callsCount` | **0.70 avg** | 3.68 call rows per trip — **broken, do not use** |
+| `callMetaConnectedCallCount` | 1.08 avg | 1.05 avg — **exact match on 254,243/330,073 trips (77%)** |
+| derived missed (`trigger − connected`) | 1.63 avg | 1.67 avg — within 2.4% |
+
+The `callMeta*` counters are sound and are what columns 10–14 use. `realTimeCall` is not the primary
+source because it only begins 2025-11-26 and would leave the 54,148 trips created Aug–Nov 2025 (11%)
+blank. Note these are **call counts**, a different question from §17's trip-level
+Connected/Tried/Missed *trip* buckets — do not expect them to tie.
+
+### ⚠ Conventions that will otherwise be misread
+
+**Amounts are GROSS (GST-inclusive)**, matching `TripsConfirmed.amount` and `LeadPayments.amount`
+directly. §27's B2C sheet divides the same figures by 1.18 — the two are deliberately 1.18× apart.
+
+**Rows are a trip-CREATION cohort, but columns 15–21 are as of the export run**, not as of the trip
+date. Re-running an old month can legitimately move those columns. This is the same dual-basis trap
+noted in the Appendix.
+
+**A trip can have several number exchanges** — 48,979 `TripsConfirmed` rows over 46,982 `tripId`s —
+so column 16 is often > 1 and `COUNT(*) ≠ COUNT(DISTINCT tripId)`. Column 17 is the FIRST exchange
+only; column 18 is the SUM across all of them.
+
+**Lead detection is payment-backed, never `production.trips.leadAssigned`.** That flag is TRUE on
+~22 trips with no successful payment (429 flagged vs 407 paid), which is why commit `36f25ab` moved
+the whole report off it.
+
+**Lead columns are empty before 2026-08-11**, when the panel launched and `LeadPayments` was
+truncated. No earlier lead data exists or can be reconstructed. All 407 paid leads to date sit on
+trips created in 2026-08.
+
+**Cities are raw customer input and are not canonicalised** — `Delhi` ≠ `New Delhi`, and some rows
+carry Devanagari names that can never match their Latin twins. `INITCAP` only tidies casing.
+Pickup/drop city is blank on a small tail of older trips (160 of 1,044 in 2025-08, ~0 from 2026-06).
+
+### Sheet mechanics
+
+Auth is **OAuth-as-user** via `driveClient()` in `service/drive.js` — the target is a My Drive
+folder, and Google grants service accounts zero storage quota, so an SA cannot create a file there at
+all. That client's `drive` scope also authorises the Sheets API, so one client covers both. Run
+`node service/drive-auth.js` once if `DRIVE_OAUTH_REFRESH_TOKEN` is missing.
+
+**One spreadsheet per month, not one file with month tabs**, because Google caps a spreadsheet at
+10 million cells: all 501,720 dated trips × 21 columns is 10.5M and would not fit. The largest month
+(2026-01, 77,021 rows) is ~1.6M cells.
+
+Writes are `RAW` in 5,000-row chunks (data, not formulas — `USER_ENTERED` would coerce numeric-looking
+trip ids and mangle city names starting with `=`). Because `RAW` stores values verbatim, datetimes are
+converted to **Sheets serial numbers** (days since 1899-12-30, time as the fraction — the same
+convention as `dateSerial()` in §27) and counts to real numbers; passing them as strings would leave
+text cells that ignore their number format and sort alphabetically. The grid is resized before the
+write (a new sheet defaults to 1000 rows and rejects anything past it), the tab is cleared first so a
+shrinking month leaves no stale tail, and an existing month's spreadsheet is reused by name so its
+URL stays stable across re-runs.
+
+---
+
+## 29. B2B calls by route (`service/b2b-routes-sheet.js` + `reports/sql/analysis/b2b_calls_by_route.sql`)
+
+`npm run sheet:b2b-routes` writes one spreadsheet **"B2B Calls by Route"** (tab `Routes`) into the
+Drive folder `1LYoRNl0xVpfNX8L5YoUBHcMi-FLRxkbY`. Row 1 is a caveat banner, row 2 the headers, then
+**one row per directional lead route**, sorted by call volume. Two columns only:
+
+| # | Column | Source | Formula |
+|---|---|---|---|
+| 1 | Route | `businessDataset.Leads` | `CONCAT(from_city, ' -> ', to_city)` |
+| 2 | Calls | `businessDataset.B2bCalls` | `COUNT(*)` — every call, **not** distinct leads or drivers |
+
+Manual and fully re-runnable: each run rewrites the tab from source and reuses the spreadsheet by
+name, so its URL stays stable. `B2B_ROUTES_DRY=true` prints coverage and the top 10 and writes
+nothing; `B2B_ROUTES_MIN_CALLS=5` drops the long tail; `B2B_ROUTES_FOLDER_ID` retargets the folder.
+
+Shares its Sheets machinery with §28 via `service/sheet-export.js`.
+
+**Grain.** `B2bCalls` is one row per B2B driver-to-driver call: `(createdAt, leadId, senderId,
+receiverId)`. Each call is attributed to its lead's route and counted. A driver calling the same lead
+five times counts five — `Calls` is deliberately **not** distinct, and repeat calls are the norm:
+1,629,100 calls spread over only 1,113,611 distinct (lead, caller) pairs, so about a third of all
+calls are a driver re-ringing a lead they already called.
+
+**The raw count is safe to trust — there are no duplicate rows.** All 1,629,100 rows are distinct on
+`(leadId, senderId, receiverId, createdAt)`, and among the 1,466,137 rows that carry a `leadId` every
+such tuple appears exactly once (max multiplicity 1). Nothing is double-counted, and the `QUALIFY`
+guard on the lead side means the join cannot inflate it either.
+
+**Routes are directional and are never folded.** `Delhi -> Jaipur` and `Jaipur -> Delhi` are separate
+rows and are never summed. This is the point of the breakdown: they behave very differently
+(`Delhi -> Chandigarh` 31,362 calls vs `Chandigarh -> Delhi` 16,210).
+
+### ⚠ There is no call status for B2B calls
+
+**Connected / missed / triggered cannot be reported per route.** `businessDataset.B2bCalls` records
+only that a call happened, and so does its production source `production.calls`. A full scan for
+`%callstatus%` / `%connected%` / `%missed%` / `%triggered%` columns across the warehouse returns only:
+
+- `production.trips.callMeta*`, `businessDataset.Trips.*` — **B2C** trips, keyed on `tripId`
+- `production.realTimeCall.callStatus` — the **B2C** call log, keyed on `tripId`
+- `production.driverDailyStats.call_connected` / `call_missed` — per driver per **day**, and a
+  retired table (`CLAUDE.md`)
+
+None is keyed on a B2B `leadId`, so none can be attributed to a route. Splitting calls by outcome
+here requires an upstream change: record the call result on `B2bCalls`.
+
+### Join and coverage
+
+`businessDataset.Leads`, not `production.leads`. Measured `leadId` coverage of the 1,629,100
+`B2bCalls` rows:
+
+| Lead table | Calls matched | Leads |
+|---|---|---|
+| `businessDataset.Leads` | **1,429,488 (87.7%)** | 5,087,189 |
+| `production.leads` | 621,380 (38.1%) | 327,811 |
+| either | 1,432,499 (87.9%) | — |
+
+`production.leads` adds only 3,011 calls over `businessDataset.Leads`, so the second join is not
+worth its cost. 199,612 calls (12.3%) are excluded because no route can be resolved, and the two
+causes are very different — the script counts them separately and prints both into the banner, so the
+shortfall is never silent:
+
+| Reason | Calls |
+|---|---|
+| **No `leadId` on the call row at all** (155,858 NULL + 7,105 empty) — could never be attributed to any route | 162,963 |
+| Has a `leadId`, but no matching row in `Leads` — a genuine data gap | 36,649 |
+| **Total excluded** | **199,612** |
+| **Counted in the sheet** | **1,429,461** |
+
+The first bucket is 82% of the shortfall, so most of the gap is calls that simply never carried a
+lead reference — not a broken join.
+
+`businessDataset.Leads` holds one row per `leadId`, but a `QUALIFY ROW_NUMBER()` guard is kept so a
+future duplicate cannot silently multiply call counts.
+
+### City parsing
+
+`businessDataset.Leads` stores `pickUpLocation` / `dropLocation` as a single string shaped
+`"<place> <state>, <city>, <state>"` — e.g. `"Indrapuri Patna Bihar, Patna, Bihar"`. The **second**
+comma-separated part is the real city; the first would split Patna into `"Indrapuri Patna"`.
+4,740,394 of 5,087,189 rows have that 3-part shape. 303,474 rows have no comma at all, and for those
+the whole string is the city — hence the `ARRAY_LENGTH` fallback. Together these resolve a route for
+**1,429,461 of the 1,429,488 matched calls (99.998%)**.
+
+⚠ **City names are raw user input and are NOT canonicalised.** `Delhi` and `New Delhi` stay distinct
+rows, as do Gurugram / Noida / Faridabad despite being one travel market. Some values are Devanagari
+or Tamil and can never match their Latin twins, and the tail contains free-text noise (emoji, styled
+Unicode, "👉available Ajmer"). `INITCAP` only tidies casing.
+
+**The tail is long and noisy.** Of 56,359 routes, 39,213 have ≥2 calls, 19,429 have ≥5 and 10,368
+have ≥10. The 19,429 routes at ≥5 calls already cover 95.0% of all routed calls, so
+`B2B_ROUTES_MIN_CALLS=5` is the recommended setting for analysis; the default of 0 keeps everything.
+
+**Window.** `B2bCalls` starts 2026-02-21 IST — there is no B2B call history before that date.
+
+---
+
+## 30. Driver route demand (`service/driver-routes-sheet.js` + `reports/sql/analysis/driver_routes_top5.sql`)
+
+`npm run sheet:driver-routes` writes one spreadsheet **"Driver Routes — Top 5"** (tab `Drivers`) into
+the Drive folder `1hejtGX8AuFlwDZ6rOqmqzbShMY4njyXf`. Row 1 is a caveat banner, row 2 the headers,
+then **one row per driver** — 390,176 of them.
+
+| # | Column | Source | Notes |
+|---|---|---|---|
+| 1 | Driver ID | both sources | union key |
+| 2 | B2C Preferred City | `businessDataset.DriverRoutes.preferedCity` | a single city, not a route |
+| 3–7 | B2C Route 1–5 | `businessDataset.DriverRoutes.route1..route5` | `"From_To"` re-rendered with an arrow |
+| 8–12 | B2B City 1–5 | `businessDataset.DriverNotificationCities.city1..city5` | single cities |
+| 13 | B2C Routes Total | `businessDataset.DriverRoutes` | non-empty of `route1..route10` (max 10) |
+
+Manual and fully re-runnable: each run rewrites the tab from source and reuses the spreadsheet by
+name, so its URL stays stable. `DRIVER_ROUTES_DRY=true` prints the coverage breakdown and a sample
+and writes nothing; `DRIVER_ROUTES_FOLDER_ID` retargets the folder. Shares its Sheets machinery with
+§28 and §29 via `service/sheet-export.js`.
+
+### Two demand signals, both one row per driver
+
+| | **B2C** — `businessDataset.DriverRoutes` | **B2B** — `businessDataset.DriverNotificationCities` |
+|---|---|---|
+| What it means | routes the driver demands for B2C trips | cities the driver asks to be notified about |
+| Grain | one row per driver | one row per driver |
+| Size | 137,383 drivers | 385,563 drivers |
+| Shape | `preferedCity`, `route1..route10` (`"From_To"`) | `city1..city5` |
+
+⚠ **B2B values are single CITIES, not from→to routes** — there is no direction to report on that side.
+
+### ⚠ Column order IS the rank — no sorting happens here
+
+Both tables already store the driver's current top five in column order, most recent first, so
+`route1..route5` and `city1..city5` are read **verbatim**. There is no `createdAt` to sort on, no
+tie-break to invent, and no ordering decision for this export to get wrong. Do not add one.
+
+### ⚠ Deliberately NOT `production.driverRoutes`
+
+`businessDataset.DriverRoutes` is *derived from* the production table and is the sorted,
+one-row-per-driver form of it. The production table is a raw **event log** — 875,726 rows over
+429,619 `routeId`s with `operationType` in create / created / update / delete — which must be deduped
+per `routeId` and filtered for deletes before it means anything (200,085 route IDs carry a delete;
+`active` is useless for detecting them, since 191,988 of those delete rows still say `active = TRUE`).
+
+An earlier version of this export read the production table directly and applied its own
+oldest-five ordering. It was replaced on purpose. **Do not "fix" it back.**
+
+⚠ `businessDataset.DriverRoutesCurrent` is also not used: despite the name it never processes
+deletes, so 177,129 of its 406,646 `routeId`s are routes production has already removed.
+
+### Population and coverage
+
+Every driver appearing in **either** table. A driver with only one side gets a row with the other
+side blank; a blank cell means the driver has nothing in that slot, never a lookup failure.
+
+| | Drivers |
+|---|---|
+| Total rows | 390,176 |
+| With at least one B2C route | 136,822 |
+| With at least one B2B city | 385,563 |
+| With both sides populated | 132,219 |
+| With a B2C preferred city | **23,646 (only 17% of the 137,383)** |
+
+`preferedCity` is sparse by nature, not broken — which is why it is one context column rather than
+the basis of the B2C side.
+
+### Text quality
+
+⚠ **Raw user input, not canonicalised.** `Delhi` / `New Delhi` / `delhi` stay distinct, and some
+values are Devanagari (`दिल्लीएयरपोर्ट_चंडीगढ़`). A few are not places at all — one driver has an
+Instagram URL in `route1`. The notification cities are mostly clean: of 1,797,995 non-empty cells only
+1,206 contain a digit and 148 are pure pincodes.
+
+B2C routes are stored as `"From_To"` and rendered by turning the **first** underscore into ` -> `,
+anchored with `REGEXP_REPLACE(r, r'^([^_]*)_', r'\1 -> ')`. A plain `REPLACE` would also split a drop
+side containing one (`"Delhi_Yamunanagar, Chandigarh"`). Verified across all 545,953 non-empty
+`route1..route5` cells: 545,945 hold exactly one underscore, 8 hold more (0.0015%, where the split can
+land wrong, e.g. `"current_location_Delhi"`), and **none** hold zero — so the rule is effectively
+exact.
+
+### Note on the sheet grid (fixed here, applies to every bulk export)
+
+Sheets enforces its **10,000,000-cell cap against the intermediate grid**, not just the final one. A
+freshly created spreadsheet is 1,000 × 26, so growing it to 390,178 rows *before* narrowing it to 13
+columns is rejected at 10.14M even though the target is only 5.07M. `writeGrid()` in
+`service/sheet-export.js` therefore resizes in two steps — **shrink, then grow** — which keeps the
+intermediate no larger than either endpoint. This only bites above ~385k rows, which is why §28 and
+§29 never hit it.
+
+---
+
+## 31. Financial-year metric export (`service/finance-fy-export.js`)
+
+`npm run finance:fy -- 2025` writes **31 CSVs, one per metric**, into the Drive folder
+`Finance/FY <year>` and a local FY summary at `out/finance/FY<yy>-<yy>_summary.csv`.
+`FINANCE_FY_DRY=true` writes locally and uploads nothing. Folder ids are mapped in `FY_FOLDERS`;
+add a row there for a new year.
+
+Per-metric file shape, matching the pre-existing FY 2026-27 folder exactly:
+
+```
+Date,Month,Value
+2026-03-01,March 2026,350499.00     <- daily rows, ascending inside the month
+,March 2026 TOTAL,10855420.00       <- one TOTAL row per month, blank Date
+```
+
+Month blocks run **newest first** (March 2026 … April 2025), full calendar months, zero-filled,
+2 dp. A complete year is 365 days + 12 TOTAL rows = 377 rows. Uploads replace the file in place, so
+URLs stay stable across re-runs.
+
+### The one rule for revenue and GST
+
+Confirmed to the rupee on every stream against the existing FY 2026-27 files:
+
+```
+Revenue = gross Collection / 1.18          GST = Revenue * 0.18
+```
+
+`Total Revenue` sums the four revenue-bearing streams only — subscription, booking, suvidha
+**service charge**, lead. Wallet top-ups and the suvidha tax pass-through are **not** revenue.
+
+### Metric definitions
+
+| Metric | Source | Formula |
+|---|---|---|
+| Collection | `v_collection_daily` | `SUM(amount)`, all categories |
+| Subscription / Wallet / Others / Suvidha Collection | `v_collection_daily` | `SUM(amount)` for that `category` |
+| **Booking Collection** | `businessDataset.Wallet` | `type='debit' AND category='booking'` |
+| Suvidha Tax Collection | `v_collection_daily` | `SUM(suvidhaTaxPayments)` |
+| Suvidha Service Charge Collection | `v_collection_daily` | suvidha collection − suvidha tax |
+| Lead Collection (gross, feeds Lead Revenue) | `v_lead_model_daily` | `lead_revenue` |
+| *Revenue (each stream)* | — | that stream's collection `/ 1.18` |
+| *GST (each stream)* | — | that stream's revenue `* 0.18` |
+| Wallet Consumption | `businessDataset.Wallet` | all `type='debit'` |
+| Booking / Suvidha / Misc Wallet Consumption | `businessDataset.Wallet` | debit of `booking` / `suvidha` / `others` |
+| Lead Wallet Consumption | `v_lead_model_daily` | `lead_wallet_spend` |
+| Marketing / Google Ads / Influencer | `v_expense_daily`, falling back to `production.expenses` | see below |
+| Tech Expenses | `v_tech_expense_daily` | `total_tech_expense` |
+| Google Cloud | `v_tech_expense_daily` | `google_cloud` |
+| Tools & Platform | `v_tech_expense_daily` | `total_tech_expense − google_cloud` |
+| Total Expenses | — | marketing + tech |
+| Driver Wallet Balance | `reporting.ReportMetrics` | stored `driver_wallet_balance` per `reportDate` |
+
+### ⚠ Three definitions that look obvious and are wrong
+
+Each was tested against the FY 2026-27 files and rejected on the numbers. Do not "fix" them back
+without re-running that comparison:
+
+- **Booking Collection is not `businessDataset.TripsConfirmed`** — 38 of 122 days differ. It is the
+  wallet booking debit, i.e. numerically the *same series* as Booking Wallet Consumption.
+- **Suvidha Tax Collection is not `v_collection_daily.suvidhaTax`** — 121 of 122 days differ, because
+  that column also carries the wallet-side tax. It is `suvidhaTaxPayments` (Payments side only).
+- **Suvidha Revenue is not `v_suvidha_daily.net_revenue`** — 3× too small. It is the suvidha service
+  charge collection `/ 1.18`, like every other stream.
+
+### ⚠ Two marketing tables that do not overlap
+
+`expenses.marketingExpense` (behind `v_expense_daily`) starts **2026-04-01**. The legacy
+`production.expenses` ran **2025-07-24 → 2026-01-04** and then stopped. FY 2025-26 marketing spend
+exists **only** in the legacy table — ₹33,12,676 ads + ₹6,91,000 influencer — so reading the view
+alone reports the whole year as zero. The export prefers the view and falls back to the legacy table;
+because the ranges are disjoint this cannot double-count. Note the legacy table holds **raw daily**
+amounts while the view is monthly-averaged.
+
+### ⚠ Expense views are monthly-averaged, so daily values move
+
+Both `v_expense_daily` and `v_tech_expense_daily` spread a month's spend across its days
+(`sum(month) / mtd`). Daily figures therefore change retroactively as expense rows land — this is the
+Appendix's "monthly-averaged expenses" quirk. Only the **monthly totals** are stable; the daily
+distribution is not. Re-generating FY 2026-27 today reproduces every non-expense metric but shifts
+the expense series (sum within 2–19%, individual days by more).
+
+### ⚠ Driver Wallet Balance has no reconstructable history
+
+The authoritative source, `production.currentDriverBalance`, is a **live current-state table with no
+history** (see `reports/driver-wallet-balance.js`). The only historical record is the daily rollup's
+stored `driver_wallet_balance` metric in `reporting.ReportMetrics`, which begins **2026-05-17** — so
+FY 2025-26 has none and the file is all zeros. Reconstructing the balance as cumulative wallet
+credits − debits was tried and **overstates it ~2.5×** (₹116cr against a true ₹47cr over the same
+window), so it is deliberately not used.
+
+### FY 2025-26 coverage — a zero usually means "not recorded yet"
+
+Each source started at a different time, so most zeros are absence of data, not absence of activity.
+The run prints `days with data` per metric for exactly this reason.
+
+| Metric group | FY total | Days with data |
+|---|---|---|
+| Collection | ₹5,54,42,471 | 365/365 |
+| Subscription Collection / Revenue / GST | ₹3,88,94,616 / ₹3,29,61,539 / ₹59,33,077 | 365/365 |
+| Wallet Collection | ₹1,31,28,329 | 258/365 |
+| Booking Collection / Revenue / GST | ₹43,02,954 / ₹36,46,571 / ₹6,56,383 | 218/365 |
+| Suvidha Collection (Tax + Service Charge) | ₹34,15,761 (₹26,90,475 + ₹7,25,286) | 54/365 |
+| Others Collection | ₹3,765 | 47/365 |
+| Total Revenue / Total GST | ₹3,72,22,759 / ₹67,00,097 | 365/365 |
+| Wallet Consumption (Booking/Suvidha/Misc) | ₹57,26,218 (₹43,02,954 / ₹9,44,126 / ₹4,79,138) | 227/365 |
+| Marketing (Google Ads + Influencer) | ₹40,03,676 (₹33,12,676 + ₹6,91,000) | 160/365 |
+| **Lead Revenue / GST / Wallet Consumption** | **₹0** | **0/365** — panel launched 2026-08-11 |
+| **Tech / Google Cloud / Tools & Platform** | **₹0** | **0/365** — `expenses.techExp` starts 2026-04-01 |
+| **Driver Wallet Balance** | **₹0** | **0/365** — no stored history before 2026-05-17 |
+
+Eleven internal identities are checked after every run and all hold for FY 2025-26, e.g.
+`Collection = Subscription + Wallet + Others + Suvidha`,
+`Total GST = Total Revenue × 0.18`,
+`Wallet Consumption = Booking + Suvidha + Lead + Misc`,
+`Booking Collection = Booking Wallet Consumption`.
+
+**Subscription Advance is not produced.** No source for it was found and no such file exists in the
+FY 2026-27 folder; it was left out pending a definition.
+
+---
+
+
+### Daily refresh (`service/finance-daily.js`)
+
+`npm run finance:daily` rebuilds the **current month** in both places the numbers live, from a single
+query so they cannot drift apart:
+
+1. the 36 metric CSVs in `Finance/FY <year>/<Month>/`
+2. that month's column in the **Cabswale Financials Monthly** spreadsheet
+   (`1a05u15wdEPIMmR0n6ZG8mpeGpWqQOt9RwrC9UsPFI2k`, tab `Monthly Metrics`)
+
+`npm run finance:daily -- 2026-07` targets a specific month; `FINANCE_DAILY_DRY=true` prints the plan
+and writes nothing. Runs inside the **04:00 IST job** (`function.js`), so neither output is ever more
+than a day behind. Re-running is idempotent — the month is rebuilt from source each time.
+
+**⚠ Data goes up to YESTERDAY IST, never today.** Today is still accumulating, so including it would
+make figures fall as often as they rise. Days after yesterday are written as `0.00` so each file still
+spans the full calendar month.
+
+**The sheet is fed by these CSVs.** Verified 2026-08-26: 30 of 31 cells in the sheet's August column
+equalled that metric's closing row in the August folder exactly. The job therefore writes both from
+one read.
+
+### Subscription Advance (row 51) — maintained from August 2026 on
+
+The unexpired portion of subscriptions **recharged during the month**, as of the run date: a driver
+who recharges a 30-day plan on 20 Aug has 24 days left on 26 Aug, so `549 × 24/30` is advance —
+money taken for service not yet delivered.
+
+```
+SUM(membershipAmount × daysRemaining ÷ planDuration)
+  FROM production.drivers
+ WHERE membershipActive
+   AND membershipAmount IN (549, 999)      -- the 1-month and 3-month plans
+   AND membershipAmount > 0
+   AND membershipStartDate within the month, and ≤ as-of
+   AND membershipEndDate > as-of
+   AND driverId NOT IN businessDataset.TestingDriverId
+```
+
+Verified against the published August figure of **₹10,28,670**: this formula **brackets** it —
+₹10,10,172 as of 21 Aug and ₹10,45,850 as of 22 Aug. It does not tie exactly, and cannot, for the
+reason below.
+
+⚠ **`production.drivers` is a LIVE current-state table.** It holds only each driver's *current*
+membership, so yesterday's figure cannot be recomputed today — the same drift `CLAUDE.md` warns about
+for that table. `businessDataset.DriversMembershipHistory` is **not** a substitute: it held only
+**14 paid memberships (₹8,586)** starting in Aug 2026 against an actual figure near ₹10 lakh.
+
+⚠ **Consequently `Subscription_Advance.csv` is ACCUMULATED, never rebuilt.** Every run reads the
+existing file, carries all previously written days forward, and fills in only the as-of day. Rewriting
+it the way the other 36 files are rewritten would erase the history permanently. It closes with
+`MONTH-END` (a balance, not a sum), so it behaves like `Driver_Wallet_Balance` for parsing.
+
+⚠ **Only from 2026-08 on.** `SUBSCRIPTION_ADVANCE_FROM` gates it: earlier month folders deliberately
+have **no** `Subscription_Advance.csv` (April–July keep 36 files; August has 37), and for an earlier
+month the job skips row 51 with a warning rather than overwriting the manual value.
+
+**⚠ Six sheet rows are never written** — nothing in the warehouse produces them, and they are
+maintained by hand: `Vendor Advanced Collection` and the five `Rahul …` rows.
+The job also **verifies each row's label in column A before writing it** and skips (with a warning)
+any row whose label has moved, rather than writing a number into the wrong metric.
+
+`Wallet Balance` (row 50) IS written, as a stock: the month's figure is the **latest** value, not a
+sum. It and `Driver_Wallet_Liability` close their CSV with `MONTH-END` rather than `TOTAL`.
+
+The month's column is located by **matching the header text**, not a hard-coded letter, and tolerates
+the sheet's abbreviations (`Apr 2026` vs `April 2026`).
+
+### ⚠ Two defects this work exposed — both fixed, both worth remembering
+
+**1. The `bal` CTE fanned out and doubled every month TOTAL.** `reporting.ReportMetrics` is keyed by
+`(reportDate, reportName, metricKey)`, and `driver_wallet_balance` is stored under **two** reportNames
+— `driver_wallet_balance` and `year_progress` — from 2026-05-17. Joining it without aggregating
+returned **two rows per date**, doubling every one of the 36 files. Symptom to recognise: duplicate
+daily rows and a TOTAL exactly 2× the sum of the visible days. Fixed with `GROUP BY reportDate`; the
+job now also **refuses to write** if the query returns duplicate dates.
+
+> Blast radius was nil: the FY 2025-26 upload predates 2026-05-17 entirely (0 ReportMetrics rows in
+> that window), and regenerating it after the fix produced **31/31 byte-identical files**. The Drive
+> FY 2026-27 files were the originals, never overwritten by this exporter.
+
+**2. `Others Collection` double-counted lead deposits.** Lead panel deposits (₹5,000 each, from
+2026-08-12) are booked into `Payments category='others'` **and** reported separately as
+`Lead_Deposit_Collection`. Counting both inflated the metric ~180×: through 2026-08-23 raw `others`
+was ₹2,61,446, of which ₹2,60,000 was 52 deposits — leaving the ₹1,446 the published sheet actually
+showed. Netting the deposits off reproduces **1,446** exactly, and leaves Apr–Jul unchanged at
+**3,738**. FY 2025-26 is unaffected (the lead panel launched after that year ended).
+
+### The five metrics beyond the core matrix
+
+Now derived too, so all 36 files refresh daily. Definitions verified exactly against the pre-existing
+FY 2026-27 files:
+
+| Metric | Definition |
+|---|---|
+| `Wallet_Top_up` | `businessDataset.Wallet`, `category='walletTopUp'` |
+| `Leads_Sold_count` | `v_lead_model_daily.lead_purchases` |
+| `Lead_Collection` | `v_lead_model_daily.lead_revenue` (gross) |
+| `Lead_Deposit_Collection` | `v_lead_model_daily.lead_new_deposits × 5,000` |
+| `Driver_Wallet_Liability` | stored `driver_wallet_balance`, **only from 2026-08-17** |
+
+⚠ `Driver_Wallet_Liability` is the balance card **as redefined on 2026-08-17** (`SUM(balance)` where
+`balance > 0`, test drivers excluded). Before that date the redefined figure did not exist, so it is
+deliberately left null rather than back-filled with the old-definition balance — which also
+reproduces the original file (₹1,09,78,013 on 2026-08-17).
+
+### Per-month subfolders (`service/finance-split-months.js`)
+
+`npm run finance:split` partitions a FY folder's whole-year files into month subfolders:
+
+```
+FY 2026 -2027/
+  Collection.csv, Total_Revenue.csv, …   ← the 36 whole-year files, UNTOUCHED
+  April/   36 files, April rows only
+  May/  June/  July/  August/
+```
+
+`npm run finance:split -- <folderId>` targets a different FY folder;
+`FINANCE_SPLIT_DRY=true` prints the plan and writes nothing. Month files are overwritten in place, so
+re-running is idempotent. Folders are bare month names (`April`, not `April 2026`).
+
+⚠ **This SPLITS the existing files — it recomputes nothing.** The folder holds **36** metrics while
+`finance-fy-export.js` derives only **31**, and one of the other five
+(`Driver_Wallet_Liability`) has just **4 days** of stored data and cannot be reconstructed for earlier
+months. Splitting keeps all 36 byte-identical to what is already published, so no number can silently
+change — including any staleness the year files already carry. Use `finance:fy` when you want *fresh*
+figures instead; the two are not interchangeable.
+
+The five metrics `finance:fy` does not produce, with the definitions confirmed against the FY 2026-27
+files should they ever be needed:
+
+| Metric | Definition | Verified |
+|---|---|---|
+| `Wallet_Top_up` | `businessDataset.Wallet`, `category='walletTopUp'` | exact match |
+| `Leads_Sold_count` | `v_lead_model_daily.lead_purchases` | exact match |
+| `Lead_Collection` | `v_lead_model_daily.lead_revenue` (gross) | exact match |
+| `Lead_Deposit_Collection` | `v_lead_model_daily.lead_new_deposits × 5,000` | matches (₹5,000 = `DEPOSIT_AMOUNT`) |
+| `Driver_Wallet_Liability` | post-2026-08-18 liability card | **only 4 days stored (17–20 Aug)** — not reconstructable |
+
+### ⚠ Two block-closing suffixes, not one
+
+Each month block ends with a closing row, and **which suffix it uses depends on whether the metric is
+a flow or a stock**:
+
+| Metric type | Closing row | Why |
+|---|---|---|
+| Flow (collections, revenue, GST, expenses …) | `,<Month> TOTAL,<sum>` | the month's sum |
+| **Stock** (`Driver_Wallet_Balance`, `Driver_Wallet_Liability`) | `,<Month> MONTH-END,<value>` | summing a daily balance would be meaningless |
+
+Any code that parses these files must strip **both** suffixes when deriving the month. Stripping only
+`TOTAL` makes the two stock metrics' closing rows look like a distinct month — during this work that
+produced 10 month groups instead of 5 before it was caught. `monthKey()` handles both.
+
+Verified after the split: `Collection`, `Total_Revenue`, `Suvidha_Tax_Collection` and
+`Driver_Wallet_Balance` each reconstruct **byte-identically** (158 rows) when their five month files
+are concatenated.
+
+---
+
+## 32. B2C call export (`service/b2c-calls-sheet.js` + `reports/sql/analysis/b2c_calls_monthly.sql`)
+
+`npm run sheet:b2c-calls` writes **one Google Sheet per calendar month** into the Drive folder
+`186g_qIReMOdfB86m7DhpI_4__rYsqIwT` ("B2C Calls"), named `B2C Calls <YYYY-MM>` with a single tab
+named `<YYYY-MM>`. Row 1 is a caveat banner, row 2 the headers, then **one row per call**, 7 columns.
+
+`B2C_CALLS_DRY=true` prints the month plan and writes nothing; `B2C_CALLS_MONTHS=2026-05,2026-06`
+limits the run; `B2C_CALLS_FOLDER_ID` retargets the folder. Each run rewrites its month's tab in
+full and reuses the existing spreadsheet by name, so URLs stay stable. Shares its Sheets machinery
+with §28–§30 via `service/sheet-export.js`.
+
+| # | Column | Source |
+|---|---|---|
+| 1 | Call ID | `businessDataset.B2cCalls.callId` (row key) |
+| 2 | Trip ID | `production.realTimeCall.tripId`, joined on `callId` |
+| 3 | Driver ID | `businessDataset.B2cCalls.driverId` |
+| 4 | Customer ID | `businessDataset.B2cCalls.customerId` |
+| 5 | Call Date | `businessDataset.B2cCalls.createdAt` |
+| 6 | Trip Created Date | `production.trips`, `IFNULL(DATE(createdAtTimestamp,'Asia/Kolkata'), createdAt)` |
+| 7 | Transcript | `JSON_VALUE(businessDataset.B2cCalls.transcript)` |
+
+### Three tables, because no single one carries everything
+
+| Table | Provides | Note |
+|---|---|---|
+| `businessDataset.B2cCalls` | call, driver, customer, transcript | 403,335 rows, 2025-11-26 … 2026-08-25. **Has no tripId.** |
+| `production.realTimeCall` | the only `callId → tripId` bridge | joins **100%** of B2cCalls rows on `callId` |
+| `production.trips` | the trip's creation date | |
+
+### ⚠ Bucketed on the TRIP's creation date, not the call date
+
+A June call on a May trip lands in the **May** sheet. Both dates are exported so either view is
+available, but the monthly split follows the trip — which is also why a call whose trip has no
+creation date cannot be placed at all.
+
+### ⚠ Calls with no resolvable trip are dropped
+
+By request, and there are two distinct causes:
+
+| Reason | Calls |
+|---|---|
+| `callId` exists in `realTimeCall` but carries **no tripId** | 9,462 (2.3%) |
+| Has a `tripId`, but that trip is **not in `production.trips`** | 1,137 |
+| Duplicate `callId` rows collapsed (403,335 rows over 402,065 ids) | ~1,244 |
+| **Exported** | **391,492 across 11 months** |
+
+Row counts therefore do **not** tie to `businessDataset.B2cCalls`; that is intended. Switching the
+inner `JOIN`s in the SQL to `LEFT JOIN`s would keep those rows with blank cells instead.
+
+`B2cCalls` holds duplicate `callId`s, so the query applies
+`QUALIFY ROW_NUMBER() OVER (PARTITION BY callId ORDER BY createdAt) = 1` — without it a call could be
+counted twice.
+
+### ⚠ Transcript is a JSON column holding a plain string
+
+Not an object and not an array — verified, **zero** rows are JSON arrays. `JSON_VALUE` unwraps it to
+the raw conversation text: `ड्राइवर: …` / `कस्टमर: …` lines separated by newlines, mostly Hindi in
+Devanagari. Using `TO_JSON_STRING` instead would keep the surrounding quotes and turn every newline
+into a literal `\n`.
+
+Lengths: p50 **339** characters, p99 **4,871**, max **76,707**. A Google Sheets cell caps at
+**50,000**, so the 8 transcripts above that are truncated by the export script with a visible
+`…[truncated]` marker — the SQL keeps the full value for any other consumer. **22,675 of 403,335
+calls have no transcript at all**; those cells are blank, which means "none stored", not "empty
+conversation".
+
+### Monthly volumes (by trip creation month)
+
+| Month | Calls | | Month | Calls |
+|---|---|---|---|---|
+| 2025-10 | 13 | | 2026-04 | 49,083 |
+| 2025-11 | 113 | | 2026-05 | 51,499 |
+| 2025-12 | 45,458 | | 2026-06 | 38,923 |
+| 2026-01 | 76,698 | | 2026-07 | 4,824 |
+| 2026-02 | 60,637 | | 2026-08 | 13,376 |
+| 2026-03 | 50,868 | | **Total** | **391,492** |
+
+The largest month is ~77k rows × 7 columns ≈ 537k cells, far inside the 10M per-spreadsheet cap, so
+unlike §28 this export does not need splitting for size — the monthly split is purely for usability.
+
+---
+
 ## Appendix — Known quirks to remember
 
 1. **Monthly-averaged expenses** (§12–14): daily expense and profit numbers for a month change retroactively as expense rows land.

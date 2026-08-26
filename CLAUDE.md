@@ -16,6 +16,25 @@ EXCEPTION_AI=false npm run report:exception:run   # skip its AI prose (numbers s
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
 npm run sheet:b2c                        # B2C Google Sheet: insert yesterday's row at the top + fill it
 B2C_SHEET_DRY=true npm run sheet:b2c     # print the plan, write nothing
+npm run load:quotations -- <csv>         # REPLACE reporting.TripQuotations from a per-trip CSV dump
+npm run load:quotations -- --table testing1.qut_trip_stats   # ADD only missing tripIds, never overwrite
+npm run finance:fy -- 2025               # FY metric CSVs -> Drive Finance/FY folder + local summary
+FINANCE_FY_DRY=true npm run finance:fy -- 2025     # write locally, upload nothing
+npm run finance:daily                    # refresh current month: 36 Drive CSVs + the Financials sheet column
+FINANCE_DAILY_DRY=true npm run finance:daily        # print the plan, write nothing
+npm run finance:daily -- 2026-07         # a specific month
+npm run finance:split                    # split a FY folder's year files into April/May/... subfolders
+FINANCE_SPLIT_DRY=true npm run finance:split       # print the plan, write nothing
+npm run sheet:b2c-trips                  # row-level B2C trip export -> one Google Sheet per month in Drive
+B2C_TRIPS_DRY=true npm run sheet:b2c-trips        # print the month plan + row counts, write nothing
+B2C_TRIPS_MONTHS=2026-04,2026-05 npm run sheet:b2c-trips   # limit to those months
+npm run sheet:b2c-calls                  # row-level B2C call export (+transcript) -> one Sheet per month
+B2C_CALLS_DRY=true npm run sheet:b2c-calls         # print the month plan, write nothing
+npm run sheet:b2b-routes                 # B2B calls per lead route -> one Google Sheet in Drive
+B2B_ROUTES_DRY=true npm run sheet:b2b-routes       # print coverage + top routes, write nothing
+B2B_ROUTES_MIN_CALLS=5 npm run sheet:b2b-routes    # drop the long tail (>=5 calls covers 95% of calls)
+npm run sheet:driver-routes              # per-driver top-5 B2C routes + top-5 B2B notification cities -> Sheet
+DRIVER_ROUTES_DRY=true npm run sheet:driver-routes # print coverage + a sample, write nothing
 ```
 
 Both entry points read the **`REPORT_DATE` env var, NOT argv** — passing the date as a positional argument to `node service/render.js` is silently ignored and you'll get a PDF for the default day. See `service/render.js:354` and `reports/run.js`.
@@ -66,6 +85,14 @@ Adding a new daily series and trend chart touches **four** places (you can't ski
 4. **`service/render.js`** — add a `multiCharts` entry (per-chart area-basic, the dominant style) or a section entry in `SECTIONS`. `multiCharts` produces one `areaBasicChart` per subseries; `components` produces a single stacked-area composition; the default is the single-series `area` / `bar` / `area-basic` per `chartType`.
 
 The four worked examples in git history: `wallet_topup`, `premium_onboarded_daily`, `active_users_daily` (chart-only — series already existed), and the consumption multiCharts swap.
+
+## Bulk Google Sheet exports
+
+`service/sheet-export.js` holds the shared machinery for the row-level exports (`sheet:b2c-trips`, `sheet:b2b-routes`): OAuth-as-user auth, BigQuery-value → cell typing, and the create/resize/clear/chunked-write/format sequence. Add a new bulk export by writing a plain SELECT in `reports/sql/analysis/` plus a thin script that declares its `COLUMNS` and calls `openOrCreate()` + `writeGrid()` — do not re-implement the Sheets calls.
+
+**Two traps it already handles:** writes are `RAW`, so datetimes must become Sheets serial numbers and counts real numbers or they land as text that ignores its number format; and a spreadsheet caps at **10 million cells**, which is why the B2C trip export is split one file per month.
+
+These are manual, re-runnable bulk exports and are NOT part of the 04:00 IST job — unlike `service/b2c-sheet.js` / `service/gcp-sheet.js`, which append one aggregated row per day and never overwrite a filled cell.
 
 ## Render layout conventions
 

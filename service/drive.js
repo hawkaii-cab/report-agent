@@ -273,6 +273,10 @@ if (require.main === module) {
 }
 
 module.exports = {
+  // Exported for service/b2c-trips-sheet.js: creating a Sheet inside a My Drive folder needs the
+  // OAuth-as-user identity resolved here (see the storage-quota note at the top of this file), and
+  // the same `drive` scope also authorises the Sheets API — so one client covers both.
+  driveClient,
   uploadSuvidhaReport,
   cleanupOldSuvidhaReports,
   getLatestReportUrl,

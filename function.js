@@ -22,6 +22,7 @@ const {
 } = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 const { syncB2cSheet } = require("./service/b2c-sheet");
+const { refreshFinanceDaily } = require("./service/finance-daily");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
 
@@ -312,6 +313,23 @@ functions.http("runDailyReport", async (req, res) => {
       b2cSheet = { error: String(e.message || e) };
     }
 
+    // Finance daily refresh — rewrites the CURRENT month's 36 metric CSVs in Drive
+    // (Finance/FY <year>/<Month>/) and the matching column of the "Cabswale Financials Monthly"
+    // sheet, using data through YESTERDAY IST. Both outputs come from one query so they cannot
+    // drift apart. It derives its own month from today's IST date rather than from `reportDate`,
+    // because a dated backfill of an old report must not rewrite the current month's column.
+    // The seven hand-maintained sheet rows (Vendor Advanced, the five Rahul rows, Subscription
+    // Advance) are never written. Isolated so a Sheets/Drive failure never fails the report.
+    let financeDaily = null;
+    try {
+      t = Date.now();
+      financeDaily = await refreshFinanceDaily();
+      durations.financeDaily = Date.now() - t;
+    } catch (e) {
+      console.error("Finance daily refresh failed (non-fatal):", e.stack || e.message || e);
+      financeDaily = { error: String(e.message || e) };
+    }
+
     return res.status(200).json({
       ok: true,
       type,
@@ -325,6 +343,7 @@ functions.http("runDailyReport", async (req, res) => {
       leadDrive,
       gcpSheet,
       b2cSheet,
+      financeDaily,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);
