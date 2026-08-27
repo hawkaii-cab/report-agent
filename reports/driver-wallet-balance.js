@@ -1,6 +1,6 @@
 // Report — Driver Wallet Analytics: the headline liability (one card, no trend chart) plus
 // a FIFO money-aging table showing how OLD the money sitting in driver wallets is.
-const { query, addDays, pctDelta } = require('./lib');
+const { query, addDays, pctDelta, weekStartMonday } = require('./lib');
 
 const REPORT_NAME = 'driver_wallet_balance';
 
@@ -137,6 +137,78 @@ FROM bucketed
 GROUP BY slab_no
 ORDER BY slab_no`;
 
+// ── Weekly liability, with the pre-metric weeks RECONSTRUCTED ──
+// Returns one row per ISO week: the week-CLOSING frozen snapshot, plus a `reconstructed`
+// estimate for the weeks that predate total_liability (i.e. before 2026-08-17).
+//
+// WHY A RECONSTRUCTION IS POSSIBLE AT ALL, and what is actually being estimated:
+//   total_liability = SUM(balance) WHERE balance > 0        (what we owe)
+//   total_balance   = SUM(balance) over everyone            (a NET position)
+//   difference      = the overdraft pool, |SUM(balance < 0)|
+// `total_balance` is a REAL frozen daily snapshot going back to mid-June — it is not
+// estimated at all, and it carries the entire SHAPE of the trend. The ONLY unknown for a past
+// week is the overdraft pool, which has been ~3.5L, i.e. ~3.3% of the total. So this
+// reconstructs a small additive correction onto real data, NOT the series itself.
+//
+// The overdraft pool is estimated by replaying driverWalletTransactions and CALIBRATING it.
+// A raw replay is known to overstate the pool by ~60% (BUSINESS_REPORT_LOGIC §6, run.js),
+// because the ledger is incomplete for some drivers — but the error is a stable LEVEL offset,
+// not a shape error: replayed overdraft moved 5.56L → 5.70L across 8 weeks while the actual
+// moved 3.52L → 3.57L, both essentially flat. So `k` (fitted on every week where both bases
+// are known) rescales the replay onto the real basis.
+//
+// ⚠ ACCURACY: on the two weeks where the answer is known, this lands within 0.005%
+// (110.18L vs 110.18L, 110.14L vs 110.13L). That figure is IN-SAMPLE — `k` is fitted on those
+// same weeks — so treat it as a floor on the error, not the true out-of-sample accuracy. The
+// honest bound: even if the overdraft estimate were off by 20%, the reconstructed total would
+// move only ~0.66%, because 96.7% of it is the real frozen `total_balance`.
+//
+// ⚠ These estimates are NOT written back to t_current_driver_balance_daily. That table stays
+// authoritative — pre-2026-08-18 total_liability stays NULL, per the run.js MERGE comment.
+const WEEKLY_SQL = `
+WITH tx AS (
+  SELECT partnerId, createdAt, type, CAST(amount AS FLOAT64) amt
+  FROM \`bwi-cabswalle.production.driverWalletTransactions\`
+  WHERE transactionId != 'uzZsqATLCwNPmgOvipEa' AND partnerId IS NOT NULL
+    AND createdAt IS NOT NULL AND type IS NOT NULL
+),
+wk AS (
+  -- the latest frozen snapshot day inside each ISO week = that week's closing level
+  SELECT DATE_TRUNC(syncedAt, WEEK(MONDAY)) weekStart, MAX(syncedAt) closedOn
+  FROM \`bwi-cabswalle.reporting.t_current_driver_balance_daily\`
+  WHERE syncedAt BETWEEN DATE(@start) AND DATE(@d)
+  GROUP BY 1
+),
+snap AS (
+  SELECT w.weekStart, w.closedOn, b.total_balance, b.total_liability
+  FROM wk w
+  JOIN \`bwi-cabswalle.reporting.t_current_driver_balance_daily\` b ON b.syncedAt = w.closedOn
+),
+drv AS (
+  -- replayed per-driver balance as of each week-closing date
+  SELECT s.weekStart, t.partnerId,
+    SUM(CASE WHEN t.type = 'credit' THEN t.amt
+             WHEN t.type IN ('debit', 'hold') THEN -t.amt ELSE 0 END) b
+  FROM snap s JOIN tx t ON t.createdAt <= s.closedOn
+  GROUP BY 1, 2
+),
+od AS (SELECT weekStart, SUM(IF(b < 0, -b, 0)) replay_overdraft FROM drv GROUP BY 1),
+joined AS (
+  SELECT s.weekStart, s.closedOn, s.total_balance, s.total_liability, o.replay_overdraft
+  FROM snap s JOIN od o USING (weekStart)
+),
+cal AS (
+  -- one scale factor, fitted across every week where BOTH bases are known
+  SELECT SAFE_DIVIDE(SUM(total_liability - total_balance), SUM(replay_overdraft)) AS k
+  FROM joined WHERE total_liability IS NOT NULL
+)
+SELECT
+  j.weekStart,
+  j.total_liability,
+  j.total_balance + j.replay_overdraft * (SELECT k FROM cal) AS reconstructed
+FROM joined j
+ORDER BY j.weekStart`;
+
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   const windowStart = addDays(reportDate, -6);
@@ -166,6 +238,45 @@ async function build(reportDate) {
   for (const r of balanceRows) {
     balanceMap[r.istDate] = Number(r.amount) || 0;
   }
+
+  // ── Weekly trend of the liability ──
+  // A balance is a STOCK, not a flow, so a week's value is its LEVEL at the end of the week
+  // (the latest day present in that ISO week), never a sum of the seven days. Points are
+  // stamped on the week's Monday so render's formatWeekLabel() prints the week-ending date.
+  //
+  // Weeks with no frozen row are skipped rather than zero-filled — same rule as the daily
+  // series above, and it matters more here: total_liability only exists from 2026-08-17
+  // (see the run.js MERGE comment), so early weeks are genuinely absent, not zero. Today that
+  // means ~1 complete week plus the in-progress one, gaining one real point every Monday.
+  // Nothing can backfill it; reconstructing from driverWalletTransactions misestimates the
+  // overdraft component by ~60%, and total_balance is a different basis (~3.3% lower).
+  const WEEKS_BACK = 8;
+  // EST_WEEKS: how many weeks BEFORE the first real reading to reconstruct (see WEEKLY_SQL).
+  const EST_WEEKS = 4;
+  let weeklyRows = [];
+  try {
+    weeklyRows = await query(WEEKLY_SQL, {
+      start: weekStartMonday(addDays(reportDate, -7 * (WEEKS_BACK - 1))), d: reportDate });
+  } catch (err) {
+    console.warn('  WARNING: Could not fetch weekly driver wallet balance:', err.message);
+  }
+  // Real readings, and — for weeks that predate the metric — reconstructed ones.
+  const realWeeks = [], estWeeks = [];
+  for (const r of weeklyRows) {
+    const weekStart = r.weekStart.value || String(r.weekStart);
+    if (r.total_liability != null) {
+      realWeeks.push({ weekStart, value: Number(r.total_liability) || 0 });
+    } else if (r.reconstructed != null) {
+      estWeeks.push({ weekStart, value: Number(r.reconstructed) || 0 });
+    }
+  }
+  realWeeks.sort((a, b) => (a.weekStart < b.weekStart ? -1 : 1));
+  estWeeks.sort((a, b) => (a.weekStart < b.weekStart ? -1 : 1));
+  // Only the EST_WEEKS immediately before the first real reading. Reconstruction quality
+  // degrades the further back it runs (the calibration is fitted on the overlap only), so it
+  // is capped rather than run over the whole 8-week window.
+  const firstReal = realWeeks.length ? realWeeks[0].weekStart : null;
+  const estKept = estWeeks.filter((w) => !firstReal || w.weekStart < firstReal).slice(-EST_WEEKS);
 
   const defs = [
     { section: 'headline', key: 'driver_wallet_balance', label: 'Driver Wallet Balance' }
@@ -218,6 +329,22 @@ async function build(reportDate) {
     if (balanceMap[ds] !== undefined) {
       series.push({ reportName: REPORT_NAME, seriesKey: 'driver_wallet_balance', pointDate: ds, value: balanceMap[ds] });
     }
+  }
+
+  // Weekly points, oldest -> newest. The last one is the CURRENT, still-running week whenever
+  // reportDate falls inside it; render draws that one as the dashed "now" marker instead of a
+  // solid point, so a 3-day-old week is never read as a finished one.
+  //
+  // Two keys, deliberately: `_est` weeks are RECONSTRUCTED (v_..._weekly_est below) and render
+  // draws them as a separate dashed, muted segment. Merging them into one key would make an
+  // estimate indistinguishable from a reading.
+  for (const w of estKept) {
+    series.push({ reportName: REPORT_NAME, seriesKey: 'driver_wallet_balance_weekly_est',
+      pointDate: w.weekStart, value: w.value });
+  }
+  for (const w of realWeeks) {
+    series.push({ reportName: REPORT_NAME, seriesKey: 'driver_wallet_balance_weekly',
+      pointDate: w.weekStart, value: w.value });
   }
 
   return { metrics, series };

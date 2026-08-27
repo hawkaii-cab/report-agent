@@ -1,8 +1,19 @@
 // Report 7 — Wallet: daily wallet movement (IST day). wallet_consumption = total
 // debits (booking + suvidha + others); wallet_topup = credit-only inflow.  Source: Wallet.
+// Two named sub-parts of the `others` slice come from OUTSIDE Wallet, because a lead debit and
+// a membership debit are indistinguishable inside it: lead spend from v_lead_model_daily, and
+// membership spend from v_membership_wallet_daily. Neither is added to wallet_consumption —
+// both are already inside `others`.
 const { query, addDays, pctDelta } = require('./lib');
 
 const REPORT_NAME = 'consumption';
+
+// Membership paid from the driver wallet — the two Wallet-group KPI cards. Both come from the
+// same view row: `amount` is the money, `purchases` is how many memberships it bought.
+const MEMBERSHIP_DEFS = [
+  { key: 'membership_wallet_consumption', label: 'Membership (part of Other)', col: 'amount',    unit: 'inr' },
+  { key: 'membership_wallet_purchases',   label: 'Membership Purchases (Wallet)', col: 'purchases', unit: 'count' },
+];
 
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
@@ -41,6 +52,21 @@ async function build(reportDate) {
   );
   const leadWalletFor = (ds) =>
     Number((leadWalletRows.find((r) => r.istDate === ds) || {}).lead_wallet_spend || 0);
+
+  // Membership bought from the wallet — reports/sql/v_membership_wallet_daily.sql
+  // (production.driverWalletTransactions, msg = 'Membership purchase'). Read from that table
+  // rather than from Wallet for the same reason as the lead spend above: inside Wallet a
+  // membership debit is category='others' with a NULL subcategory and nothing that names it,
+  // and Wallet carries no message column. So this too is a NAMED SUB-PART of
+  // `others_consumption`, not a fourth sibling of booking/suvidha/others.
+  const membershipRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, amount, purchases ' +
+    'FROM `bwi-cabswalle.reporting.v_membership_wallet_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
+  );
+  const membershipFor = (ds, col) =>
+    Number((membershipRows.find((r) => r.istDate === ds) || {})[col] || 0);
 
   const holdRows = await query(
     'SELECT CAST(DATE(createdAt, \'Asia/Kolkata\') AS STRING) AS istDate, ' +
@@ -93,6 +119,15 @@ async function build(reportDate) {
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null });
   }
 
+  // Membership bought from the wallet — also a sub-part of `others_consumption` (see
+  // membershipRows). Amount and purchase count are the two KPI cards in the Wallet group.
+  for (const d of MEMBERSHIP_DEFS) {
+    const value = membershipFor(reportDate, d.col);
+    const priorValue = membershipFor(prior, d.col);
+    metrics.push({ reportName: REPORT_NAME, section: 'breakdown', metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: d.unit, insightText: null });
+  }
+
   // Suvidha wallet spend by subcategory — net amount per IST day from v_suvidha_wallet_daily.
   const suvWalletFor = (ds, sub) => suvWalletRows
     .filter((r) => r.istDate === ds && r.subcategory === sub)
@@ -120,6 +155,9 @@ async function build(reportDate) {
       series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: suvWalletFor(ds, d.sub) });
     }
     series.push({ reportName: REPORT_NAME, seriesKey: 'lead_wallet_consumption', pointDate: ds, value: leadWalletFor(ds) });
+    for (const d of MEMBERSHIP_DEFS) {
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: membershipFor(ds, d.col) });
+    }
   }
   return { metrics, series };
 }

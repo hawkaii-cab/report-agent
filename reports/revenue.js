@@ -23,7 +23,8 @@ async function build(reportDate) {
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
     '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
     '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue, ' +
-    '  IFNULL(v.revenue, 0) AS vendor_revenue ' +
+    '  IFNULL(v.revenue, 0) AS vendor_revenue, ' +
+    '  IFNULL(mw.amount, 0) AS membership_wallet_gross ' +
     'FROM spine sp ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_daily` s ON s.istDate = sp.istDate ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_booking_daily` b ON b.istDate = sp.istDate ' +
@@ -38,6 +39,11 @@ async function build(reportDate) {
     '  GROUP BY istDate ' +
     ') gt ON gt.istDate = sp.istDate ' +
     'LEFT JOIN `bwi-cabswalle.reporting.v_vendor_revenue_daily` v ON v.istDate = sp.istDate ' +
+    // Membership bought with wallet balance. Gateway subscription payments never carry it:
+    // on 2026-08-26, 0 of the 32 wallet-membership drivers had a subscription Payment that
+    // day, and the price points differ (wallet 499/449/549 vs gateway 549/999). So this is
+    // revenue the report was MISSING, not a double count. See BUSINESS_REPORT_LOGIC §3.
+    'LEFT JOIN `bwi-cabswalle.reporting.v_membership_wallet_daily` mw ON mw.istDate = sp.istDate ' +
     'ORDER BY sp.istDate',
     { start: windowStart, d: reportDate }
   );
@@ -48,7 +54,17 @@ async function build(reportDate) {
   // excludes every driverId IS NULL row, which is exactly where vendor payments live. So
   // subscription is already vendor-free here — do NOT subtract the vendor gross again.
   // See BUSINESS_REPORT_LOGIC §3.
-  const subOf = (ds) => Number(day(ds).subscription_revenue || 0) / 1.18;
+  //
+  // Subscription = gateway payments (v_subscription_daily) PLUS membership bought with wallet
+  // balance (v_membership_wallet_daily). The wallet debit is gross, exactly like the gateway
+  // amount, so both are added first and the ÷ 1.18 is applied once to the combined figure.
+  //
+  // ⚠ The wallet-funded half is deliberately NOT folded into v_subscription_daily itself, so
+  // the Subscription SECTION, Driver LTV and Daily ARPU still read gateway-only and are
+  // unchanged by this. Only Subscription Revenue, Total Revenue and Total Profit move.
+  // v_profit_daily carries the same extra term so profit_revenue keeps matching total_revenue.
+  const subOf = (ds) =>
+    (Number(day(ds).subscription_revenue || 0) + Number(day(ds).membership_wallet_gross || 0)) / 1.18;
 
   const sub = subOf(reportDate);
   const book = Number(day(reportDate).booking_revenue || 0) / 1.18;

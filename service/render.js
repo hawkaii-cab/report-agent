@@ -85,6 +85,9 @@ const SERIES_DESC = {
   wallet_consumption: "Money out of driver wallets — booking + suvidha + others",
   booking_consumption: "Wallet spend on bookings",
   suvidha_consumption: "Wallet spend on Suvidha",
+  membership_wallet_consumption: "Wallet spend on membership purchases",
+  membership_wallet_purchases: "Memberships bought from the wallet",
+  driver_wallet_balance_weekly: "Wallet liability at each week's close",
   driver_ltv: "Cumulative pre-GST revenue per paying driver",
   daily_arpu: "Revenue per paying driver",
   subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
@@ -1461,6 +1464,62 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     }
   }
 
+  // ─── Weekly liability trend (Driver Wallet Analytics only) ───
+  // The section is `noChart`, so this is its ONE chart and it is drawn here, before the
+  // early return. Weekly rather than daily because the balance barely moves day to day —
+  // a week-on-week level is what shows whether the liability is building or draining.
+  //
+  // Points are week-CLOSING levels (a balance is a stock, not a flow — see
+  // reports/driver-wallet-balance.js). The final point is the still-running week whenever
+  // reportDate falls inside it; it is split out as the dashed "now" marker so a part-week is
+  // never read as a finished one.
+  //
+  // ⚠ Short by construction: total_liability only exists from 2026-08-17 and cannot be
+  // backfilled, so this starts at ~1 complete week and gains one point every Monday. The
+  // caption says so, because a 2-point chart otherwise looks broken rather than new.
+  if (sec.name === "driver_wallet_balance") {
+    const pick = (key) => seriesRows
+      .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
+      .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+    // Reconstructed weeks FIRST, then measured ones — one continuous x-axis, two visual
+    // treatments. estPts predate every real reading by construction (reports/driver-wallet-balance.js).
+    const estPts = pick("driver_wallet_balance_weekly_est");
+    const wkPts = [...estPts, ...pick("driver_wallet_balance_weekly")];
+    if (wkPts.length) {
+      const curWeek = weekStartMonday(reportDate);
+      const running = wkPts.length && wkPts[wkPts.length - 1].pointDate === curWeek
+        ? wkPts.pop() : null;
+      const caption = estPts.length
+        ? "Week-closing level. Dashed grey weeks are RECONSTRUCTED — the liability metric only starts 17 Aug 2026; earlier weeks are the real frozen balance plus a calibrated overdraft estimate."
+        : "Week-closing level — the liability at the end of each week, not a weekly total.";
+      block.push({
+        stack: [
+          blockHeader("Weekly Trend", caption),
+          {
+            svg: miniTrendChart(wkPts, {
+              width: 515, height: 135, color: GRAIN_WEEKLY, partialColor: GRAIN_PARTIAL,
+              labelColor: INK, xLabelFormatter: formatWeekLabel,
+              // A liability is a STOCK: it sits near Rs.1.1Cr and moves fractions of a percent
+              // a week. On the default 0-based axis that is a flat line at the top of the
+              // chart — the trend the section exists to show would be invisible.
+              yScale: true,
+              // Lakhs to 2dp. fmtShort's single decimal collapses this whole band to "1.1Cr",
+              // so every axis tick and both point labels would print the same string.
+              valueFormatter: (v) => (Number(v) / 1e5).toFixed(2) + "L",
+              estimatedHead: estPts.length, estimatedColor: MUTED,
+              partial: running ? { value: running.value, label: "now" } : null,
+              gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18,
+            }),
+            width: 515,
+          },
+        ],
+        margin: [12, 2, 0, 8],
+        unbreakable: true,
+      });
+    }
+  }
+
   // ─── Charts ───
   // `noChart` sections stop here — they are a card (+ table) and nothing else.
   if (sec.noChart) return block;
@@ -2030,6 +2089,21 @@ const COVER_KPIS = [
       // this one counts only the wallet-funded ones. They agree today (110/110 wallet) and are
       // allowed to diverge later without either label becoming a lie.
       { key: "lead_wallet_consumption", label: "Wallet Lead Consumption" },
+      // Membership paid for out of the driver wallet — the in-app "buy membership from wallet"
+      // flow, live since 2026-08-25. Source-filtered at the view
+      // (`v_membership_wallet_daily`, production.driverWalletTransactions msg='Membership
+      // purchase'), NOT derived from businessDataset.Wallet: a membership debit is
+      // indistinguishable there (category 'others', NULL subcategory) and Wallet has no
+      // message column at all.
+      //
+      // ⚠ Like Wallet Lead Consumption, this is a NAMED SUB-PART of the 'others' slice of
+      // Wallet Consumption, not a fourth sibling of Booking / Suvidha. These cards do NOT sum
+      // to Wallet Consumption.
+      //
+      // The count card is the same money seen as volume — how many memberships that spend
+      // bought — so the two always move together and a divergence means a price change.
+      { key: "membership_wallet_consumption", label: "Wallet Membership Consumption" },
+      { key: "membership_wallet_purchases", label: "Membership Purchases (Wallet)" },
       { key: "driver_wallet_balance", label: "Driver Wallet Balance" },
     ]
   },

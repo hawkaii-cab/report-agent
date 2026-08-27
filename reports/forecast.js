@@ -11,8 +11,11 @@ const SERIES_UNION = `
   SELECT 'total_collection' sid, istDate dt, SUM(amount) v
     FROM \`bwi-cabswalle.reporting.v_collection_daily\` GROUP BY istDate
   UNION ALL SELECT 'total_revenue', s.istDate,
-    s.revenue / 1.18 + IFNULL(b.booking_revenue, 0) / 1.18 + IFNULL(su.net_revenue, 0) + IFNULL(gt.guaranteed_revenue, 0) / 1.18
+    (s.revenue + IFNULL(mw.amount, 0)) / 1.18 + IFNULL(b.booking_revenue, 0) / 1.18 + IFNULL(su.net_revenue, 0) + IFNULL(gt.guaranteed_revenue, 0) / 1.18
     FROM \`bwi-cabswalle.reporting.v_subscription_daily\` s
+    -- Membership bought with wallet balance — the same extra subscription term reports/revenue.js
+    -- and v_profit_daily carry, so the projection is fitted to the metric it actually forecasts.
+    LEFT JOIN \`bwi-cabswalle.reporting.v_membership_wallet_daily\` mw ON s.istDate = mw.istDate
     LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\` b ON s.istDate = b.istDate
     LEFT JOIN (
       SELECT istDate, SUM(net_revenue) AS net_revenue
@@ -24,8 +27,9 @@ const SERIES_UNION = `
       WHERE status = 'completed'
       GROUP BY istDate
     ) gt ON s.istDate = gt.istDate
-  UNION ALL SELECT 'subscription_revenue', istDate, revenue
-    FROM \`bwi-cabswalle.reporting.v_subscription_daily\`
+  UNION ALL SELECT 'subscription_revenue', s.istDate, s.revenue + IFNULL(mw.amount, 0)
+    FROM \`bwi-cabswalle.reporting.v_subscription_daily\` s
+    LEFT JOIN \`bwi-cabswalle.reporting.v_membership_wallet_daily\` mw ON s.istDate = mw.istDate
   UNION ALL SELECT 'booking_revenue', istDate, booking_revenue / 1.18
     FROM \`bwi-cabswalle.reporting.v_booking_daily\`
   UNION ALL SELECT 'suvidha_total_revenue', istDate, SUM(net_revenue) v

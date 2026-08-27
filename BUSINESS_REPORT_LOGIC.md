@@ -110,12 +110,63 @@ Cabswale's net take, five streams LEFT-joined onto a **generated date spine**
 
 | Number | Source | Logic |
 |---|---|---|
-| **Subscription Revenue** (`rev_subscription_revenue`) | `v_subscription_daily` ← `businessDataset.Payments` `category='subscription'` **AND `driverId IS NOT NULL`** | `SUM(amount) ÷ 1.18` |
+| **Subscription Revenue** (`rev_subscription_revenue`) | `v_subscription_daily` ← `businessDataset.Payments` `category='subscription'` **AND `driverId IS NOT NULL`**, **plus** `v_membership_wallet_daily` (membership bought with wallet balance — see §3.1) | `(SUM(gateway amount) + SUM(wallet membership amount)) ÷ 1.18` |
 | **Booking Revenue** (`rev_booking_revenue`) | `businessDataset.TripsConfirmed` | `SUM(amount) ÷ 1.18` |
 | **Suvidha Revenue** (`rev_suvidha_revenue`) | `v_suvidha_daily` | `SUM(net_revenue)` — already net inside the view (see SUVIDHA_LOGIC §1.1, incl. the special challan formula). |
 | **Guaranteed Trips Revenue** (`rev_guaranteed_trips_revenue`) | `businessDataset.guaranteedTrips` | `SUM(advanceAmount)` where `status = 'completed'`, by `createdAt` day, `÷ 1.18`. |
 | **Vendor Revenue** (`rev_vendor_revenue`) | `reporting.v_vendor_revenue_daily` ← `businessDataset.Payments` | `SUM(amount) ÷ 1.18` where `category = 'subscription'` **AND** `driverId IS NULL` **AND** `amount > 5000`, bucketed by `DATE(createdAt,'Asia/Kolkata')`. |
-| **Total Revenue** (`total_revenue`) | — | exact sum of the five above. |
+| **Total Revenue** (`total_revenue`) | — | exact sum of the five above (so the wallet-membership term flows into it through Subscription Revenue). |
+
+### 3.1 Membership bought with wallet balance — folded into Subscription Revenue (added 2026-08-27)
+
+Drivers can pay for a membership plan out of their wallet balance instead of the payment
+gateway. That money **never reaches `businessDataset.Payments`**, so before this change it was
+missing from Subscription Revenue, Total Revenue and Total Profit entirely.
+
+| | |
+|---|---|
+| **Source** | `reporting.v_membership_wallet_daily` (see §5.2 for its filter and caveats) |
+| **Formula** | added to the gateway gross, then the combined figure `÷ 1.18` |
+| **On 2026-08-26** | gateway ₹62,802 + wallet ₹15,268 = ₹78,070 gross → **₹66,161** net (was ₹53,222; **+₹12,940**) |
+
+**It is not a double count.** Verified on 2026-08-26: **0 of the 32** wallet-membership drivers
+had a subscription `Payment` that day, and the two channels use different price lists — wallet
+₹499 / ₹449 / ₹549, gateway ₹549 / ₹999. The populations are disjoint.
+
+**Gross in the Wallet section, net here — deliberately.** The same money appears twice on
+different bases: **₹15,268 gross** as the Wallet Membership Consumption KPI (a Consumption
+number — §5.2) and **₹12,940 net** inside Subscription Revenue. That is the standing
+Collection/Consumption-is-gross, Revenue-is-net convention, not a discrepancy.
+
+⚠ **Three places carry this term and MUST stay in lockstep**, or Total Profit stops matching
+Total Revenue:
+1. `reports/revenue.js` — the `subOf()` helper (prev-day).
+2. `reports/sql/v_profit_daily.sql` — the subscription term in `joined`, **and** the
+   `v_membership_wallet_daily` entry in its `spine` (a day whose only subscription money was a
+   wallet membership has no `v_subscription_daily` row and would otherwise vanish).
+3. `reports/month-progress.js` / `reports/year-progress.js` — `v.rev_subscription_revenue`,
+   which reuses the Wallet block's already-queried gross so the two cards cannot diverge.
+
+`reports/forecast.js` carries it too, in the `total_revenue` and `subscription_revenue` legs of
+`SERIES_UNION`, so the projection is fitted to the metric it actually forecasts.
+
+⚠ **KNOWN DRIFT — the weekly and monthly reports do NOT carry this term yet.**
+`reports/weekly/revenue.js`, `reports/monthly/revenue.js` and `reports/weekly/month-progress.js`
+still read `v_subscription_weekly` / `v_subscription_monthly`, which are plain SUM wrappers over
+the gateway-only `v_subscription_daily`. So a week's Subscription Revenue in the weekly/merged
+PDF is **lower** than the sum of that week's daily figures, by the wallet-membership net for
+those days. Fixing it is the same one-line change in each of those three modules; it was left
+out on 2026-08-27 because the request scoped to the daily business report. Do it before anyone
+reconciles the merged report against the dailies.
+
+⚠ **It is deliberately NOT folded into `v_subscription_daily` itself.** That view still means
+"gateway subscription payments", so the **Subscription section** (§9, incl. the new/old-user
+split, the membership waterfall and renewal rates), **Driver LTV** (§7) and **Daily ARPU** (§8)
+are unchanged by this and remain gateway-only. Widening the view instead is the alternative if
+those sections should ever include wallet-funded memberships — it was considered and rejected on
+2026-08-27 to keep the blast radius small.
+
+---
 
 ### Vendor Revenue (`rev_vendor_revenue`) — the fifth stream
 
@@ -208,7 +259,7 @@ keeps its existing compact formatting. Add a key here only if it can genuinely g
 
 ## 5. Consumption / Wallet (`reports/consumption.js` → `consumption`)
 
-Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by `createdAt` IST day (view `v_consumption_daily`).
+Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by `createdAt` IST day (view `v_consumption_daily`) — **except the two named sub-parts of `others`**, Wallet Lead Consumption (§5.1) and Wallet Membership Consumption (§5.2), which cannot be identified inside `Wallet` and read their own sources.
 
 **Refund rule — a refunded charge is dropped at source, not subtracted later.** A refund credit carries the original debit's `walletTxId` in its `referenceId` (exact 1:1 link). A debit counts only while **no refund points at it**; the refund credit is then ignored, so the pair nets to zero on the day the money was actually spent. Refunds are always full-amount (0 partial of 3,040), so dropping the debit is exact, and it stays correct when one debit is refunded twice.
 *Why:* the old rule subtracted a refund on the day the **refund** was issued, but ~16% of refunds are issued after their charge day — so a day with few debits went negative and dragged its parent total **below one of its own components** (2026-07-05: `suvidha_consumption` read ₹7,233 while its Border Tax part alone was ₹7,484; `stateTaxRequests` showed −₹275 for a refund of a 07-04 charge). Now every day is ≥ 0 and total ≥ each part.
@@ -223,8 +274,10 @@ Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by
 | **Hold Amount (Guaranteed Trips)** (`guaranteed_hold_amount`) | from `businessDataset.guaranteedTrips`: `SUM(advanceAmount)` where `status IN ('driverAssigned','driverAssigningManually','tripLocked','started')`, by `createdAt` day. **Not** part of Wallet Consumption. |
 | **Border Tax / State Tax Check / Challan Check Wallet** (`suvidha_*_wallet`) | `v_suvidha_wallet_daily` subcategory splits — see SUVIDHA_LOGIC §3. |
 | **Wallet Lead Consumption** (`lead_wallet_consumption`) | **Not from `Wallet`** — `v_lead_model_daily.lead_wallet_spend` ← `businessDataset.LeadPayments`, `SUM(amount)` where `paymentDetails_status = TRUE` **AND `paymentDetails_source = 'wallet'`**, by `paymentDetails_at` IST day. A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Lead Panel (part of Other)". |
+| **Wallet Membership Consumption** (`membership_wallet_consumption`) | **Not from `Wallet`** — `v_membership_wallet_daily.amount` ← `production.driverWalletTransactions`, `SUM(amount)` where **`msg = 'Membership purchase'` AND `type = 'debit'`**, test drivers excluded, by `createdAt` (already an IST `DATE`). A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Membership (part of Other)". |
+| **Membership Purchases (Wallet)** (`membership_wallet_purchases`) | `v_membership_wallet_daily.purchases` — `COUNT(*)` over exactly the same filter. The volume behind the money above. Unit `count`, not ₹. |
 
-**Check:** Wallet Consumption = Booking + Suvidha + Other. **Lead is inside Other — do not add it to that sum.**
+**Check:** Wallet Consumption = Booking + Suvidha + Other. **Lead and Membership are both inside Other — do not add either to that sum.**
 
 ### 5.1 Wallet Lead Consumption — the wallet side of the lead panel (added 2026-08-18)
 
@@ -259,12 +312,72 @@ Emitted by `reports/consumption.js` (prev-day) and by `month-progress.js` / `yea
 
 ---
 
+### 5.2 Wallet Membership Consumption — membership bought from the wallet (added 2026-08-27)
+
+Money drivers spend buying a **membership plan** with their wallet balance, plus the number of
+memberships that spend bought. Rendered as **two** KPI cards — **Wallet Membership Consumption**
+(₹) and **Membership Purchases (Wallet)** (count) — in the Wallet group on all three horizons
+(prev day / month-to-date / year-to-date), and as two breakdown rows in the Wallet section.
+
+| | |
+|---|---|
+| **Source** | `production.driverWalletTransactions` (view `reports/sql/v_membership_wallet_daily.sql`) |
+| **Filter** | `msg = 'Membership purchase'` **AND** `type = 'debit'`, `partnerId` not in `businessDataset.TestingDriverId` |
+| **Bucket** | `createdAt` — a `DATE` column that is **already IST**, so no `DATE(x, 'Asia/Kolkata')` call |
+| **Formulas** | `membership_wallet_consumption = SUM(amount)` · `membership_wallet_purchases = COUNT(*)` |
+| **Live since** | 2026-08-25 (the first day is test-driver rows only; first real day 2026-08-26) |
+| **GST basis** | **GROSS — GST-inclusive**, no `÷ 1.18`. It is a Consumption number, so it follows the Collection/Consumption convention, not the Revenue one. The debits are round list prices (₹499 ×97, ₹449 ×29, ₹549 ×11), i.e. what the driver actually paid. On 2026-08-26 that is ₹15,268 gross / ₹12,940 pre-GST. |
+
+⚠ **It cannot be derived from `businessDataset.Wallet`, which is why it reads the production
+ledger instead.** A membership debit is indistinguishable inside `Wallet`: it lands under
+`category = 'others'` with a **NULL `subcategory`**, and `Wallet` has **no message column at
+all** — the only field that names the transaction is `driverWalletTransactions.msg`. Same
+situation as §5.1, different escape hatch.
+
+⚠ **Therefore it does NOT reconcile into the Booking + Suvidha + Other check.** It is a
+sub-part of Other, reported for visibility. Verified by joining `transactionId` →
+`Wallet.walletTxId`: **every** membership debit that has reached `Wallet` is there under
+`category = 'others'` (38 of 38 matched rows on 2026-08-27), and the amounts tie exactly once
+test drivers are out of both (2026-08-26: 32 txns / ₹15,268 on both sides). Adding it as a
+fourth term double-counts.
+
+⚠ **`msg = 'Membership purchase'` is matched EXACTLY, not with `LIKE '%member%'`.** That exact
+string is the system-generated message from the in-app "pay for membership from wallet" flow.
+The free-text messages that merely mention membership — `'convert into membership plan'`,
+`'transferred to membership '`, `'He wants to take the 549/- membership plan.'` and **155 distinct
+one-off spellings in all**, going back to 2025-09-28 — are **manual back-office wallet adjustments
+typed by support agents**, not this product flow. A `LIKE '%member%'` match would fold 226 hand-keyed
+rows worth ₹1,18,084 into a metric that is supposed to measure product usage.
+
+⚠ **No refund netting.** `production.driverWalletTransactions` has no `refund` / `referenceId`
+columns, so the drop-the-refunded-debit rule that `v_consumption_daily` applies (see the refund
+rule above) **cannot** be applied here — a refunded membership purchase stays counted. There are
+no membership refunds to date; if the flow starts issuing them, the view has to move to a source
+that carries the link.
+
+⚠ **`businessDataset.Wallet` lags this table by up to a day**, which is another reason to read
+the production ledger: on 2026-08-27 only 6 of that day's 25 membership debits had synced across,
+while the production table already had all 25. The 04:00 IST rollup reports the *previous* day, by
+which point `Wallet` has caught up — but reading production removes the dependency entirely.
+
+Values on 2026-08-26: prev day **₹15,268 / 32 purchases** · month-to-date **₹15,268 / 32** ·
+year-to-date **₹15,268 / 32** (the flow was two days old, so all three horizons coincide).
+
+Emitted by `reports/consumption.js` (prev-day) and by `month-progress.js` / `year-progress.js`
+(MTD / YTD) — the four-place path in CLAUDE.md, minus a forecast entry: with two days of history
+`AI.FORECAST` has nothing to fit, and there is no trend chart for it yet. Add it to
+`reports/forecast.js` `SERIES_UNION` once the series has a few weeks behind it.
+
+---
+
 ## 6. Driver Wallet Analytics (`reports/driver-wallet-balance.js` → `driver_wallet_balance`)
 
-Renamed from "Driver Wallet Balance" on 2026-08-18, when the trend chart was dropped and the
-Money Aging table added. The section is now **one headline card + one table, no chart**
-(`noChart: true` on the `SECTIONS` entry in `service/render.js`). The report **name** stays
-`driver_wallet_balance` — only the display title changed.
+Renamed from "Driver Wallet Balance" on 2026-08-18, when the daily trend chart was dropped and
+the Money Aging table added. On 2026-08-27 a **weekly** trend chart was added back (§6.2), so the
+section is now **one headline card + one table + one weekly chart**. `noChart: true` is still set
+on the `SECTIONS` entry in `service/render.js` — it suppresses the *generic* chart stage, and the
+weekly chart is drawn by a dedicated block just before that early return. The report **name**
+stays `driver_wallet_balance` — only the display title changed.
 
 It is the **first section in the report**, immediately after the KEY METRICS pages (page 10 of
 49 on 2026-08-17: cover, index, prev-day, month-to-date, year-to-date, then this). That is set
@@ -377,6 +490,106 @@ precedent as the subscription renewal-rate rows), `insightText` = `pct_of_total`
 `pctDelta` is null: a live snapshot has no prior-day baseline. The `dwb_aging_*` rows are
 `section: 'breakdown'` so they reach the renderer, but `reportSection()` filters them out of
 the generic breakdown table — they are drawn only by the Money Aging table.
+
+---
+
+### 6.2 Weekly trend chart (added 2026-08-27)
+
+Series `driver_wallet_balance_weekly`, emitted by `reports/driver-wallet-balance.js`, drawn by
+the dedicated block in `service/render.js` (search `driver_wallet_balance_weekly`).
+
+| | |
+|---|---|
+| **Source** | `reporting.t_current_driver_balance_daily.total_liability` — the SAME basis as the headline card, so chart and card always agree |
+| **Bucket** | ISO week, Monday start. Point stamped on the week's **Monday**; `formatWeekLabel()` prints the week-ending date |
+| **Value** | the **week-CLOSING level** — the latest day present in that week |
+| **Lookback** | 8 weeks |
+
+**A balance is a stock, so a week's value is a LEVEL, never a sum of seven days.** Summing the
+dailies would produce a number ~7× the real liability and mean nothing.
+
+**Weeks with no frozen row are skipped, not zero-filled** — the same rule as the daily series,
+and it matters more here because `total_liability` genuinely does not exist before 2026-08-17.
+
+**Measured history is short**: `total_liability` has been frozen only since 2026-08-17, so on
+2026-08-26 only **two** weeks are real — w/c 17 Aug (₹1,10,18,073) and the running w/c 24 Aug
+(₹1,10,13,050). It gains one real point every Monday. The four weeks before those are
+**reconstructed** — see §6.3.
+
+**The y-axis is ZOOMED to the data range, not anchored at 0** (`yScale: true`, added to
+`miniTrendChart` for this chart). A liability sits near ₹1.1Cr and moves fractions of a percent
+a week; on the default 0-based axis it is a flat line pinned to the top and the trend the
+section exists to show is invisible. The truncation is made evident by labelling every tick.
+`yScale` stays **off** by default — for a FLOW (revenue, spend, counts) the 0-based axis is
+correct, because the height is the magnitude.
+
+**It also passes its own `valueFormatter`** (lakhs to 2dp — `110.18L`). The shared `fmtShort`
+keeps one decimal, which collapses the whole band to `1.1Cr`, so all seven axis ticks and both
+point labels printed the identical string. The formatter drives the axis **and** the point
+labels together; letting them disagree on precision is worse than either alone.
+
+### 6.3 Reconstructed weeks (added 2026-08-27)
+
+Series `driver_wallet_balance_weekly_est`, four weeks (w/c 20 Jul → 10 Aug), drawn as a
+**dashed grey segment** that joins the solid measured line. Built by `WEEKLY_SQL` in
+`reports/driver-wallet-balance.js`.
+
+**What is actually being estimated — and it is not the trend.**
+
+```
+total_liability = SUM(balance) WHERE balance > 0     <- what we owe
+total_balance   = SUM(balance) over everyone         <- a NET position
+difference      = the overdraft pool, |SUM(balance < 0)|  ~ ₹3.5L, ~3.3% of the total
+```
+
+`total_balance` is a **real frozen daily snapshot back to mid-June** — not estimated at all — and
+it carries the entire **shape** of the trend. The only unknown for a past week is the overdraft
+pool. So this is a small additive correction onto real data, **not a fabricated series**.
+
+**How the overdraft pool is estimated.** Replaying `driverWalletTransactions` overstates it by
+~60% (§6 / the `run.js` MERGE comment). But the error is a stable **level** offset, not a shape
+error — replayed overdraft moved 5.56L → 5.70L across 8 weeks while the actual moved
+3.52L → 3.57L; **both essentially flat**. So a single factor `k`, fitted across every week where
+both bases are known, rescales the replay onto the real basis:
+
+```
+reconstructed = total_balance + replay_overdraft * k       k ~ 0.62116
+```
+
+| Week of | Real `total_balance` | Reconstructed | Actual `total_liability` | Error |
+|---|---|---|---|---|
+| 20 Jul | ₹103.70L | ₹107.17L | — | — |
+| 27 Jul | ₹104.60L | ₹108.09L | — | — |
+| 3 Aug | ₹105.41L | ₹108.91L | — | — |
+| 10 Aug | ₹106.19L | ₹109.70L | — | — |
+| **17 Aug** | ₹106.63L | **₹110.18L** | **₹110.18L** | **−0.005%** |
+| **24 Aug** | ₹106.56L | **₹110.14L** | **₹110.13L** | **+0.005%** |
+
+⚠ **That 0.005% is IN-SAMPLE** — `k` is fitted on those same two weeks, so treat it as a floor
+on the error, not the true out-of-sample accuracy. The honest bound is structural: even if the
+overdraft estimate were off by **20%**, the reconstructed total moves only **~0.66%**, because
+96.7% of it is the real frozen `total_balance`.
+
+⚠ **Capped at 4 weeks** (`EST_WEEKS`). The calibration is fitted only on the overlap, so
+confidence degrades the further back it runs. More weeks of `total_balance` exist (to mid-June)
+if a longer window is ever wanted — raise `EST_WEEKS`.
+
+⚠ **Nothing is written back to `t_current_driver_balance_daily`.** That table stays
+authoritative and its pre-2026-08-18 `total_liability` stays NULL, per the `run.js` MERGE
+comment. The estimate lives only in `ReportTimeseries`, under its own seriesKey, so a reader
+can always tell an estimate from a reading.
+
+⚠ **The estimates are recomputed on every rollup and will drift**, because the replay reads
+`driverWalletTransactions` live and `k` is refitted as more real weeks arrive. Expect small
+changes to past points between runs; they are estimates, not frozen history.
+
+---
+
+**The running week renders as a dashed "now" marker**, not a solid point: render pops the last
+point when its `pointDate` equals `weekStartMonday(reportDate)` and passes it as
+`miniTrendChart`'s `partial`, so a 3-day-old week is never misread as a finished one. While
+fewer than 4 points exist the caption says the history is still filling in — a 2-point chart
+otherwise reads as broken rather than new.
 
 ---
 

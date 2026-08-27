@@ -36,6 +36,8 @@ const LABELS = {
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   guaranteed_hold_amount: 'Hold Amount (Guaranteed Trips)',
   lead_wallet_consumption: 'Lead Panel Wallet Spend',
+  membership_wallet_consumption: 'Wallet Membership Consumption',
+  membership_wallet_purchases: 'Membership Purchases (Wallet)',
   suvidha_tax: 'Suvidha Govt Amount Paid',
   suvidha_govt_amount_collection: 'Suvidha Govt Amount Collection',
   suvidha_revenue_collection: 'Suvidha Revenue Collection',
@@ -65,7 +67,7 @@ const COUNT_KEYS = new Set([
   'suvidha_total_requests', 'suvidha_taxes_requests', 'suvidha_challan_check_requests',
   'suvidha_state_tax_check_requests', 'suvidha_challan_payment_requests',
   'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers', 'lead_active_depositors',
-  'leads_sold_total',
+  'leads_sold_total', 'membership_wallet_purchases',
 ]);
 
 async function build(reportDate) {
@@ -144,7 +146,12 @@ async function build(reportDate) {
     "    WHEN status IN ('driverAssigned', 'driverAssigningManually', 'tripLocked', 'started') THEN advanceAmount " +
     "    ELSE 0 " +
     "  END) FROM `bwi-cabswalle.businessDataset.guaranteedTrips` " +
-    "  WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)) AS guaranteed_hold_amount",
+    "  WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)) AS guaranteed_hold_amount, " +
+    // Membership bought from the wallet — a NAMED SUB-PART of `others_consumption`, already
+    // inside wallet_consumption above. Reads production.driverWalletTransactions via
+    // v_membership_wallet_daily because Wallet carries nothing that names a membership debit.
+    "(SELECT IFNULL(SUM(amount), 0) FROM `bwi-cabswalle.reporting.v_membership_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)) AS membership_wallet_consumption, " +
+    "(SELECT IFNULL(SUM(purchases), 0) FROM `bwi-cabswalle.reporting.v_membership_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)) AS membership_wallet_purchases",
     p);
 
   // Suvidha Total Collection = direct collection + wallet suvidha consumption
@@ -240,9 +247,22 @@ async function build(reportDate) {
   };
 
   const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, ...leadV };
+  // Subscription Revenue = gateway payments + membership bought with WALLET balance, the
+  // second term ÷ 1.18 like the first (division is linear, so adding the already-netted
+  // halves is identical to netting the combined gross). `wal.membership_wallet_consumption`
+  // is the same window's gross, already queried above for the Wallet KPI cards — reused here
+  // so the two cards can never be computed from different numbers.
+  //
+  // ⚠ Mirrors reports/revenue.js and v_profit_daily, which carry the same extra term. It is
+  // deliberately NOT folded into v_subscription_daily, so the Subscription section, Driver LTV
+  // and Daily ARPU stay gateway-only. See BUSINESS_REPORT_LOGIC §3.
+  v.rev_subscription_revenue = Number(rev.rev_subscription_revenue || 0)
+    + Number(wal.membership_wallet_consumption || 0) / 1.18;
+
   // Total = the five streams, summed here rather than in SQL so the vendor term comes from
   // its own query and cannot be lost to a missing subscription row (see `ven` above).
-  v.total_revenue = Number(rev.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)
+  // Reads v.rev_subscription_revenue, NOT rev.*, so the membership term above is included.
+  v.total_revenue = Number(v.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)
     + Number(rev.rev_suvidha_net || 0) + Number(rev.rev_guaranteed_trips_revenue || 0)
     + Number(ven.rev_vendor_revenue || 0);
 
