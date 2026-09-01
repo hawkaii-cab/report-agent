@@ -1979,8 +1979,9 @@ Eleven internal identities are checked after every run and all hold for FY 2025-
 `Wallet Consumption = Booking + Suvidha + Lead + Misc`,
 `Booking Collection = Booking Wallet Consumption`.
 
-**Subscription Advance is not produced.** No source for it was found and no such file exists in the
-FY 2026-27 folder; it was left out pending a definition.
+**Subscription Advance is not produced by the FY export**, which has no way to reconstruct it — it
+comes from the live `production.drivers` table. The daily refresh does write it, as an accumulating
+`Subscription_Advance.csv`, from 2026-08 on (see below).
 
 ---
 
@@ -2001,6 +2002,113 @@ than a day behind. Re-running is idempotent — the month is rebuilt from source
 **⚠ Data goes up to YESTERDAY IST, never today.** Today is still accumulating, so including it would
 make figures fall as often as they rise. Days after yesterday are written as `0.00` so each file still
 spans the full calendar month.
+
+**⚠ A no-argument run also closes out the PREVIOUS month for the first 3 days of a new month**
+(`CARRY_DAYS` / `monthsInScope()`), and this is what keeps a month from losing its final day. Because
+data stops at yesterday, the last run that sees August is the 31 Aug one, which reads only through the
+30th; on 1 Sep the month rolls to September, whose `readTo` (31 Aug) precedes its `from` (1 Sep), so
+that run logs "month has not started yet" and writes **nothing at all** — leaving August frozen a day
+short, permanently, since every later run targets September. Found 2026-09-01, when the August column
+and CSVs still stopped at 30 Aug and were rebuilt by hand with `npm run finance:daily -- 2026-08`.
+Three days rather than one so a single failed 04:00 run does not lose the month-end again. Re-running
+a settled month is free (pure overwrite from source); `Subscription_Advance.csv` is the exception and
+accumulates, so a carry-back run only fills days still missing from it. **Each month is isolated: a
+per-month failure comes back in the returned `failed` array instead of throwing — alert on that
+array.** An explicit month argument still refreshes only that month.
+
+**⚠ A NEW MONTH CREATES ITS OWN COLUMN AND FOLDER — no human ever adds them.** On the 1st the new
+month has no complete day yet, so there is nothing to write, but the run still builds the empty
+structure before returning: the month's column in the sheet and its folder in `Finance/FY <year>/`.
+The figures start landing the next day.
+
+| What | How it is created |
+|---|---|
+| The month's **column** in *Cabswale Financials Monthly* | `ensureMonthColumn()`. Row 1 runs **newest first** — A is the metric labels, B the latest month, older months to the right — so a new month is **inserted at B**, not appended. Position is computed from the parsed headers (immediately left of the first older month), so a backfilled month lands in its right place too. Inserted with `inheritFromBefore:false` so it takes its formatting from the month it displaced; with `true` it would inherit the label column A and every figure would land unformatted. Header text is the full `September 2026` form. |
+| The month's **folder** under `Finance/FY <year>/` | `findFolder()` — already created on demand, unchanged. |
+| The **FY folder** itself, each 1 April | `fyFolderFor()`. `FY_FOLDERS` is now only a cache of known ids; an unlisted FY is found by scanning the Finance folder for a name carrying the right **year pair**, and created as `FY <y> - <y+1>` if absent. The three existing folders are spelled three different ways (`FY 2024 -2025`, `FY 2025 - 2026`, `FY 2026 -2027`), which is why the match is on the year pair and never on an exact string. Previously an unlisted FY threw `no Drive folder mapped for FY …` and the job died every 1 April until the map was edited by hand. |
+
+**⚠ A month header is a DATE, not text.** Every header cell holds the 1st of its month as a Sheets
+serial under a `mmmm yyyy` DATE format (checked 2026-09-01: `C1` = 46235 = "August 2026",
+right-aligned). A new column is written the same way — `monthHeaderCell()` — because a plain string
+renders identically but is a different type, left-aligned and invisible to anything reading row 1 as
+dates. The header *matchers* read the formatted value, so both forms are found either way.
+
+Inserting a **duplicate** month column is the one failure that would corrupt the sheet, so two
+matchers must both miss before a column is created: the header parser (`monthKeyOf`, which
+understands `Apr 2026` and `March 2026` alike) and the older loose match on first-three-letters +
+year, which catches a decorated header like `Aug 2026 (final)`. Verified 2026-09-01: the sheet holds
+no formulas (checked `A1:C55`), so shifting columns cannot break a reference.
+
+The per-month **spreadsheets** of the bulk exports (`sheet:b2c-trips`, `sheet:b2c-calls`) were
+already self-creating — `openOrCreate()` in `service/sheet-export.js` makes the month's file the
+first time it is exported. A month with no rows yet is skipped with a warning rather than given an
+empty spreadsheet, and picked up on the next weekly run.
+
+---
+
+### Back-filling a past financial year (`service/finance-sheet-backfill.js`)
+
+```
+npm run finance:backfill -- 2025                            FY 2025-26 → its 12 sheet columns
+FINANCE_BACKFILL_DRY=true    npm run finance:backfill -- 2025   print the plan, write nothing
+FINANCE_BACKFILL_FORCE=true  npm run finance:backfill -- 2025   also overwrite cells that hold a value
+FINANCE_BACKFILL_CREATE=true npm run finance:backfill -- 2025   also add a column the sheet lacks
+```
+
+Fills a whole FY's columns from the metric CSVs already in that year's Drive folder. Run once on
+2026-09-01 for **FY 2025-26**, whose twelve columns (`Apr 2025` … `March 2026`, sheet columns S→H)
+were entirely empty: **372 cells written**, 31 rows × 12 months.
+
+**⚠ It reads the Drive CSVs and recomputes nothing.** The FY folder is the published record of that
+year; re-deriving those months from BigQuery could quietly disagree with it, since several metrics
+come from live tables that have since moved on (Subscription Advance, Wallet Balance). The year files
+are already grouped into month blocks, each closed by `,<Month YYYY> TOTAL,<v>` — or `MONTH-END` for
+the stock metrics, which must never be summed — so the script takes those published closing rows
+rather than re-adding the daily column, the same way `finance-split-months.js` does. A block with no
+closing row falls back to summing (flows) / last non-zero (stocks) and says so in the output.
+
+**Verified before writing**, all 21 metrics whose FY totals are documented in §"FY 2025-26 coverage"
+above: each one's 12 monthly values sum to the published total to the rupee (Collection ₹5,54,42,471,
+Total Revenue ₹3,72,22,759, Total GST ₹67,00,097, Wallet Consumption ₹57,26,218, Marketing
+₹40,03,676, …), and `Collection = Subscription + Wallet + Others + Suvidha` holds in all 12 months.
+
+**Non-empty cells are kept** unless `FINANCE_BACKFILL_FORCE=true`, so a re-run writes 0 cells and a
+hand-typed figure is never silently replaced. Rows are matched by their column-A label exactly as the
+daily job does — a moved row is skipped, not overwritten. `Subscription Advance` (row 51) has no CSV
+before 2026-08 and is left blank. **A zero in these columns means the metric was not being recorded
+yet**, not that nothing happened: Suvidha has 2 months of data out of 12, Booking 8, Google Ads 5,
+Wallet Balance 0 (no stored history before 2026-05-17) — the coverage table above is the reference.
+
+**⚠ A month with no column is SKIPPED, not created** (unless `FINANCE_BACKFILL_CREATE=true`).
+Creating columns belongs to the daily job, for months that are just starting; a *past* month with no
+column is normally one that predates the business, and inventing one would add an empty column nobody
+asked for. FY 2024-25 is the case in point: the sheet has no April/May/June 2024 columns and there is
+no data for those months either.
+
+#### FY 2024-25, done 2026-09-01 — the folder was empty and had to be generated first
+
+The `FY 2024 -2025` Drive folder contained **zero files**, so there was nothing to read. It was
+generated with `npm run finance:fy -- 2024` (36 CSVs, the same command that produced the other
+years), then the sheet was filled from it — **279 cells**, 31 rows × 9 months.
+
+**Only nine of the twelve months are in the sheet, and the data itself starts in August 2024:**
+
+| Months | Column | What is there |
+|---|---|---|
+| Apr–Jun 2024 | *no column* | No data either (all metrics 0.00) — skipped, nothing added |
+| Jul 2024 | AB | Column exists, every metric 0.00 — written as zeros |
+| Aug 2024 – Mar 2025 | AA → T | Real figures |
+
+**Only five metrics are non-zero for the whole year**, because nothing else was being recorded yet:
+Collection ₹1,02,47,222 · Subscription Collection ₹1,02,47,202 · Others Collection ₹20 · Total =
+Subscription Revenue ₹86,84,069 · Total = Subscription GST ₹15,63,133 (224 days with data out of
+365). Booking, Suvidha, Lead, wallet consumption, every expense line and Wallet Balance are all
+genuinely zero across FY 2024-25 — the products and feeds did not exist. Verified after writing: the
+sheet's Aug 2024 → Mar 2025 row sums equal those FY totals exactly.
+
+The sheet contract (`ROW_MAP`, the column matcher, `ensureMonthColumn`) is **imported from
+`service/finance-daily.js`, never re-declared** — one owner, or a renamed row would be honoured by
+one script and ignored by the other.
 
 **The sheet is fed by these CSVs.** Verified 2026-08-26: 30 of 31 cells in the sheet's August column
 equalled that metric's closing row in the August folder exactly. The job therefore writes both from
@@ -2222,6 +2330,205 @@ conversation".
 
 The largest month is ~77k rows × 7 columns ≈ 537k cells, far inside the 10M per-spreadsheet cap, so
 unlike §28 this export does not need splitting for size — the monthly split is purely for usability.
+
+---
+
+## 33. Lead purchase export (`service/lead-purchase-sheet.js` + `reports/sql/analysis/lead_purchases.sql`)
+
+`npm run sheet:leads` writes **two** Google Sheets into the Drive folder
+`1mh5UlK0gIwFkGMGeS6XJIQseegfGHq8A` ("Leads Purchase"). This section covers the first,
+**`Lead Purchases`** (tab `Purchases`); §34 covers `Lead Vendors`. Row 1 is a caveat banner, row 2
+the headers, then **one row per lead a driver paid for**, 8 columns, newest purchase first.
+
+`LEADS_DRY=true` prints the plan and row counts and writes nothing; `LEADS_FOLDER_ID` retargets the
+folder. Each run rewrites both tabs in full and reuses the existing spreadsheets by name, so the
+URLs stay stable. Shares its Sheets machinery with §28–§30 and §32 via `service/sheet-export.js`,
+and is refreshed weekly by §35.
+
+| # | Column | Source |
+|---|---|---|
+| 1 | Trip ID | `businessDataset.LeadPayments.tripDetails_tripId` (row key) |
+| 2 | Trip Created At (IST) | `production.trips.createdAtTimestamp`, joined on `tripId` |
+| 3 | Pickup | `INITCAP(LOWER(TRIM(LeadPayments.tripDetails_customer_pickupCity)))` |
+| 4 | Drop | `INITCAP(LOWER(TRIM(LeadPayments.tripDetails_customer_dropCity)))` |
+| 5 | Purchased By Driver ID | `LeadPayments.driverDetails_id` |
+| 6 | Purchased By Driver Name | `LeadPayments.driverDetails_name` |
+| 7 | Purchase Date Time (IST) | `LeadPayments.paymentDetails_at` |
+| 8 | Purchase Cost (INR) | `LeadPayments.amount` |
+
+Column 6 is not in the original spec; it is carried because a sheet keyed only on a 28-character
+Firebase push id is unreadable, and the name is already on the same source row.
+
+### Population — PAYMENT-BACKED, never the `leadAssigned` flag
+
+`businessDataset.LeadPayments WHERE paymentDetails_status = TRUE` — the money actually moved. This
+is the same definition `reports/lead-model.js` switched its funnel to on 2026-08-21, after
+`production.trips.leadAssigned` was found `TRUE` on 22 trips with no successful payment row.
+Using the flag instead would overstate sales by ~10% and could never tie to lead revenue.
+
+⚠ **Three different numbers exist for "leads sold"** — see the header of
+`reports/sql/analysis/sold_leads_detail.sql` before reconciling this sheet against anything else.
+This file is the `paid` one.
+
+### One row per payment row, deliberately un-deduped
+
+As of 2026-08-31 the source is exactly 1:1 with trips — 629 paid rows over 629 distinct `tripId`s,
+zero duplicates — so no collapsing is applied. If a second paid row ever appears for one trip it
+shows up here as a second row. That is correct for an audit sheet: a double-charge must be visible,
+not silently `MAX()`'d away.
+
+### The trip datetime needs a join
+
+`LeadPayments` carries the trip's cities inline but **not** its creation time, so `production.trips`
+is joined for that one column. All 629 paid rows resolve to a trip and all 629 carry a
+`createdAtTimestamp`, so the join drops nothing today. It is an **INNER** join on purpose: a
+purchase whose trip has vanished has no trip datetime to report and is a data bug worth noticing.
+
+### ⚠ Purchase Cost is what was paid, not what was listed
+
+`LeadPayments.amount` is the **GROSS** amount the driver actually paid. It is **not**
+`production.trips.leadPrice`, the advertised list price — the two can differ.
+
+### ⚠ Cities are raw customer input
+
+`INITCAP(LOWER(TRIM(…)))` normalises only the **casing** (`DELHI`, `delhi` → `Delhi`), exactly as
+`sold_leads_detail.sql` does. It does **not** canonicalise places: `Delhi` and `New Delhi` stay
+different values, Gurugram / Noida / Faridabad stay separate from Delhi despite being one travel
+market, and a few values are in Devanagari and can never match their Latin twins.
+
+### Scale
+
+The lead panel launched **2026-08-11**, so nothing exists before then. As of 2026-08-31: **629
+purchases** by **66 drivers**, **₹28,624** total, spanning 2026-08-12 17:52 → 2026-08-30 17:39 IST.
+A small row count here is the real state of the panel, not a broken export.
+
+---
+
+## 34. Lead vendor export (`service/lead-purchase-sheet.js` + `reports/sql/analysis/lead_vendors.sql`)
+
+The second sheet written by `npm run sheet:leads`: **`Lead Vendors`** (tab `Vendors`), **one row per
+driver on the lead-buying panel**, 6 columns, most leads first.
+
+| # | Column | Source |
+|---|---|---|
+| 1 | Vendor ID | driver id (row key) — the union population below |
+| 2 | Vendor Name | `driverDetails_name`, preferring the deposit row, falling back to a payment row |
+| 3 | Vendor Joining Date | `DATE(production.drivers.createdAt, 'Asia/Kolkata')` |
+| 4 | Leads Purchased | `COUNT(DISTINCT tripDetails_tripId)` over paid `LeadPayments` |
+| 5 | Total Amount Spent (INR) | `SUM(LeadPayments.amount)` over paid rows |
+| 6 | Last Purchase Lead Date Time (IST) | `MAX(LeadPayments.paymentDetails_at)` |
+
+Column 2 is not in the original spec, carried for the same readability reason as §33's driver name.
+
+### Who counts as a vendor — the UNION of two populations
+
+| Source | Meaning | Count (2026-08-31) |
+|---|---|---|
+| `businessDataset.LeadAdvanceDeposit` | paid the ₹5,000 advance deposit and entered the panel | 66 |
+| `businessDataset.LeadPayments` (paid) | has actually bought at least one lead | 66 |
+| **Union** | **the sheet** | **67** |
+
+The two sets are almost identical but not quite: **1 buyer has no deposit row** and **1 depositor
+has never bought**. Taking the union guarantees every row of §33 has a vendor here. Using the
+deposit table alone would silently drop a buyer; using the payments table alone would hide the
+depositor who paid ₹5,000 and never converted — the single most interesting row on the sheet.
+
+### ⚠ `Vendor Joining Date` is the APP SIGNUP date, not the panel-join date
+
+`production.drivers.createdAt` — when the driver joined CabsWale. Chosen deliberately on
+2026-08-31; the panel-join date lives in `LeadAdvanceDeposit.createdAt` if it is ever wanted
+instead. All 67 vendors exist in `production.drivers`; **one has a NULL `createdAt`** and its cell
+is blank. Signup dates run back to 2025-03 while the panel opened 2026-08, so the gap between
+columns 3 and 6 is often more than a year — that is real, not an error.
+
+### ⚠ The ₹5,000 deposit is not "amount spent"
+
+It is a **refundable float**, not lead spend, and is excluded from column 5.
+`reports/lead-model.js` tracks that float separately as a headline metric.
+
+### ⚠ A vendor showing 0 leads is real
+
+They hold a deposit and have never bought. Total Amount Spent reads 0 and Last Purchase is blank —
+this is not a failed join. One such vendor exists as of 2026-08-31.
+
+### Reconciliation guard
+
+The two sheets are cut from the same population, so their totals **must** tie:
+`SUM(Leads Purchased)` = §33's row count, and `SUM(Total Amount Spent)` = §33's cost total.
+`syncLeadSheets()` asserts exactly that on every run and prints a loud
+`! RECONCILIATION MISMATCH` if the two queries ever drift. Both currently read **629 leads /
+₹28,624**.
+
+---
+
+## 35. Weekly sheet refresh (`service/weekly-sheets.js`)
+
+`npm run sheet:weekly` refreshes **all five bulk exports in one pass**: §33+§34 (lead purchases and
+vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route) and §30 (driver routes).
+In production it is fired by the **`weekly-sheets-trigger`** Cloud Scheduler job — **Mondays 05:30
+IST** — against `POST /?type=sheets-weekly` on the `daily-report` function.
+
+`WEEKLY_SHEETS_DRY=true` propagates a dry run into every child export (the queries still run and the
+plan still prints; nothing is written). `WEEKLY_SHEETS_ONLY=leads,b2b_routes` runs a subset, which
+is how a single failed export is retried without redoing the other four. The same two knobs exist
+on the HTTP route as `?months=` and `?only=`.
+
+### ⚠ A separate Cloud Scheduler job, not part of the 04:00 daily run
+
+These exports take minutes and share nothing with the report — no rollup, no PDF, no WhatsApp, and
+they read source tables rather than `reporting.*`. Keeping them on their own trigger means a Sheets
+or Drive failure can never delay the PDF executives wait on, and a slow report can never delay the
+sheets.
+
+### ⚠ Scope — the per-month exports refresh the CURRENT and PREVIOUS IST month only
+
+| Export | Weekly scope | Why |
+|---|---|---|
+| Lead purchases / vendors | full rewrite | 629 + 67 rows — trivial |
+| B2C trips (§28) | current + previous month | all history is ~500k rows |
+| B2C calls (§32) | current + previous month | all history is ~390k rows **with transcripts** |
+| B2B calls by route (§29) | full rewrite | 57k route rows, a snapshot of current state |
+| Driver routes (§30) | full rewrite | 391k driver rows, a snapshot of current state |
+
+Refreshing every month of trips and calls weekly would blow the function's timeout and burn the
+Sheets write quota for no benefit — a trip from March is settled and cannot change. Two months is
+what actually moves: the current month is still filling, and the previous month's last days are
+still collecting the late-settling columns §28 warns about (a lead sold weeks after the trip, a
+second number exchange). Crossing a month boundary therefore also **creates the new month's
+spreadsheet automatically** on the first Monday of the month.
+
+To rebuild an older month, run it by hand: `B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips`.
+
+The month pair is derived from the **IST** day (`istDateString()`), not UTC. Between 18:30 and 24:00
+UTC on the last of a month, UTC is still in the old month while IST has already rolled over, and a
+UTC-derived pair would refresh the wrong two months.
+
+### ⚠ Every export is isolated
+
+One failing export must not cost the other four their weekly refresh, so each runs in its own
+`try/catch`. The HTTP route returns **200 with a non-empty `failed` array** in that case — the thing
+to alert on is that array, not the status code. Only a total blow-up reaches the outer catch and
+returns 500. The CLI exits non-zero if anything failed.
+
+### Runtime budget
+
+Measured end-to-end on 2026-08-31, a full write run of all five:
+
+| Export | Rows written | Time |
+|---|---|---|
+| `leads` | 629 + 67 | 15.9s |
+| `b2c_trips` | 24,204 over 2 months | 47.2s |
+| `b2c_calls` | 20,436 over 2 months | 140.5s |
+| `b2b_routes` | 57,234 | 22.4s |
+| `driver_routes` | 391,142 | 358.0s |
+| **Total** | | **584.1s** |
+
+The Cloud Function timeout is **1500s** (`deploy.sh`) and the scheduler's attempt deadline
+**1800s**, so the job runs at ~39% of budget. `driver_routes` is 61% of the runtime on its own —
+Sheets writes are chunked at 5,000 rows, so it alone issues ~79 `values.update` calls — and it is
+the one to watch as the driver base grows. If it ever threatens the budget, split it onto its own
+trigger rather than shrinking the other four, and note that `b2c_calls` grows with trip volume too
+because its rows carry full transcripts.
 
 ---
 

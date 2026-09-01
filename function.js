@@ -22,7 +22,9 @@ const {
 } = require("./service/drive");
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 const { syncB2cSheet } = require("./service/b2c-sheet");
-const { refreshFinanceDaily } = require("./service/finance-daily");
+const { refreshFinanceDailyRolling } = require("./service/finance-daily");
+const { syncCampaignSheet } = require("./service/campaign-sheet");
+const { runWeeklySheets } = require("./service/weekly-sheets");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
 
@@ -51,6 +53,14 @@ const SUMMARY_WHATSAPP = process.env.SUMMARY_WHATSAPP === "true";
 //   POST /?type=suvidha          → Suvidha-only daily rollup (no PDF, no WhatsApp)
 //   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
 //   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
+//   POST /?type=sheets-weekly    → the weekly bulk Google Sheet refresh: lead purchases +
+//                             vendors, B2C trips, B2C calls, B2B calls by route, driver
+//                             routes (cron: `weekly-sheets-trigger`, Mon 05:30 IST). No
+//                             rollup, no PDF, no WhatsApp — it only rewrites Drive sheets.
+//                             Kept OFF the daily path on purpose: it takes minutes and shares
+//                             nothing with the report, so neither can delay the other.
+//                             ?months=2026-07,2026-08 scopes the per-month exports;
+//                             ?only=leads,b2b_routes reruns a subset after a failure.
 //   POST /?test=true        → post-deploy smoke test: render the latest rolled-up day (NO
 //                             rollup), WhatsApp the business report ONLY to
 //                             WHATSAPP_TEST_RECIPIENTS (never the exec list), and exercise
@@ -160,6 +170,31 @@ functions.http("runDailyReport", async (req, res) => {
       await runSuvidhaMonthlyRollup(monthEnd);
       return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
     }
+
+    // Weekly bulk Google Sheet refresh — its own Cloud Scheduler job, nothing to do with the
+    // report. Every export inside is individually isolated, so a partial failure still returns
+    // 200 with the failed keys listed; only a total blow-up reaches the outer catch. A 200 with a
+    // non-empty `failed` is the thing to alert on, not the status code.
+    if (type === "sheets-weekly") {
+      const monthsArg = req.query.months || req.body?.months;
+      const onlyArg = req.query.only || req.body?.only;
+      const out = await runWeeklySheets({
+        months: monthsArg ? String(monthsArg).split(",") : null,
+        only: onlyArg ? String(onlyArg).split(",") : null,
+      });
+      return res.status(200).json({ ok: true, type, ...out });
+    }
+
+    // ⚠ FALL-THROUGH GUARD. Every branch above matches an exact `type`; without this, ANY
+    // unrecognised value — a typo, or a scheduler job pointing at a ?type= this revision does not
+    // yet know because it was created before the deploy — would drop into the daily path below and
+    // WhatsApp the full report to the exec list. Fail loudly instead.
+    if (type !== "daily")
+      return res.status(400).json({
+        ok: false,
+        type,
+        error: `unknown type "${type}" — expected one of: daily, weekly, monthly, suvidha, suvidha-weekly, suvidha-monthly, sheets-weekly`,
+      });
 
     // daily (default) — the merged report, delivered
     const reportDate = dateArg || yesterdayIST();
@@ -313,21 +348,43 @@ functions.http("runDailyReport", async (req, res) => {
       b2cSheet = { error: String(e.message || e) };
     }
 
-    // Finance daily refresh — rewrites the CURRENT month's 36 metric CSVs in Drive
+    // Finance daily refresh — rewrites the current month's 36 metric CSVs in Drive
     // (Finance/FY <year>/<Month>/) and the matching column of the "Cabswale Financials Monthly"
     // sheet, using data through YESTERDAY IST. Both outputs come from one query so they cannot
     // drift apart. It derives its own month from today's IST date rather than from `reportDate`,
     // because a dated backfill of an old report must not rewrite the current month's column.
-    // The seven hand-maintained sheet rows (Vendor Advanced, the five Rahul rows, Subscription
-    // Advance) are never written. Isolated so a Sheets/Drive failure never fails the report.
+    // For the first CARRY_DAYS days of a month it also closes out the PREVIOUS month: data is read
+    // through yesterday, so without that pass a month would keep whatever the last-of-month run
+    // wrote and never receive its final day. See the comment on monthsInScope(). A new month's
+    // sheet column, month folder and (each 1 April) FY folder are created by the same run, on the
+    // 1st, so starting a month never needs a human.
+    // The six hand-maintained sheet rows (Vendor Advanced Collection + the five Rahul rows) are
+    // never written. Isolated so a Sheets/Drive failure never fails the report — and note a
+    // per-month failure comes back in financeDaily.failed rather than throwing.
     let financeDaily = null;
     try {
       t = Date.now();
-      financeDaily = await refreshFinanceDaily();
+      financeDaily = await refreshFinanceDailyRolling();
       durations.financeDaily = Date.now() - t;
     } catch (e) {
       console.error("Finance daily refresh failed (non-fatal):", e.stack || e.message || e);
       financeDaily = { error: String(e.message || e) };
+    }
+
+    // Wallet-reactivation campaign sheet — refreshes driverName / membership_bought /
+    // app_active on every tab of the campaign spreadsheet. Each tab is measured from ITS OWN
+    // campaign date (cumulative, not per-day), so this is a pure overwrite of three owned
+    // columns and re-running it is free of side effects. Deliberately NOT tied to
+    // `reportDate`: a dated backfill of an old report must not rewind a live campaign's status.
+    // Isolated so a Sheets failure never fails the report.
+    let campaignSheet = null;
+    try {
+      t = Date.now();
+      campaignSheet = await syncCampaignSheet();
+      durations.campaignSheet = Date.now() - t;
+    } catch (e) {
+      console.error("Campaign sheet sync failed (non-fatal):", e.stack || e.message || e);
+      campaignSheet = { error: String(e.message || e) };
     }
 
     return res.status(200).json({
@@ -343,6 +400,7 @@ functions.http("runDailyReport", async (req, res) => {
       leadDrive,
       gcpSheet,
       b2cSheet,
+      campaignSheet,
       financeDaily,
     });
   } catch (e) {

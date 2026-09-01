@@ -40,7 +40,11 @@
     "sheet:b2c-calls": "node service/b2c-calls-sheet.js",
     "sheet:b2b-routes": "node service/b2b-routes-sheet.js",
     "sheet:driver-routes": "node service/driver-routes-sheet.js",
-    "deploy": "node deploy.js"
+    "sheet:campaign": "node service/campaign-sheet.js",
+    "sheet:leads": "node service/lead-purchase-sheet.js",
+    "sheet:weekly": "node service/weekly-sheets.js",
+    "deploy": "node deploy.js",
+    "finance:backfill": "node service/finance-sheet-backfill.js"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",

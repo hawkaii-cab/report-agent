@@ -20,9 +20,12 @@ npm run load:quotations -- <csv>         # REPLACE reporting.TripQuotations from
 npm run load:quotations -- --table testing1.qut_trip_stats   # ADD only missing tripIds, never overwrite
 npm run finance:fy -- 2025               # FY metric CSVs -> Drive Finance/FY folder + local summary
 FINANCE_FY_DRY=true npm run finance:fy -- 2025     # write locally, upload nothing
-npm run finance:daily                    # refresh current month: 36 Drive CSVs + the Financials sheet column
+npm run finance:daily                    # refresh current month (+ previous month on days 1-3): 36 Drive CSVs + the Financials sheet column
+                                         # a new month's sheet column / month folder / FY folder are created automatically
 FINANCE_DAILY_DRY=true npm run finance:daily        # print the plan, write nothing
 npm run finance:daily -- 2026-07         # a specific month
+npm run finance:backfill -- 2025         # fill FY 2025-26's 12 sheet columns from that FY folder's CSVs
+FINANCE_BACKFILL_DRY=true npm run finance:backfill -- 2025   # print the plan, write nothing
 npm run finance:split                    # split a FY folder's year files into April/May/... subfolders
 FINANCE_SPLIT_DRY=true npm run finance:split       # print the plan, write nothing
 npm run sheet:b2c-trips                  # row-level B2C trip export -> one Google Sheet per month in Drive
@@ -35,6 +38,14 @@ B2B_ROUTES_DRY=true npm run sheet:b2b-routes       # print coverage + top routes
 B2B_ROUTES_MIN_CALLS=5 npm run sheet:b2b-routes    # drop the long tail (>=5 calls covers 95% of calls)
 npm run sheet:driver-routes              # per-driver top-5 B2C routes + top-5 B2B notification cities -> Sheet
 DRIVER_ROUTES_DRY=true npm run sheet:driver-routes # print coverage + a sample, write nothing
+npm run sheet:campaign                   # wallet-reactivation campaign sheet: driverName + membership_bought + app_active
+CAMPAIGN_DRY=true npm run sheet:campaign           # print per-tab counts, write nothing
+CAMPAIGN_TABS="450-549(26 aug)" npm run sheet:campaign   # limit to named tabs
+npm run sheet:leads                      # lead panel -> "Lead Purchases" + "Lead Vendors" Sheets in Drive
+LEADS_DRY=true npm run sheet:leads                 # print counts + the reconciliation check, write nothing
+npm run sheet:weekly                     # refresh ALL five bulk exports (what the Monday cron runs)
+WEEKLY_SHEETS_DRY=true npm run sheet:weekly        # dry-run every child export
+WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly   # retry a subset after a failure
 ```
 
 Both entry points read the **`REPORT_DATE` env var, NOT argv** — passing the date as a positional argument to `node service/render.js` is silently ignored and you'll get a PDF for the default day. See `service/render.js:354` and `reports/run.js`.
@@ -92,7 +103,31 @@ The four worked examples in git history: `wallet_topup`, `premium_onboarded_dail
 
 **Two traps it already handles:** writes are `RAW`, so datetimes must become Sheets serial numbers and counts real numbers or they land as text that ignores its number format; and a spreadsheet caps at **10 million cells**, which is why the B2C trip export is split one file per month.
 
-These are manual, re-runnable bulk exports and are NOT part of the 04:00 IST job — unlike `service/b2c-sheet.js` / `service/gcp-sheet.js`, which append one aggregated row per day and never overwrite a filled cell.
+These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unlike `service/b2c-sheet.js` / `service/gcp-sheet.js`, which append one aggregated row per day and never overwrite a filled cell. They are refreshed on their **own weekly trigger** instead (below).
+
+## Weekly sheet refresh (`service/weekly-sheets.js`)
+
+`sheet:weekly` refreshes all five bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
+
+**Its own scheduler job, deliberately not folded into the 04:00 daily run.** It takes ~10 minutes, shares nothing with the report (no rollup, no PDF, no WhatsApp; it reads source tables, not `reporting.*`), so neither job can delay the other.
+
+**The two per-month exports refresh the CURRENT and PREVIOUS IST month only** — a March trip is settled and cannot change, while all of history is ~500k trip rows + ~390k call rows and would blow the 1500s timeout. The previous month is in scope because its last days are still collecting late-settling columns (a lead sold weeks after the trip). Crossing a month boundary auto-creates the new month's spreadsheet. Rebuild an older month by hand: `B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips`. The month pair comes from `istDateString()`, not UTC — between 18:30 and 24:00 UTC on the last of a month the two disagree.
+
+⚠ `WEEKLY_SHEETS_DRY` must be read **before** the child `require()`s, and is: each child export freezes its own `*_DRY` flag into a module-level const at load time, so setting them afterwards would be too late and a "dry" run would write to five live spreadsheets.
+
+⚠ Every export is isolated in its own try/catch, so the route returns **200 with a non-empty `failed` array** on a partial failure — alert on that array, not on the status code. `driver_routes` is the slow one (391k rows, ~200s of query alone, ~79 chunked Sheets writes); if it ever threatens the timeout, split it onto its own trigger rather than shrinking the other four.
+
+## Campaign sheet tracker (`service/campaign-sheet.js`)
+
+`sheet:campaign` writes conversion status back into the wallet-reactivation campaign sheet, and **does** run inside the 04:00 IST job (`function.js`, non-fatal, after the finance refresh). It owns exactly three columns per tab — `driverName`, `membership_bought`, `app_active` — locates them by header name, and leaves every other cell alone, so a re-run is a pure overwrite.
+
+**The conversion is a wallet DEBIT, not a recharge.** Drivers are contacted to spend an idle balance on a membership, so `msg = 'Membership purchase'` is the signal; tracking `'Wallet recharge'` reports a permanent zero (the 1,500-driver tab had **zero** recharges in the 14 days around its campaign).
+
+**Each tab is measured from its OWN campaign date**, cumulatively — a driver targeted 26 Aug who converts 29 Aug still counts. The date comes from the tab's `campaignDate` column, else it is parsed out of the tab title (`450-549(26 aug)` → 2026-08-26; the regex requires the day digits to sit immediately before the month word, so `(2nd 27 aug)` resolves to the 27th). **A tab whose date resolves to nothing is skipped**, never silently measured against today.
+
+⚠ `app_active` counts app screen events, `drivers.lastAccess`, `newFlowUsage`, and calls (`realTimeCall` both directions, `B2bCalls`, `B2cCalls`). It deliberately **excludes `production.driverLocation` pings and `DriverRoutesCurrent.lastUpdatedAt`** — a location ping is background GPS with no human involved (on one cohort it made 13 of 41 dormant drivers look active within 7 days when none had made a call in 30 days), and the route timestamp moves on sync, not only on a real edit.
+
+Tab layouts differ and are auto-detected: a headed `driverId` column, else an **unheaded** column of push-id-looking values (two tabs carry one in column B under a one-cell header row — free columns are therefore measured against the BODY, not `header.length`), else `phoneNo` resolved against `production.drivers.phoneNo` (which stores `+91…`, so the sheet's bare digits need the `+` prefix). A phone matching two driver accounts ORs their status rather than picking one.
 
 ## Render layout conventions
 

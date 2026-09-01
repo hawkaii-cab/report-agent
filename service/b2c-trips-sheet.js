@@ -87,7 +87,9 @@ const BANNER =
 
 // Every IST month that has at least one trip, plus its row count — one cheap scan that doubles as
 // the dry-run plan. Trips with no usable date at all are skipped: they cannot be filed to a month.
-async function monthPlan() {
+// `only` is the caller's month filter (service/weekly-sheets.js passes current + previous month);
+// with none given it falls back to B2C_TRIPS_MONTHS, and with neither, every month is exported.
+async function monthPlan(only = null) {
   const rows = await query(
     "SELECT FORMAT_DATE('%Y-%m', IFNULL(DATE(createdAtTimestamp, 'Asia/Kolkata'), createdAt)) AS month, " +
       "COUNT(*) AS trips " +
@@ -96,11 +98,13 @@ async function monthPlan() {
       "GROUP BY month ORDER BY month"
   );
   const plan = rows.map((r) => ({ month: r.month, trips: Number(scalar(r.trips)) }));
-  const only = (process.env.B2C_TRIPS_MONTHS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!only.length) return plan;
+  const want = (only || (process.env.B2C_TRIPS_MONTHS || "").split(","))
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  if (!want.length) return plan;
   const known = new Set(plan.map((p) => p.month));
-  for (const m of only) if (!known.has(m)) console.warn(`  ! ${m} has no trips — skipped`);
-  return plan.filter((p) => only.includes(p.month));
+  for (const m of want) if (!known.has(m)) console.warn(`  ! ${m} has no trips — skipped`);
+  return plan.filter((p) => want.includes(p.month));
 }
 
 const monthBounds = (month) => {
@@ -125,8 +129,8 @@ async function writeMonth(drive, sheets, month, expected) {
   return { month, rows: rows.length, url, created };
 }
 
-async function syncB2cTripsSheets() {
-  const plan = await monthPlan();
+async function syncB2cTripsSheets({ months = null } = {}) {
+  const plan = await monthPlan(months);
   const total = plan.reduce((s, p) => s + p.trips, 0);
   console.log(`B2C trip export -> folder ${FOLDER_ID}`);
   console.log(`${plan.length} month(s), ${total.toLocaleString("en-IN")} trips, ${COLUMNS.length} columns`);

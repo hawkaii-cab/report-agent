@@ -54,7 +54,9 @@ const BANNER =
 
 // Every trip-creation month that has at least one exported call, plus its row count — one cheap scan
 // that doubles as the dry-run plan.
-async function monthPlan() {
+// `only` is the caller's month filter (service/weekly-sheets.js passes current + previous month);
+// with none given it falls back to B2C_CALLS_MONTHS, and with neither, every month is exported.
+async function monthPlan(only = null) {
   const rows = await query(
     "WITH rtc AS (SELECT callId, ANY_VALUE(tripId) AS tripId FROM `bwi-cabswalle.production.realTimeCall` " +
       "WHERE tripId IS NOT NULL AND tripId != '' GROUP BY callId), " +
@@ -68,11 +70,13 @@ async function monthPlan() {
       "GROUP BY month ORDER BY month"
   );
   const plan = rows.map((r) => ({ month: r.month, calls: Number(scalar(r.calls)) }));
-  const only = (process.env.B2C_CALLS_MONTHS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!only.length) return plan;
+  const want = (only || (process.env.B2C_CALLS_MONTHS || "").split(","))
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  if (!want.length) return plan;
   const known = new Set(plan.map((p) => p.month));
-  for (const m of only) if (!known.has(m)) console.warn(`  ! ${m} has no calls — skipped`);
-  return plan.filter((p) => only.includes(p.month));
+  for (const m of want) if (!known.has(m)) console.warn(`  ! ${m} has no calls — skipped`);
+  return plan.filter((p) => want.includes(p.month));
 }
 
 const monthBounds = (month) => {
@@ -109,8 +113,8 @@ async function writeMonth(drive, sheets, month, expected) {
   return { month, rows: rows.length, truncated, url, created };
 }
 
-async function syncB2cCallsSheets() {
-  const plan = await monthPlan();
+async function syncB2cCallsSheets({ months = null } = {}) {
+  const plan = await monthPlan(months);
   const total = plan.reduce((s, p) => s + p.calls, 0);
   console.log(`B2C call export -> folder ${FOLDER_ID}`);
   console.log(`${plan.length} month(s), ${total.toLocaleString("en-IN")} calls, ${COLUMNS.length} columns`);
