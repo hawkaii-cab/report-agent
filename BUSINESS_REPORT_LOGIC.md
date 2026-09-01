@@ -1148,6 +1148,27 @@ Added **2026-08-13**. Not a separate block: these stages are appended to the **s
 
 **Cancelled, refunded and expired are ONE stage** — per the business they are the same outcome under three labels: the driver did not get the service and the money went back. The three sub-counts stay visible beneath it.
 
+> ⚠⚠ **The "money went back" half of that rule does NOT hold for the `cancelled` rows.** Verified
+> 2026-09-01 over August 2026 (§37): of the 2,346 finally-`cancelled` requests, **2 carry a
+> `paymentDetailsTransactionId`** and **2,338 reach their final state in under one second** (p50 and
+> p90 both 0s) — against 3,506 of 4,019 `refunded` rows with a payment transaction and a median 475s
+> to final. The cancelled rows are **shells: the request was written, the payment never completed,
+> the row closed instantly.** Nothing was taken, so nothing was refunded. That is also the real reason
+> their whole cancellation block is empty — no reason, no agent, no timestamp — which had been read as
+> missing instrumentation.
+>
+> Consequence for rank 21: it currently reads **6,365 for August when the true "money returned" count
+> is 4,019**. The other 2,346 are a *checkout-abandonment* problem, not a refund problem, and 629 of
+> them were re-raised for the same vehicle within 24h and **completed**, so they are not even lost
+> business. Splitting rank 21 into "refunded (money returned)" and "abandoned before payment" is a
+> business-definition change and has NOT been made — raise it before changing the funnel.
+>
+> ⚠ `cancelled` is ALSO a transient state: in `borderTaxRequestsRaw`, **3,747 of the 4,019**
+> finally-refunded requests passed *through* `cancelled` on the way to `refunded`. The funnel dedups
+> to the final state, so those are counted once as refunded and are not in the cancelled 2,346 — the
+> two buckets share **zero** docIds. `expired` is transient too: 273 August requests show it in the
+> log and **none** ends there, which is why rank 24 reads 0.
+
 ⚠ **Border tax is DELIBERATELY NOT EXHAUSTIVE.** `paymentInitiated` and `other` were dropped at the business's request, so its outcome stages do **not** add back to Request created. The residual was **1 request** in August 2026 (a lone `paymentInitiated` row) — if that status starts firing again for border tax, the gap grows silently. State tax keeps both stages and still reconciles exactly (1,206 = 1,206).
 
 **Stage lists are per-service** (`STAGE_ORDERS` in `reports/request-lifecycle.js`, selected by the `order` argument to `buildLifecycle`). The two tax services do not share a status vocabulary, so one shared list would either hide a service's biggest bucket or fill the other's funnel with permanent zeroes.
@@ -2532,6 +2553,270 @@ because its rows carry full transcripts.
 
 ---
 
+## 36. Route origin list (`reports/sql/analysis/driver_route_origins.sql`)
+
+**"From where do drivers post routes?"** — one row per pickup city, ranked by how many distinct
+drivers post from it. Built as the seed list for the app's route pickup picker / "find routes near
+me" list, so it is a place list first and a report second.
+
+```
+node reports/sql/analysis/export-csv.js driver_route_origins   ->  out/driver_route_origins.csv
+```
+
+Ad-hoc analysis: a plain `SELECT`, **never** a `CREATE OR REPLACE VIEW`. `applyViews()` in
+`reports/run.js` skips the `analysis/` folder, and this export is on no schedule — re-run it by hand.
+
+### Source — and why it is the raw event log
+
+`production.driverRoutes` (875,726 rows over 429,619 `routeId`s; `operationType`
+create/created/update/delete). The two derived tables are both wrong for this question:
+
+| Table | Why not |
+|---|---|
+| `businessDataset.DriverRoutes` | stores the route as one `"From_To"` **string** per slot — no state column, no timestamp, so it cannot answer "which state is this origin in" or "how fresh is it". |
+| `businessDataset.DriverRoutesCurrent` | **never processes deletes** — 177,129 of its 406,646 `routeId`s are routes production has already removed, which would inflate every origin's driver count. |
+
+This is the same trap §30 documents from the other direction: §30 needs the *sorted per-driver*
+form and so must **not** read production; this export needs *state + timestamps* and so must.
+
+### Live-route definition
+
+1. Drop any `routeId` that has **ANY** `operationType='delete'` row — a delete is terminal, the id is
+   never re-created. `lastUpdatedAt` is a **DATE**, so same-day rows tie; excluding on "has a delete
+   row" rather than "latest op is delete" makes that tie irrelevant.
+2. Keep the newest surviving row per `routeId` (`lastUpdatedAt DESC, createdAt DESC`).
+3. Keep `active = true` and a non-empty `pickupCity`.
+
+**230,541 live routes / 80,107 drivers / 7,720 distinct origins** as of 2026-09-01.
+
+### Columns
+
+| Column | Source / formula |
+|---|---|
+| `rank` | position by `drivers DESC, routes DESC, city_key` |
+| `display_city` | `APPROX_TOP_COUNT(TRIM(pickupCity), 1)` — the spelling most rows actually use |
+| `pickup_state` | `APPROX_TOP_COUNT(TRIM(pickupState), 1)` — the **majority co-occurring** state, not a lookup |
+| `drivers` / `routes` | `COUNT(DISTINCT driverId)` / `COUNT(*)` over live routes |
+| `destinations` | `COUNT(DISTINCT dropCity)` reachable from this origin |
+| `drivers_active_90d` | distinct drivers whose route here was touched in the last 90 IST days |
+| `routes_updated_30d` | live routes with `lastUpdatedAt` in the last 30 IST days |
+| `cumulative_pct_of_drivers` | running `SUM(drivers)` ÷ total, so a list cutoff can be read off the file |
+| `top_destinations` | top 5 drop cities as `City (routes)`, grouped **lowercased** like the origin side |
+| `first_route_created` / `last_route_updated` | `MIN(createdAt)` / `MAX(lastUpdatedAt)` |
+
+⚠ `cumulative_pct_of_drivers` divides by the **sum of per-origin driver counts**, not by distinct
+drivers overall — a driver posting from two cities is counted in both. It is a list-coverage
+measure, not a share of the driver base.
+
+### Coverage — where to cut the list
+
+| Top N origins | % of posting drivers covered | last entry |
+|---|---|---|
+| 10 | 39.1% | Agra (2,369 drivers) |
+| 25 | 53.0% | New Delhi (1,117) |
+| 50 | 64.5% | Ayodhya (595) |
+| 100 | 74.2% | Roorkee (191) |
+| 200 | 82.0% | Bombay (81) |
+| 500 | 90.0% | Vasai Virar (21) |
+| 1,000 | 93.5% | Hingoli (7) |
+
+The tail is long and mostly noise: **4,920 of 7,720 origins have exactly one driver**, and only
+**3,035** have any driver active in the last 90 days.
+
+### ⚠ City text is raw user input and is NOT canonicalised
+
+Rows group case-insensitively on the trimmed city, and nothing more:
+
+- `Gurgaon` (rank 7, 3,886 drivers) and `Gurugram` (rank 9, 2,662) stay **separate entries**; so do
+  `Delhi` (rank 1) and `New Delhi` (rank 25), `Mumbai` and `Bombay` (rank 200).
+- Some values are Devanagari — `दिल्ली` (81 routes), `पुणे`, `मुंबई`.
+- Some are localities, not cities — `Noida Sector 62`, `Sector 62`, `Noida 62` — and a few are not
+  places at all.
+- `pickup_state` disagrees with itself across rows: the same city name is filed under several states
+  by different drivers (`Chandigarh` appears under both *Chandigarh* and *Rajasthan*), and 85
+  distinct state strings exist including `''`, `India`, `Ghaziabad` and `Dawa Dost`.
+
+Merge aliases downstream if the app needs exactly one entry per place — the export deliberately does
+not guess.
+
+---
+
+## 37. Border tax failed-request drill-down (`reports/sql/analysis/border_tax_failed_requests.sql`)
+
+**Row-level backing for §23c-ii ranks 21–24.** Every **border tax** request *created in the window*
+whose outcome is `cancelled` / `refunded` / `expired`, one row each, with the reason, the process
+type, the agents involved, all four amount columns and every timestamp. Border tax only — no other
+Suvidha service is in scope.
+
+```
+node reports/sql/analysis/export-csv.js border_tax_failed_requests
+    ->  out/border_tax_failed_requests.csv
+```
+
+Ad-hoc analysis: a plain `SELECT`, never a `CREATE OR REPLACE VIEW`; `applyViews()` skips `analysis/`.
+On no schedule — re-run by hand. **The window is the `params` CTE at the top** (`start_day` /
+`end_day`, IST) — the only two lines to edit; set both to the same date for a single day. It ships set
+to **2026-08-01 .. 2026-08-31**.
+
+### Definitions — identical to §23c-ii so the two always tie
+
+| | |
+|---|---|
+| Source | `production.borderTaxRequests` — the **only** place the failure side exists. `businessDataset.SuvidhaBorderTax` holds only completed requests and has no status column; `borderTaxRequestsRaw` is an append-only change log at ~3 rows per request. |
+| Dedup | `ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) = 1` |
+| Status | `LOWER(TRIM(status)) IN ('cancelled','refunded','expired')` — one outcome under three labels, per the business |
+| Day | `DATE(createdAt, 'Asia/Kolkata')` — the **creation** day, as in the funnel |
+| Driver | `partnerDetailsId` → `production.drivers` (same driver column `reports/request-lifecycle.js` uses) |
+
+⚠ Bucketing by **creation** day cuts both ways: a request created 31 Aug and cancelled 1 Sep **is**
+in the August file; one created 31 Jul and cancelled 1 Aug is **not**. Same immaturity §23c-ii flags
+for its prev-day column.
+
+### Columns (42)
+
+| Group | Columns |
+|---|---|
+| identity | `request_id` (`docId`), `status`, **`outcome_class`**, **`money_moved`**, **`seconds_to_final_state`** |
+| process | `process_type`, `ai_agent_assisted`, `process_mode`, `external_request` |
+| people | `picked_by_agent`(+`_id`), `picked_up_at_ist`, `cancelled_by`(+`_id`), `team_lead_id` |
+| reason | `reason_group`, `reason_raw`, `reason_ai` |
+| vehicle / tax | `vehicle_no`, `vehicle_type`, `seat_capacity`, `state`, `duration`, `duration_unit` |
+| money | `service_charge_incl_gst_txn`, `gst_within_service_charge`, `base_amount`, `total_amount`, `payment_split_service_charge`, `payment_split_tax`, `payment_source`, `transaction_id`, `agent_payment_completed` |
+| driver | `driver_name`, `driver_phone`, `driver_id`, `driver_city` |
+| time | `created_at_ist`, `completed_at_ist`, `updated_at_ist`, `cancelled_refunded_at_ist`, `minutes_to_cancel` |
+
+**`duration` is a COUNT and `duration_unit` (`label`) is its UNIT** — `3` + `weekly` is three weeks.
+Reporting duration without the unit silently compares a 1-day permit against a 1-year one. August's
+failed set: 5,633 daily · 374 weekly · 265 monthly · 92 quarterly · 1 yearly.
+
+**`driver_phone`** prefers the request's own `partnerDetailsPhoneNo` over the joined `drivers.phoneNo`
+— it is present on **6,365/6,365** August rows, while `drivers.name` is blank on 924.
+
+**`cancelled_refunded_at_ist` is both the cancel date and the refund date.** A cancelled request is
+refunded automatically (§23c-ii), and there is no separate `refundedAt` column anywhere in the table.
+
+### Auto vs manual is TWO dimensions, not one
+
+| Column | Meaning |
+|---|---|
+| `process_type` | `auto` = machine-processed end to end; `manual` = an agent ran it. NULL counts as manual, matching SUVIDHA_LOGIC.md's Manual/Auto split. |
+| `ai_agent_assisted` | `assignedPartnerWithAiAgent` — whether the assigned agent worked it **with** the AI agent. |
+| `process_mode` | the two collapsed into one label for grouping: `auto (AI processed)` / `manual + AI agent` / `manual`. |
+
+⚠ **They are not the same flag.** August's failed set has **502 rows that are `manual` AND
+AI-assisted** — a real middle category. Reducing this to a single "AI or manual" column erases it.
+
+### `reason_group` — the free-text reason, collapsed
+
+The reason is typed by a different agent each time, so the raw strings are many spellings of a few
+causes (`server error` / `Server issue` / `SERVER ISSUE` / `serve error` / `sever error`).
+`reason_group` regex-collapses them into: *government/server down · pending at bank side · tax already
+paid · road tax / document expired · receipt not generated · vehicle data not found · amount mismatch ·
+asked to retry later · not recorded · other*. `other` is the exact complement, so an unseen cause stays
+visible rather than being folded into a wrong bucket. **`sever` is deliberately in the server
+pattern** — agents type it that way, and without it those rows land in `other`.
+
+### ⚠ The reason lives on the `refunded` rows, not the `cancelled` ones
+
+August: **2,515 of 4,019** `refunded` rows carry a cancel reason; **0 of 2,346** `cancelled` rows do —
+no reason, no AI reason, no cancelling agent. `cancelled_by` and `reason_raw` have identical fill
+counts (2,515) for that reason. A `reason_group` of **`not recorded`** is the data's silence, not a gap
+in this query — and, per the `outcome_class` section above, on a cancelled row it is **correct**: no
+payment was taken, so no agent ever handled or reversed one. Read `reason_group` against the refunded
+rows only; across all 6,365 it looks like 60% missing data when it is really 2,346 requests that never
+reached an agent. `agentNotesCorrected` / `agentNotesOriginal` are empty throughout and are not selected.
+
+### ⚠ There is no "Real Base Amount" in the warehouse
+
+The ops panel shows both a *Base Amount* and a *Real Base Amount*; BigQuery has only one base figure,
+so the export emits one. Verified three ways:
+
+1. `production.borderTaxRequests` carries exactly four amount columns, and they are internally exact —
+   `amountTotalAmount = amountBaseAmount + amountServiceCharge` on **all 13,963** August rows.
+   `amountGst` is the GST **inside** the service charge, not an addition to it (hence the column name
+   `service_charge_incl_gst_txn`).
+2. The amounts never move: across every raw event of all 13,963 requests, base / service charge / total
+   each have exactly **one distinct value**, so "real" cannot mean a corrected figure either.
+3. `businessDataset.SuvidhaBorderTax.SuvidhaTax` equals `amountBaseAmount` on **all 7,592** matched
+   completed rows, so that table holds no alternative base.
+
+If the panel computes a real base, it does so outside BigQuery — the formula has to come from the app
+before it can be added here.
+
+⚠ **`base_amount = 0` on exactly the 2,349 August rows whose `processType = 'auto'`** (the same rows
+that have an empty `paymentSplitTax`). Auto requests carry no government-tax component; do not read
+their zero as missing data when averaging.
+
+### ⚠ `cancelled` is not a refund — group by `outcome_class`, never by `status`
+
+The export carries **`outcome_class`**, **`money_moved`** and **`seconds_to_final_state`** because the
+business rule in §23c-ii ("cancelled and refunded are one outcome, the money went back") is only true
+of the refunded half. Verified over August 2026:
+
+| | `refunded` 4,019 | `cancelled` 2,346 |
+|---|---|---|
+| has a `paymentDetailsTransactionId` | 3,506 (87%) | **2 (0.09%)** |
+| reaches final state in < 1 second | 406 | **2,338 (99.7%)** |
+| median seconds creation → final | 475 | **0** |
+| has a cancel timestamp / reason / agent | 3,281 / 2,514 / 2,607 | **8 / 1 / 1** |
+
+The cancelled rows never took a payment — the request record was written, the payment never completed,
+the row closed instantly. **Nothing was refunded**, and the empty cancellation block is correct rather
+than missing instrumentation. For comparison, `completed` carries a payment transaction on 7,441 of
+7,591 rows with a median 1,028s to final.
+
+| `outcome_class` | Requests | Amount | Drivers |
+|---|---|---|---|
+| refund (money moved, then returned) | 4,019 | ₹8,41,177 | 2,196 |
+| abandoned before payment (no money moved) | 2,344 | ₹7,38,935 | 1,831 |
+| cancelled after payment | 2 | ₹129 | 2 |
+
+⚠ The amount on an abandoned row is what the request *would* have cost, not money that moved. Summing
+`total_amount` across all 6,365 rows produces ₹15,80,241 of "refunds", of which **₹7,38,935 never
+existed**.
+
+**Same-request double counting was ruled out.** The two buckets share **zero** `request_id`s (the dedup
+guarantees one row per `docId`). They do overlap in people: 596 drivers appear in both, and 778
+cancelled requests have a same-driver-same-vehicle refunded twin (491 within an hour) — those are
+**retries**, not duplicate records. Of the 2,346 cancelled, 629 were re-raised for the same vehicle
+within 24h and completed, 303 were re-raised and refunded, and 1,396 had no further attempt.
+
+### August 2026 result
+
+13,963 border tax requests created; **6,365 ended cancelled/refunded/expired** (4,019 refunded, 2,346
+cancelled, **0 expired**) across **3,433 drivers**, **₹15,80,241** total — ₹14,08,668 government base
+and ₹1,71,573 service charge (₹22,742 of it GST). Per the table above, only the **4,019 / ₹8,41,177**
+refunded share is money that actually moved.
+
+| `process_mode` | refunded | cancelled | total |
+|---|---|---|---|
+| manual | 2,571 | 1,588 | 4,159 |
+| auto (AI processed) | 947 | 757 | 1,704 |
+| manual + AI agent | 501 | 1 | 502 |
+
+| `reason_group` | Requests |
+|---|---|
+| not recorded | 3,850 |
+| government/server down | 1,411 |
+| other | 395 |
+| road tax / document expired | 281 |
+| pending at bank side | 247 |
+| tax already paid | 142 |
+| amount mismatch | 32 |
+| vehicle data not found | 6 |
+| asked to retry later | 1 |
+
+Of the 2,515 reasons that *were* recorded, **56% are the government/state portal being down**.
+Cancellation is fast where it is timestamped — median **8 minutes** from creation, p90 52 minutes
+(3,289 rows have the timestamp). Top failing states: Haryana 2,144 · Uttar Pradesh 1,495 · Rajasthan
+924. Nine agents account for every recorded cancellation, led by AshishCE (690), KajalCE (528) and
+ChintuCE (526).
+
+⚠ `transaction_id` is **empty on all 6,365 rows** — it is only written on a settled payment. Use
+`request_id` as the join key.
+
+---
+
 ## Appendix — Known quirks to remember
 
 1. **Monthly-averaged expenses** (§12–14): daily expense and profit numbers for a month change retroactively as expense rows land.
@@ -2542,3 +2827,4 @@ because its rows carry full transcripts.
 6. **`driver_assigned` mismatch** (§21): prev-day includes `driverAssigningManually`, week/month don't.
 7. **Test-driver exclusion** only on Wallet-based numbers; `isTest` filter missing on guaranteed booking routes.
 8. **Driver LTV excludes guaranteed-trips revenue** while Total Revenue includes it.
+9. **Border tax `cancelled` ≠ refunded** (§23c-ii, §37): the `cancelled` bucket never took a payment (2 of 2,346 August rows carry a payment transaction; 2,338 close in under a second), so the funnel's combined cancelled+refunded+expired stage overstates money returned — 4,019 real refunds vs 6,365 shown for August. `cancelled` and `expired` are also transient states that most refunded requests pass through.
