@@ -27,6 +27,21 @@ async function build(reportDate) {
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
+  // Lead-panel spend funded from the wallet — reports/sql/v_lead_model_daily.sql
+  // (`lead_wallet_spend`, filtered to paymentDetails_source='wallet'). Read from the lead
+  // view rather than from Wallet because a lead debit is indistinguishable inside Wallet:
+  // category='others' with a NULL subcategory, and no join key back to LeadPayments. So this
+  // is a NAMED SUB-PART OF `others_consumption`, not a fourth sibling of booking/suvidha —
+  // `others` also carries non-lead spend and stays the larger number.
+  const leadWalletRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, lead_wallet_spend ' +
+    'FROM `bwi-cabswalle.reporting.v_lead_model_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
+  );
+  const leadWalletFor = (ds) =>
+    Number((leadWalletRows.find((r) => r.istDate === ds) || {}).lead_wallet_spend || 0);
+
   const holdRows = await query(
     'SELECT CAST(DATE(createdAt, \'Asia/Kolkata\') AS STRING) AS istDate, ' +
     '  SUM(CASE ' +
@@ -69,6 +84,15 @@ async function build(reportDate) {
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null };
   });
 
+  // Lead-panel wallet spend — a sub-part of `others_consumption` above (see leadWalletRows).
+  {
+    const value = leadWalletFor(reportDate);
+    const priorValue = leadWalletFor(prior);
+    metrics.push({ reportName: REPORT_NAME, section: 'breakdown',
+      metricKey: 'lead_wallet_consumption', metricLabel: 'Lead Panel (part of Other)',
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null });
+  }
+
   // Suvidha wallet spend by subcategory — net amount per IST day from v_suvidha_wallet_daily.
   const suvWalletFor = (ds, sub) => suvWalletRows
     .filter((r) => r.istDate === ds && r.subcategory === sub)
@@ -95,6 +119,7 @@ async function build(reportDate) {
     for (const d of SUV_WALLET_DEFS) {
       series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: suvWalletFor(ds, d.sub) });
     }
+    series.push({ reportName: REPORT_NAME, seriesKey: 'lead_wallet_consumption', pointDate: ds, value: leadWalletFor(ds) });
   }
   return { metrics, series };
 }

@@ -7,6 +7,7 @@
 // Stored under reportName 'month_progress'; render lays it out on the closing page.
 const { query } = require('./lib');
 const { DIRECT_SELECT, collectionSplit } = require('./suvidha');
+const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('./lead-model');
 
 const REPORT_NAME = 'month_progress';
 
@@ -34,6 +35,7 @@ const LABELS = {
   suvidha_state_tax_check_wallet: 'State Tax Check Wallet',
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   guaranteed_hold_amount: 'Hold Amount (Guaranteed Trips)',
+  lead_wallet_consumption: 'Lead Panel Wallet Spend',
   suvidha_tax: 'Suvidha Govt Amount Paid',
   suvidha_govt_amount_collection: 'Suvidha Govt Amount Collection',
   suvidha_revenue_collection: 'Suvidha Revenue Collection',
@@ -51,13 +53,19 @@ const LABELS = {
   suvidha_challan_payment_requests: 'Challan Payment Requests',
   suvidha_state_tax_payment_requests: 'State Tax Payment Requests',
   unique_suvidha_drivers: 'Unique Suvidha Drivers',
+  leads_sold_total: 'Leads Sold (paid)',
+  lead_revenue: 'Lead Sales Revenue',
+  lead_deposit_collected: 'Deposit Collected',
+  lead_deposit_float: 'Deposit Float Held',
+  lead_active_depositors: 'Active Depositors',
 };
 
 // Count-type keys render as plain integers; everything else is money (₹).
 const COUNT_KEYS = new Set([
   'suvidha_total_requests', 'suvidha_taxes_requests', 'suvidha_challan_check_requests',
   'suvidha_state_tax_check_requests', 'suvidha_challan_payment_requests',
-  'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers',
+  'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers', 'lead_active_depositors',
+  'leads_sold_total',
 ]);
 
 async function build(reportDate) {
@@ -200,6 +208,30 @@ async function build(reportDate) {
     'FROM `bwi-cabswalle.reporting.v_suvidha_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     p);
 
+  // Lead model (MTD) — the two flows sum over the month; the float and the depositor count
+  // are LIVE levels (a deposit held is not a monthly total), so they read current state and
+  // render.js labels their cards "current level" instead of "month-to-date".
+  const [led] = await query(
+    'SELECT IFNULL(SUM(lead_revenue), 0) AS lead_revenue, ' +
+    // Leads actually PAID for in the window, bucketed on the payment day — a lead listed on
+    // the 5th and bought today counts today, not on the 5th. See reports/lead-model.js.
+    'IFNULL(SUM(lead_purchases), 0) AS leads_sold_total, ' +
+    `IFNULL(SUM(lead_new_deposits), 0) * ${DEPOSIT_AMOUNT} AS lead_deposit_collected, ` +
+    // Wallet-funded lead spend — a THIRD flow that sums over the window, alongside
+    // lead_revenue and the deposit flow. Source-filtered in the view; see
+    // reports/sql/v_lead_model_daily.sql and reports/consumption.js.
+    'IFNULL(SUM(lead_wallet_spend), 0) AS lead_wallet_consumption ' +
+    'FROM `bwi-cabswalle.reporting.v_lead_model_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    p);
+  // As of the report date, not live — a month-to-date page for the 12th must not count a
+  // depositor who paid on the 13th. See reports/lead-model.js.
+  const [dep] = await query(ACTIVE_DEPOSITORS_ASOF, { asOf: reportDate });
+  const leadV = {
+    ...led,
+    lead_active_depositors: Number(dep.active_depositors || 0),
+    lead_deposit_float: Number(dep.active_depositors || 0) * DEPOSIT_AMOUNT,
+  };
+
   // Collection split (MTD) — Total Collection broken into govt-tax and service-charge portions.
   const split = await collectionSplit(monthStart, reportDate);
   const splitV = {
@@ -207,7 +239,7 @@ async function build(reportDate) {
     suvidha_revenue_collection: split.revenue,
   };
 
-  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV };
+  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, ...leadV };
   // Total = the five streams, summed here rather than in SQL so the vendor term comes from
   // its own query and cannot be lost to a missing subscription row (see `ven` above).
   v.total_revenue = Number(rev.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)

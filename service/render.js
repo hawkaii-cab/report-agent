@@ -18,13 +18,17 @@ const {
   miniTrendChart,
   waterfallChart,
   pctBarChart,
+  stackedBarChart,
+  recoveryFlowChart,
   fmtShort,
 } = require("./charts");
 const {
   FOLDER_URL: SUVIDHA_DRIVE_URL,
   PRODUCT_FOLDER_URL: PRODUCT_DRIVE_URL,
+  LEAD_FOLDER_URL: LEAD_DRIVE_URL,
   getLatestReportUrl,
   getLatestProductReportUrl,
+  getLatestLeadReportUrl,
 } = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
@@ -110,6 +114,9 @@ const STOCK_KEYS = new Set([
   "premium_users", "premium_users_daily", "active_membership",
   "active_users_daily", "active_users_7d", "active_users_30d",
   "driver_wallet_balance",
+  // Lead panel: money currently HELD as advance deposits, and the drivers holding it.
+  // Deposit Collected (`lead_deposit_collected`) is the matching flow and is NOT here.
+  "lead_deposit_float", "lead_active_depositors",
 ]);
 
 // --- cover palette ---
@@ -153,9 +160,23 @@ const DEFAULT_CFG = {
   // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
   excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel"],
-  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
+  // KPI groups dropped from this report's KEY METRICS / month-to-date / year-to-date pages.
+  // Same rule as excludeSectionNames: only consulted when `kpiGroups` is null, so a report
+  // that whitelists its groups (the Product and Lead reports) is unaffected. The Leads group
+  // is excluded here because the business report carries Lead Sales Revenue inside the
+  // Revenue group instead of as a block of its own.
+  excludeKpiGroups: ["Leads"],
+  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product / Lead).
   // The detail reports themselves turn this off so they don't link to each other.
   includeDetailHandoff: true,
+  // Render the lead model as its full five-block section. Only the Lead Model Report does;
+  // everywhere else the one-page summary stands in and links out to it (2026-08-11 split).
+  leadModelFull: false,
+  // Stack the prev-day / month-to-date / year-to-date KPI horizons as labelled bands on ONE
+  // page instead of giving each a page of its own. Only worth turning on for a report with
+  // one or two KPI groups — the business report fits several groups on each horizon page, so
+  // it keeps the per-page layout.
+  compactKpiPages: false,
   // Daily-chart heights (pt). The merged report shrinks these to make room for the
   // weekly/monthly mini-charts beneath each section.
   chartHeights: { single: 280, multi: 240, stacked: 280 },
@@ -167,6 +188,19 @@ let CFG = { ...DEFAULT_CFG };
 // otherwise a single-series chart of `series` in the section colour — `chartType`
 // 'area' for revenue trends, 'bar' for daily counts.
 const SECTIONS = [
+  // FIRST section, immediately after the KEY METRICS pages — the wallet liability is the
+  // number the report opens on. One headline card (the balance) + the FIFO Money Aging
+  // table, and NO trend chart: `noChart` skips the whole chart stage for this section. The
+  // aging rows are drawn by their own table, not by the generic breakdown table, so the
+  // `dwb_aging_*` keys are filtered out of `breakdown` in reportSection().
+  {
+    name: "driver_wallet_balance",
+    title: "Driver Wallet Analytics",
+    series: "driver_wallet_balance",
+    color: "#4f46e5",
+    chartType: "area-basic",
+    noChart: true,
+  },
   {
     name: "value_drivers",
     title: "Drivers Benefited",
@@ -184,7 +218,7 @@ const SECTIONS = [
     series: "total_collection",
     color: "#2563eb",
     chartType: "area-basic",
-    seriesLabel: "Total Collection (subscription + wallet + suvidha)",
+    seriesLabel: "Total Collection (subscription + wallet + suvidha + lead deposits)",
   },
   {
     name: "revenue",
@@ -218,13 +252,6 @@ const SECTIONS = [
       { series: "booking_consumption", title: "Booking" },
       { series: "suvidha_consumption", title: "Suvidha" },
     ],
-  },
-  {
-    name: "driver_wallet_balance",
-    title: "Driver Wallet Balance",
-    series: "driver_wallet_balance",
-    color: "#4f46e5",
-    chartType: "area-basic",
   },
   {
     name: "driver_ltv",
@@ -347,6 +374,20 @@ const SECTIONS = [
       { series: "lead_cost", title: "Lead Cost (Google Ads ÷ Trips Created)" },
       { series: "trip_cost", title: "Trip Cost (Google Ads ÷ Trips Confirmed)" },
     ],
+  },
+  // Payment-day view of lead sales — see overallLeadsSection(). Its data lives under
+  // reportName 'lead_model'; only the presentation is separate. Deliberately placed BEFORE
+  // the funnel section: it is the headline sales number, so it lands on page 4 of the Lead
+  // Model Report (straight after KEY METRICS) rather than behind the funnel detail.
+  {
+    name: "overall_leads",
+    title: "Overall Leads Sold",
+    color: "#0f766e",
+  },
+  {
+    name: "lead_model",
+    title: "Lead Model Analytics",
+    color: "#0f766e",
   },
   {
     name: "routes",
@@ -985,7 +1026,11 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
   const headline = rows.filter((m) => m.section === "headline");
-  const breakdown = rows.filter((m) => m.section === "breakdown");
+  // dwb_aging_* are breakdown rows only so they reach the renderer; they are drawn by the
+  // Money Aging table below, which needs three columns per row, and would be meaningless in
+  // the generic two/four-column breakdown table (their priorValue is a driver COUNT, not a
+  // prior-day value). Keep them out of it.
+  const breakdown = rows.filter((m) => m.section === "breakdown" && !m.metricKey.startsWith("dwb_aging_"));
 
   if (sec.name === "suvidha") {
     const headOrder = ["suvidha_total_collection", "suvidha_total_revenue", "suvidha_taxes_revenue", "suvidha_challan_revenue"];
@@ -1071,7 +1116,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "overall_leads" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -1092,7 +1137,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   // ones to reclaim a page-worth of height. Keep suvidha's full headline (it's the only
   // place the "including GST" gross + total collection appear) and keep headline-only
   // metrics like active_users_daily that have no chart block.
-  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha")
+  // `noChart` sections are exempt from that drop: with no chart block there is nothing to
+  // duplicate, and filtering would delete the number from the report entirely (which is what
+  // happened to Driver Wallet Balance the moment its chart was removed).
+  const headlineToShow = (CFG.mergedHorizons && sec.name !== "suvidha" && !sec.noChart)
     ? headline.filter((m) => !chartedKeys.includes(m.metricKey))
     : headline;
   if (headlineToShow.length) {
@@ -1322,7 +1370,101 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     }
   }
 
+  // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
+  // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
+  // dynamic index lists it as an indented sub-row under this section.
+  // Defined at section scope (not inside the mergedHorizons branch) because the Money Aging
+  // table below needs it too, and that table renders in every report layout.
+  const blockHeader = (label, desc) => {
+    const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+    SUB_INDEX.push({ section: sec.name, label, id });
+    return {
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+        {
+          width: "*", margin: [9, 0, 0, 0], stack: [
+            // The anchor id lives on the leaf TEXT node — pdfmake only records layout
+            // positions (which pageReference needs) for laid-out leaves, not wrappers.
+            { id, text: label, fontSize: 12.5, bold: true, color: INK },
+            { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+          ]
+        },
+      ],
+      margin: [0, 5, 0, 3],
+    };
+  };
+
+  // ─── Money Aging (Driver Wallet Analytics only) ───
+  // How old is the money sitting in driver wallets, FIFO-aged. Needs three columns per row
+  // (drivers / liability / % of total) which the generic breakdown table cannot carry, so it
+  // gets its own. Rows are the dwb_aging_* metrics, ordered by their slab number.
+  //   value = liability · priorValue = driver count · insightText = pct_of_total
+  // See reports/driver-wallet-balance.js for why those three ride on one metric row.
+  {
+    const aging = rows
+      .filter((m) => m.metricKey.startsWith("dwb_aging_"))
+      .sort((a, b) => Number(a.metricKey.slice(10)) - Number(b.metricKey.slice(10)));
+    if (aging.length) {
+      const totalLiability = aging.reduce((s, m) => s + (Number(m.value) || 0), 0);
+      const th = (t, al) => ({
+        text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3,
+        alignment: al, border: [false, false, false, true],
+      });
+      const td = (t, al, bold) => ({ text: t, fontSize: 10, bold: !!bold, color: INK, alignment: al });
+      block.push({
+        stack: [
+          blockHeader("Money Aging", "How long the wallet balance has been sitting, FIFO by credit date"),
+          {
+            table: {
+              headerRows: 1,
+              widths: ["*", "auto", "auto", "auto"],
+              body: [
+                [th("AGE OF MONEY", "left"), th("DRIVERS", "right"), th("LIABILITY", "right"), th("% OF TOTAL", "right")],
+                ...aging.map((m) => [
+                  td(m.metricLabel, "left"),
+                  td(num(m.priorValue), "right"),
+                  td(fmtValue(m.value, "inr"), "right", true),
+                  td((Number(m.insightText) || 0).toFixed(2) + "%", "right"),
+                ]),
+                [
+                  td("TOTAL", "left", true),
+                  td("—", "right"),
+                  td(fmtValue(totalLiability, "inr"), "right", true),
+                  td("100.00%", "right", true),
+                ],
+              ],
+            },
+            layout: {
+              // rule under the header AND above the total row
+              hLineWidth: (i, node) => (i === 1 || i === node.table.body.length - 1 ? 1.2 : 0),
+              vLineWidth: () => 0,
+              hLineColor: () => sec.color,
+              paddingLeft: (i) => (i === 0 ? 0 : 16),
+              paddingRight: () => 0,
+              paddingTop: () => 5,
+              paddingBottom: () => 5,
+            },
+            margin: [12, 0, 0, 4],
+          },
+          // Since the 2026-08-18 redefinition the TOTAL row ties to the card above it, so the
+          // old "these two do not match" note is gone. The driver-column caveat is still
+          // load-bearing — that column genuinely does not add up.
+          {
+            text: "Total ties to the Driver Wallet Balance above. Live as of render, not the report date. "
+              + "Drivers do not sum — one driver's balance can survive as several FIFO layers and is counted "
+              + "in every slab it has money in; the liability column does sum.",
+            fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
+          },
+        ],
+        unbreakable: true,
+      });
+    }
+  }
+
   // ─── Charts ───
+  // `noChart` sections stop here — they are a card (+ table) and nothing else.
+  if (sec.noChart) return block;
+
   const actualDates = [
     ...new Set(
       seriesRows.filter((s) => (s.kind == null || s.kind === "actual")).map((s) => s.pointDate),
@@ -1338,27 +1480,6 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
-    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
-    // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
-    // dynamic index lists it as an indented sub-row under this section.
-    const blockHeader = (label, desc) => {
-      const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
-      SUB_INDEX.push({ section: sec.name, label, id });
-      return {
-        columns: [
-          { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-          {
-            width: "*", margin: [9, 0, 0, 0], stack: [
-              // The anchor id lives on the leaf TEXT node — pdfmake only records layout
-              // positions (which pageReference needs) for laid-out leaves, not wrappers.
-              { id, text: label, fontSize: 12.5, bold: true, color: INK },
-              { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-            ]
-          },
-        ],
-        margin: [0, 5, 0, 3],
-      };
-    };
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
     if (sec.components) {
@@ -1837,6 +1958,30 @@ const COVER_KPIS = [
       { key: "subscription_collection", label: "Subscription Collection" },
       { key: "wallet_collection", label: "Wallet Collection" },
       { key: "suvidha_collected", label: "Suvidha Collection (Direct)" },
+      // Lead Collection — the lead-panel Rs.5,000 advance deposits, which are the ONLY lead
+      // money that is gateway collection. They reach businessDataset.Payments under
+      // `category='others'`, so they were ALREADY inside Total Collection from 2026-08-12
+      // with no line of their own — this card is what makes the four streams reconcile to
+      // the total again (BUSINESS_REPORT_LOGIC.md section 2).
+      //
+      // Same metricKey as the Leads group's "Deposit Collected" card, deliberately: one
+      // source of truth, so the two can never print different numbers for the same money.
+      // Relabelled here because in a Collections context what matters is that it is the
+      // fourth stream of Total Collection, not that it happens to be a deposit. The two
+      // labels never collide on one page — the business report hides the Leads group
+      // (excludeKpiGroups) and the Lead Model Report whitelists it and drops Collections.
+      //
+      // Needs no rollup change: lead_model carries the key prev-day, and month_progress /
+      // year_progress carry the MTD / YTD sums, so all three horizons resolve as-is.
+      //
+      // NOT a stock — the deposit FLOW sums over a window, unlike lead_deposit_float, which
+      // is the level and lives in STOCK_KEYS. Keep it out of that set.
+      //
+      // Lead SALES revenue (`lead_revenue`) is deliberately NOT added to this group: every
+      // lead purchase is paid by wallet debit (paymentDetails_source='wallet', 110 of 110),
+      // so that money already entered as Wallet Collection at top-up time. Adding it here
+      // would double-count it and push the parts above the total.
+      { key: "lead_deposit_collected", label: "Lead Collection" },
     ]
   },
   {
@@ -1849,6 +1994,12 @@ const COVER_KPIS = [
       // (GST-excluded). A fifth stream of Total Revenue, carved OUT of Subscription Revenue
       // above rather than added on top, so the streams still sum to the total.
       { key: "rev_vendor_revenue", label: "Vendor Revenue" },
+      // ⚠ Lead Sales Revenue is NOT part of Total Revenue above — reports/revenue.js sums
+      // subscription + booking + suvidha + guaranteed + vendor only. It sits here because it
+      // is revenue and belongs with the other streams, but the cards in this group no longer
+      // add up to the Total Revenue card. Folding it in would mean changing revenue.js,
+      // profit.js, the forecast union and both progress modules together.
+      { key: "lead_revenue", label: "Lead Sales Revenue" },
     ]
   },
   {
@@ -1865,6 +2016,20 @@ const COVER_KPIS = [
       { key: "wallet_consumption", label: "Wallet Consumption" },
       { key: "booking_consumption", label: "Wallet Booking Consumption" },
       { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      // Lead-panel spend funded from driver wallets. Source-filtered at the view
+      // (`v_lead_model_daily.lead_wallet_spend`, paymentDetails_source='wallet'), NOT derived
+      // from businessDataset.Wallet — a lead debit is indistinguishable there (category
+      // 'others', NULL subcategory, no join key back to LeadPayments).
+      //
+      // ⚠ This is a NAMED SUB-PART of the 'others' slice of Wallet Consumption, not a fourth
+      // sibling of Booking / Suvidha. `others` carries non-lead spend too and stays larger
+      // (₹1,727 vs ₹1,498 on 2026-08-17), so these cards do NOT sum to Wallet Consumption.
+      //
+      // Same money as the Revenue group's "Lead Sales Revenue" seen from the wallet side, but
+      // deliberately a SEPARATE key: lead_revenue counts every purchase whatever funded it,
+      // this one counts only the wallet-funded ones. They agree today (110/110 wallet) and are
+      // allowed to diverge later without either label becoming a lie.
+      { key: "lead_wallet_consumption", label: "Wallet Lead Consumption" },
       { key: "driver_wallet_balance", label: "Driver Wallet Balance" },
     ]
   },
@@ -1882,6 +2047,25 @@ const COVER_KPIS = [
       { key: "active_users_7d", label: "Active Users - 7 days" },
       { key: "active_users_30d", label: "Active Users 30 days" },
       { key: "total_unique_drivers", label: "Driver Value" },
+    ]
+  },
+  // Lead panel (wasted-trip recovery). The two flows sum across all three windows;
+  // Deposit Float Held and Active Depositors are live levels, so their cards read
+  // "current level" on the month/year pages instead of a to-date subtitle.
+  //
+  // Excluded from the business report's KPI pages by DEFAULT_CFG.excludeKpiGroups — Lead
+  // Sales Revenue lives in the Revenue group there instead. The group is kept defined
+  // because the standalone Lead Model Report whitelists it, and it IS that report's summary.
+  {
+    title: "Leads", color: "#0f766e", items: [
+      // Bucketed on the PAYMENT day, so prev-day / MTD / YTD all answer "leads actually bought
+      // in this window" regardless of when the trip was created. Emitted by lead-model.js
+      // (prev day) and month-progress.js / year-progress.js (MTD / YTD).
+      { key: "leads_sold_total", label: "Leads Sold (paid)" },
+      { key: "lead_revenue", label: "Lead Sales Revenue" },
+      { key: "lead_deposit_collected", label: "Deposit Collected" },
+      { key: "lead_deposit_float", label: "Deposit Float Held" },
+      { key: "lead_active_depositors", label: "Active Depositors" },
     ]
   },
 ];
@@ -1958,7 +2142,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     : SECTIONS.filter((s) => !(CFG.excludeSectionNames || []).includes(s.name));
   const activeKpiGroups = CFG.kpiGroups
     ? COVER_KPIS.filter((g) => CFG.kpiGroups.includes(g.title))
-    : COVER_KPIS;
+    : COVER_KPIS.filter((g) => !(CFG.excludeKpiGroups || []).includes(g.title));
   const sectionContent = [];
   for (const sec of activeSections) {
     const rows = series.filter((s) => s.reportName === sec.name);
@@ -1980,6 +2164,25 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     }
     if (sec.name === "guaranteed_booking_routes") {
       sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
+    }
+    // Lead model: the full five-block section only in the Lead Model Report (`leadModelFull`).
+    // Every other report carries the one-page summary and links out to it.
+    if (sec.name === "lead_model") {
+      sectionContent.push(CFG.leadModelFull
+        ? leadModelSection(
+          metrics.filter(m => m.reportName === "lead_model"),
+          series.filter(s => s.reportName === "lead_model"),
+          sec)
+        : leadModelSummarySection(
+          metrics.filter(m => m.reportName === "lead_model"),
+          sec,
+          detailLinks.lead));
+    }
+    if (sec.name === "overall_leads") {
+      sectionContent.push(overallLeadsSection(
+        metrics.filter((m) => m.reportName === "lead_model"),
+        series.filter((sr) => sr.reportName === "lead_model"),
+        sec));
     }
     if (FUNNEL_COPY[sec.name]) {
       sectionContent.push(funnelSection(
@@ -2021,7 +2224,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" }
     ],
     [
-      { text: "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
+      // In compact mode that one page carries all three horizons, so naming it after the
+      // prev-day one would undersell it.
+      { text: CFG.compactKpiPages ? "Key Metrics" : "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]
@@ -2077,107 +2282,182 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     { text: "", pageBreak: "after" }
   );
 
-  content.push(
-    ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
-    {
-      text: "*Note: All revenue figures are GST-excluded.",
-      fontSize: 8,
-      color: MUTED,
-      italics: true,
-      margin: [0, 0, 0, 10],
-    },
-  );
-  // One labelled group per row of KPIs — heading above each card row. Wrap each
-  // (heading + grid) so the heading never orphans at the foot of a page. Box titles
-  // take their group's palette colour (overriding the per-report section colour).
-  for (const group of activeKpiGroups) {
-    const extras = (CFG.extraKpiItems || {})[group.title] || [];
-    const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
-    content.push({
-      unbreakable: true,
-      stack: [
-        groupHeading(group),
-        kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
-      ],
-    });
-  }
-  // Product report: the previous day's top-3 features by engagement count and by average
-  // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
-  // feature_time rows), unlike the static COVER_KPIS key lists.
-  if (CFG.topFeatureKpis) {
-    const top3 = (reportName, key) => metrics
-      .filter((m) => m.reportName === reportName && m.metricKey === key)
-      .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
-      .slice(0, 3);
-    const featureGroups = [
-      { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
-      { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
-    ];
-    for (const g of featureGroups) {
-      if (!g.cards.length) continue;
-      content.push({
-        unbreakable: true,
-        stack: [
-          groupHeading(g),
-          kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
-        ],
-      });
-    }
-  }
-  // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
-  // is summed over the current month (from reportName 'month_progress'). Only the fully
-  // summable money groups are shown (the Users group is day-only and dropped here).
-  // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
-  if (CFG.includeMonthPage) {
-    const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
-      month: "long", year: "numeric", timeZone: "UTC",
-    });
-    const monthCard = (def, accent) => {
-      if (def.key === null) return emptyCard;
-      const found = metrics.find((m) => m.reportName === "month_progress" && m.metricKey === def.key);
-      return found ? { ...found, metricLabel: def.label, accent, subtitle: "month-to-date", compact: true } : emptyCard;
-    };
-    content.push(
-      ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
-    );
-    for (const group of activeKpiGroups) {
-      if (group.title === "Users") continue;
-      content.push({
-        unbreakable: true,
-        stack: [
-          groupHeading(group),
-          kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
-        ],
-      });
-    }
-  } // end CFG.includeMonthPage
+  // The three KPI horizons — prev day, month-to-date, year-to-date — share one card set and
+  // differ only in which reportName supplies the value and what the card's subtitle says.
+  // A stock (Deposit Float Held, Active Depositors) is a live level, not a running total, so
+  // it reads "current level" on the cumulative horizons instead of "month-to-date".
+  const monthName = new Date(reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+    month: "long", year: "numeric", timeZone: "UTC",
+  });
+  // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
+  const yd = new Date(reportDate + "T00:00:00Z");
+  const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
+  const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
+  const cumulativeCard = (reportName, word) => (def, accent) => {
+    if (def.key === null) return emptyCard;
+    const found = metrics.find((m) => m.reportName === reportName && m.metricKey === def.key);
+    const subtitle = STOCK_KEYS.has(def.key) ? "current level" : word;
+    return found ? { ...found, metricLabel: def.label, accent, subtitle, compact: true } : emptyCard;
+  };
+  const monthCard = cumulativeCard("month_progress", "month-to-date");
+  const yearCard = cumulativeCard("year_progress", "year-to-date");
+  const gstNote = {
+    text: "*Note: All revenue figures are GST-excluded.",
+    fontSize: 8,
+    color: MUTED,
+    italics: true,
+    margin: [0, 0, 0, 10],
+  };
 
-  // Year-to-date page — cumulative from 1 Jan through the report date (reportName
-  // 'year_progress'), same grouped money KPIs as month-to-date.
-  if (CFG.includeYearPage) {
-    // Indian financial year (1 Apr–31 Mar); Jan–Mar belong to the FY begun the prior April.
-    const yd = new Date(reportDate + "T00:00:00Z");
-    const fyStart = yd.getUTCMonth() >= 3 ? yd.getUTCFullYear() : yd.getUTCFullYear() - 1;
-    const fyLabel = `FY ${fyStart}–${String(fyStart + 1).slice(2)}`;
-    const yearCard = (def, accent) => {
-      if (def.key === null) return emptyCard;
-      const found = metrics.find((m) => m.reportName === "year_progress" && m.metricKey === def.key);
-      return found ? { ...found, metricLabel: def.label, accent, subtitle: "year-to-date", compact: true } : emptyCard;
-    };
+  // COMPACT KPI MODE (CFG.compactKpiPages) — the three horizons stacked on ONE page instead
+  // of one page each. A single-group report like the Lead Model spent three whole pages on
+  // three rows of four cards; here the group is named once and the horizons become labelled
+  // bands beneath it. Only worth it for a report with few KPI groups, so it is opt-in: the
+  // business report keeps the full-page-per-horizon layout, where a page already holds
+  // several groups.
+  if (CFG.compactKpiPages) {
+    const horizons = [
+      {
+        key: "Prev Day", band: "PREVIOUS DAY", sub: prettyDate(reportDate),
+        card: (d, accent) => ({ ...resolveKpi(d), accent }),
+      },
+    ];
+    if (CFG.includeMonthPage) {
+      horizons.push({ key: "Month", band: "THIS MONTH · MONTH-TO-DATE", sub: monthName, card: monthCard });
+    }
+    if (CFG.includeYearPage) {
+      horizons.push({ key: "Year", band: "THIS FINANCIAL YEAR · YEAR-TO-DATE", sub: fyLabel, card: yearCard });
+    }
+
+    // Band headline: a full-width filled bar (same device as a section band) naming the
+    // horizon and its period. It has to be *loud* — a hairline label was read as decoration
+    // and all three card rows were taken for the prev-day one, which is the worst possible
+    // misreading on a page where the same four cards repeat three times.
+    const bandLabel = (h, accent) => ({
+      table: {
+        widths: ["*"],
+        body: [[
+          {
+            columns: [
+              { width: "*", text: h.band, fontSize: 10, bold: true, color: "#FFFFFF", characterSpacing: 0.8 },
+              { width: "auto", text: h.sub, fontSize: 9, color: "#FFFFFF", alignment: "right" },
+            ],
+            fillColor: accent,
+            margin: [9, 5, 9, 5],
+          },
+        ]],
+      },
+      layout: "noBorders",
+      margin: [0, 6, 0, 6],
+    });
+
+    // Title names the horizons rather than repeating the kicker — this one page is what the
+    // three "Prev Day Metrics" / "Month-to-Date" / "Year-to-Date" pages used to be. The
+    // subtitle says "as of" for the same reason the bands shout: a bare date under a title
+    // reads as "everything below is that day".
+    const horizonTitle = horizons.map((h) => h.key).join(" · ");
     content.push(
-      ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
+      ...pageHeading("KEY METRICS", horizonTitle, `as of ${prettyDate(reportDate)}`, "pb-key-metrics"),
+      gstNote,
     );
     for (const group of activeKpiGroups) {
-      if (group.title === "Users") continue;
+      const extras = (CFG.extraKpiItems || {})[group.title] || [];
+      const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
+      // One unbreakable block per horizon (not one per group) so a band headline can never
+      // be orphaned from the card row it names — the group heading rides with the first.
+      horizons.forEach((h, i) => {
+        content.push({
+          unbreakable: true,
+          stack: [
+            ...(i === 0 ? [groupHeading(group)] : []),
+            bandLabel(h, group.color),
+            kpiGrid(items.map((d) => h.card(d, group.color))),
+          ],
+        });
+      });
+    }
+  } else {
+
+    content.push(
+      ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
+      gstNote,
+    );
+    // One labelled group per row of KPIs — heading above each card row. Wrap each
+    // (heading + grid) so the heading never orphans at the foot of a page. Box titles
+    // take their group's palette colour (overriding the per-report section colour).
+    for (const group of activeKpiGroups) {
+      const extras = (CFG.extraKpiItems || {})[group.title] || [];
+      const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
       content.push({
         unbreakable: true,
         stack: [
           groupHeading(group),
-          kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+          kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
         ],
       });
     }
-  }
+    // Product report: the previous day's top-3 features by engagement count and by average
+    // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
+    // feature_time rows), unlike the static COVER_KPIS key lists.
+    if (CFG.topFeatureKpis) {
+      const top3 = (reportName, key) => metrics
+        .filter((m) => m.reportName === reportName && m.metricKey === key)
+        .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+        .slice(0, 3);
+      const featureGroups = [
+        { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
+        { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
+      ];
+      for (const g of featureGroups) {
+        if (!g.cards.length) continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(g),
+            kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
+          ],
+        });
+      }
+    }
+    // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
+    // is summed over the current month (from reportName 'month_progress'). Only the fully
+    // summable money groups are shown (the Users group is day-only and dropped here).
+    // Daily-only: weekly/monthly reports have no month_progress rows, so cfg gates it off.
+    if (CFG.includeMonthPage) {
+      content.push(
+        ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
+      );
+      for (const group of activeKpiGroups) {
+        if (group.title === "Users") continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(group),
+            kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
+          ],
+        });
+      }
+    } // end CFG.includeMonthPage
+
+    // Year-to-date page — cumulative from 1 Jan through the report date (reportName
+    // 'year_progress'), same grouped money KPIs as month-to-date.
+    if (CFG.includeYearPage) {
+      content.push(
+        ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
+      );
+      for (const group of activeKpiGroups) {
+        if (group.title === "Users") continue;
+        content.push({
+          unbreakable: true,
+          stack: [
+            groupHeading(group),
+            kpiGrid(group.items.map((d) => yearCard(d, group.color))),
+          ],
+        });
+      }
+    }
+
+  } // end compact-vs-per-page KPI layout
 
   // one block per report section — pre-built above (before the index) so SUB_INDEX was
   // populated; pushed into the flow here, at the sections' usual position.
@@ -2248,7 +2528,9 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       },
       { text: "Need more detail?", fontSize: 18, bold: true, color: INK },
       {
-        text: "The daily Suvidha and Product reports are published to Google Drive — each button below always opens the latest report.",
+        // Names only the reports that actually have a button below — the Lead Model one
+        // appears once DRIVE_LEAD_FOLDER_ID is configured.
+        text: `The daily ${detailLinks.lead ? "Suvidha, Product and Lead Model" : "Suvidha and Product"} reports are published to Google Drive — each button below always opens the latest report.`,
         fontSize: 11,
         color: MUTED,
         margin: [0, 12, 0, 10],
@@ -2262,6 +2544,15 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
         margin: [0, 6, 0, 0],
       },
     );
+    // Lead Model sits on its own row so three buttons never overflow the page width.
+    // Guarded only so a deliberately blank DRIVE_LEAD_FOLDER_ID drops the button rather
+    // than shipping a dead link; the summary section still names the report in text.
+    if (detailLinks.lead) {
+      content.push({
+        columns: [{ width: "auto", ...linkButton("Lead Model Detailed Report", detailLinks.lead) }],
+        margin: [0, 14, 0, 0],
+      });
+    }
   }
 
   // --- Check for missing pageReferences ---
@@ -2296,7 +2587,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
       // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
-      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-lead_model" || currentNode.id === "pb-sec-overall_leads" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
         return true; // Always start these huge sections on a fresh page
       }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
@@ -2659,19 +2950,34 @@ const FUNNEL_COPY = {
       "those steps are not a percentage of the driver steps above them. Payment stages are " +
       "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
       "then completed / cancelled / expired / refunded), so a challan counts at every " +
-      "stage it has passed through — the completed ones are counted in processing too.",
+      "stage it has passed through — the completed ones are counted in processing too. " +
+      "Three app screens were added on 11 August 2026 and had never fired before that date, " +
+      "so they read zero or near-zero until the new build reaches drivers: the settlement " +
+      "amount status screen (a bar), the error window (red) and the support contact (amber). " +
+      "The last two are not stages anyone passes through — they are ways out of the flow — so " +
+      "they are drawn as callouts with no bar and no retention percentage.",
   },
   border_tax_funnel: {
-    intro: "One funnel, opening the module through to a completed border tax request. Every " +
-      "step counts distinct drivers, so each percentage is a true share of the step above.",
-    footnote: "Scope is the borderTaxNew module only — the legacy borderTax screen is a " +
-      "different flow and is excluded, as are the border_tax_* custom events, which fire " +
-      "from both modules and so belong cleanly to neither. \"Payment screen reached\" is one " +
-      "route that the whole payment flow renders inside (QR, waiting, receipt), so drop-off " +
-      "within payment is not visible. SuvidhaBorderTax has no status field, only a completion " +
-      "timestamp — there is no payment lifecycle to chart, which is why the drop-off is all " +
-      "in the app steps. About a tenth of requesters have no module screen-view in the window " +
-      "(deep link or legacy module), so the chain is not a strict subset.",
+    intro: "One funnel, opening the module through to a completed border tax request, now " +
+      "instrumented step by step through the payment flow. Every row counts distinct drivers, " +
+      "so each percentage is a true share of the step it names. Red rows are failures and " +
+      "amber rows are ways out of the flow — neither is a stage everyone passes through, so " +
+      "neither gets a bar.",
+    footnote: "⚠ TWELVE NEW SCREENS WENT LIVE ON 11 AUGUST 2026 and had fired no events at all " +
+      "before that date — the membership gate, the wallet top-up prompt, the Rahi-app " +
+      "instructions, the waiting and screenshot steps, and every failure and support row. They " +
+      "read zero or near-zero until the new build reaches drivers, so read the shape, not the " +
+      "rate, for the rest of this month; the steps are wired now, so the funnel fills in on " +
+      "its own as the events land. The membership gate and the wallet prompt are CONDITIONAL — " +
+      "a member with a funded wallet never sees either — so each is shown as a share of module " +
+      "opens rather than of the row above it, and the gap below them is not called a drop-off. " +
+      "\"Payment screen reached\" compares back to module opens for the same reason. Scope is " +
+      "the borderTaxNew module only — the legacy borderTax screen is a different flow and is " +
+      "excluded, as are the older border_tax_pay_tapped and UPI/wallet events, which fire from " +
+      "both modules and so belong cleanly to neither. SuvidhaBorderTax has no status field, " +
+      "only a completion timestamp, so there is no request lifecycle to chart. About a tenth " +
+      "of requesters have no module screen-view in the window (deep link or legacy module), so " +
+      "the chain is not a strict subset.",
   },
   sos_funnel: {
     intro: "The full alert — a driver starting an SOS, through to a nearby driver calling them. " +
@@ -2690,23 +2996,30 @@ const FUNNEL_COPY = {
       "after May 2026, and screen-count events are the source here regardless.",
   },
   stay_funnel: {
-    intro: "One funnel, opening the home stays module through to paying for a room listing. " +
-      "Every step counts distinct drivers, so each percentage is a true share of the one above.",
-    footnote: "⚠ READ THE SHAPE, NOT THE RATE. The conversion events barely fire: since March " +
-      "2026 this module has logged about 12,000 drivers opening it and roughly 25 action " +
-      "events in total. home_stays_listing_updated and home_stays_upi_payment_tapped have " +
-      "NEVER fired, and the wallet-payment event has fired exactly once, on 29 April. A rate " +
-      "this small is missing instrumentation, not driver behaviour, so the percentages below " +
-      "should not be read as conversion until the app fires these reliably — the step names " +
-      "are already wired, so the funnel starts working by itself the day they land. The " +
-      "module also has two different journeys (a driver seeking a room calls an owner; an " +
-      "owner lists one and pays), so rank 2 unions both sides to keep the funnel monotonic, " +
-      "and ranks 3-6 follow the listing side only, since that is the side that pays. The " +
-      "payment total is the count of DISTINCT drivers who tapped either method, so it is a " +
-      "union rather than wallet plus UPI added together — a driver who tried both counts once " +
-      "in the total but appears in both method rows, and each method is shown as a share of " +
-      "that total rather than of the row above it. There is no home-stays table in BigQuery, " +
-      "so app events are the only available source.",
+    intro: "One funnel, opening the stays module through to a confirmed booking, then on to " +
+      "the owner side that lists and pays for a room. Every step counts distinct drivers, so " +
+      "each percentage is a true share of the step it names.",
+    footnote: "⚠ THE BOOKING STEPS WENT LIVE ON 11 AUGUST 2026 and had fired no events before " +
+      "that date — details viewed, viewed on a map, Book Now, and booking confirmed all read " +
+      "zero until the new build reaches drivers. They are the module's real demand-side " +
+      "funnel and were the piece that never existed before. The entry step is the UNION of " +
+      "the old and new opening screens, so the top of the funnel stays continuous across the " +
+      "instrumentation change instead of collapsing to zero. Viewing on a map is an optional " +
+      "side action off the details screen, not a stage on the way to booking, so it is shown " +
+      "as a share of details-viewed and the gap below it is not called a drop-off; Book Now " +
+      "is measured against the same step. ⚠ THE OLD SUPPLY-SIDE EVENTS BARELY FIRE: since " +
+      "March 2026 this module has logged about 12,000 drivers opening it and roughly 25 " +
+      "action events in total, with home_stays_listing_updated and " +
+      "home_stays_upi_payment_tapped never firing at all and the wallet-payment event firing " +
+      "exactly once, on 29 April. That is missing instrumentation, not driver behaviour, so " +
+      "those rows should not be read as conversion. The module has two different journeys (a " +
+      "driver seeking a room browses and books; an owner lists one and pays), so the " +
+      "supply-side block opens by unioning both sides and is measured against module opens " +
+      "rather than against the booking step above it. The payment total is the count of " +
+      "DISTINCT drivers who tapped either method, so it is a union rather than wallet plus " +
+      "UPI added together — a driver who tried both counts once in the total but appears in " +
+      "both method rows, and each method is shown as a share of that total. There is no " +
+      "home-stays table in BigQuery, so app events are the only available source.",
   },
   support_funnel: {
     intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +
@@ -2732,7 +3045,12 @@ const FUNNEL_COPY = {
       "tapping a payment method and the request appearing: the app is meant to fire " +
       "state_tax_request_submitted when the submit sheet is confirmed, but that event is not " +
       "reaching the analytics table, so the step cannot be charted. SuvidhaStateTax has no " +
-      "status field, only a completion timestamp.",
+      "status field, only a completion timestamp. Two support rows were added on 11 August " +
+      "2026 and had never fired before that date, so they read zero until the new build " +
+      "reaches drivers: tapping Rahi Support, and a support request actually being generated " +
+      "out of this flow. Support is reachable from anywhere in the journey, so they are not " +
+      "slotted between stages — they hang at the bottom as amber callouts alongside the " +
+      "cancel / refund row.",
   },
 };
 
@@ -2740,6 +3058,16 @@ const FUNNEL_COPY = {
 // `opts.footnote` carry the per-funnel prose; everything else is driven by the rows. The
 // still-in-flight callout only fires for a funnel with a challan-style cumulative lifecycle
 // (3+ same-unit payment bars plus a leak) and is inert for the single-stage request funnels.
+//
+// Three row kinds:
+//   <unit word>  a funnel bar, counted in that unit ('drivers', 'challans', 'helpers')
+//   'leak'       a FAILURE the driver hit — red callout, no bar
+//   'exit'       a DIVERSION out of the flow that is not a failure (contacted support, an auto
+//                request was raised) — amber callout, no bar
+// Callouts are drawn INLINE, in rank order, immediately under the bar they branch off — a
+// funnel can carry as many as it has instrumented, which is what makes per-step error
+// monitoring possible. (Before 2026-08-11 only one leak was drawn, always at the bottom;
+// the old funnels put their single leak last, so they render unchanged.)
 function funnelSection(metrics, color, opts) {
   const accent = color || INDIGO;
   const { intro, footnote } = opts || {};
@@ -2761,13 +3089,18 @@ function funnelSection(metrics, color, opts) {
     // vs continued), where "% of previous step" would divide one sibling by the other. Absent
     // on every other funnel, which falls back to the preceding bar.
     if (m.metricKey === "compare_rank") s.compareRank = m.value;
+    // Optional: suppress the red drop-off callout under this bar. Emitted for CONDITIONAL
+    // steps — a screen only some drivers are ever shown (the membership gate, the wallet
+    // top-up prompt). The gap below such a step is not a loss, so naming it a drop-off would
+    // invent one.
+    if (m.metricKey === "no_dropoff") s.noDropoff = true;
   });
 
   const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
   if (!steps.length) return { text: "" };
 
-  const bars = steps.filter((s) => s.kind !== "leak");
-  const leak = steps.find((s) => s.kind === "leak");
+  const isCallout = (s) => s.kind === "leak" || s.kind === "exit";
+  const bars = steps.filter((s) => !isCallout(s));
 
   const TRACK = 290;    // pt available to the widest bar
   const MIN_BAR = 7;    // a sliver, so a tiny stage stays proportional instead of being padded
@@ -2780,20 +3113,71 @@ function funnelSection(metrics, color, opts) {
   const top = bars.length ? Math.max(...bars.map((b) => Number(b.month) || 0)) : 0;
 
   // Bars walk from the section accent toward a lighter tint so the eye follows the funnel down.
-  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1"];
+  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1",
+    "#9A8FD8", "#A99FDF", "#B8AFE6"];
+
+  // A callout, drawn at the indent of the bar track so it reads as hanging off the step above.
+  const calloutRow = (text, kind, topMargin) => ({
+    columns: [
+      { width: LABEL_W, text: "" },
+      {
+        width: "auto",
+        table: {
+          widths: ["auto"],
+          body: [[{
+            text,
+            fontSize: 7.5, bold: true,
+            color: kind === "exit" ? "#92400e" : "#b91c1c",
+            fillColor: kind === "exit" ? "#fef3c7" : "#fee2e2",
+            margin: [8, 4, 8, 4],
+          }]],
+        },
+        layout: "noBorders",
+      },
+    ],
+    columnGap: 8,
+    margin: [0, topMargin, 0, 6],
+  });
 
   const rows = [];
   let prevBar = null;
+  let barIdx = -1;
 
-  bars.forEach((s, i) => {
+  // One pass over the ranked list so failure / diversion callouts land at the point in the
+  // journey they actually branch off, rather than all being swept to the bottom.
+  steps.forEach((s) => {
+    if (isCallout(s)) {
+      // A callout has no unit word of its own — it is counted in whatever the last bar above
+      // it is counted in (sub-challans below the challan payment seam, drivers elsewhere).
+      const unit = prevBar ? prevBar.kind : "";
+      rows.push(calloutRow(
+        `${s.label}: ${num(s.month)}${unit ? " " + unit : ""}` +
+          (s.note ? `  ·  ${s.note}` : ""),
+        s.kind,
+        -2
+      ));
+      return;
+    }
+    const i = (barIdx += 1);
     // Retention. Only meaningful between two steps sharing a unit — across the
     // drivers -> challans seam the ratio would divide challans by drivers, so it is
     // suppressed and the unit change is stated instead. A step carrying `compareRank` is a
     // share of THAT step rather than the preceding one (sibling outcomes of one parent), and
     // the denominator is named so the percentage cannot be misread.
-    const base = s.compareRank
+    let base = s.compareRank
       ? bars.find((b) => Number(b.rank) === Number(s.compareRank)) || prevBar
       : prevBar;
+    // Dark-baseline fallback. A newly instrumented step reads 0 until the app build carrying it
+    // reaches drivers, and dividing by that 0 would blank out the percentage of every step
+    // BELOW it too — a live step reporting nothing because a dark one sits above it. So when
+    // the chosen baseline has not fired at all, walk up to the nearest bar in the SAME unit
+    // that has, and name it. Same-unit only, so this never steps over a unit seam. As the new
+    // events start landing the fallback stops firing on its own.
+    if (base && !base.month) {
+      const lit = bars.filter((b) => Number(b.rank) < Number(s.rank) &&
+        b.kind === s.kind && Number(b.month) > 0);
+      if (lit.length) base = lit[lit.length - 1];
+    }
     let retention = null;
     let retentionNote = "entry — 100%";
     if (base) {
@@ -2861,28 +3245,19 @@ function funnelSection(metrics, color, opts) {
     // or ended in the leak row — both are accounted for by the two callouts below.
     // A step with an explicit `compareRank` is measured against its parent, so the loss is
     // relative to that parent too — never to whichever sibling happens to sit above it.
-    const lost = base && base.kind === s.kind && s.kind === "drivers"
+    // `noDropoff` suppresses it entirely for a CONDITIONAL screen — one only some drivers are
+    // ever shown — where the gap below the step is not a loss at all.
+    // A step still reading 0 is also skipped: while a new screen is rolling out that would
+    // print "everyone left here", which is an instrumentation gap, not a drop-off. The bar,
+    // the 0% retention line and the table row already say the step is empty.
+    const lost = base && !s.noDropoff && s.month > 0 && base.kind === s.kind && s.kind === "drivers"
       ? base.month - s.month : 0;
     if (lost > 0) {
-      rows.push({
-        columns: [
-          { width: LABEL_W, text: "" },
-          {
-            width: "auto",
-            table: {
-              widths: ["auto"],
-              body: [[{
-                text: `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
-                fontSize: 7.5, color: "#b91c1c", bold: true,
-                margin: [8, 4, 8, 4], fillColor: "#fee2e2",
-              }]],
-            },
-            layout: "noBorders",
-          },
-        ],
-        columnGap: 8,
-        margin: [0, -2, 0, 8],
-      });
+      rows.push(calloutRow(
+        `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
+        "leak",
+        -2
+      ));
     }
 
     prevBar = s;
@@ -2891,62 +3266,31 @@ function funnelSection(metrics, color, opts) {
   // Still-in-flight callout. The payment stages are cumulative reached-counts, so the current
   // occupancy of each stage is the difference between consecutive ones — that is where the
   // challans missing from "Completed" actually are, and it is not a loss.
+  // The relevant leak is the one BELOW the last challans bar — the challan funnel also carries
+  // driver-unit leaks (the app error window) higher up, and those must not enter this sum.
   const challanBars = bars.filter((s) => s.kind === "challans");
-  if (challanBars.length >= 3 && leak) {
+  const payLeak = challanBars.length
+    ? steps.find((s) => s.kind === "leak" &&
+        Number(s.rank) > Number(challanBars[challanBars.length - 1].rank))
+    : null;
+  if (challanBars.length >= 3 && payLeak) {
     const [initiated, pending, processing] = challanBars;
     const completed = challanBars[challanBars.length - 1];
     const awaiting = pending.month - processing.month;
-    const inProcessing = processing.month - completed.month - leak.month;
-    const inFlight = initiated.month - completed.month - leak.month;
+    const inProcessing = processing.month - completed.month - payLeak.month;
+    const inFlight = initiated.month - completed.month - payLeak.month;
     if (inFlight > 0) {
-      rows.push({
-        columns: [
-          { width: LABEL_W, text: "" },
-          {
-            width: "auto",
-            table: {
-              widths: ["auto"],
-              body: [[{
-                text: `Still in progress — ${num(inFlight)} challans ` +
-                  `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
-                  `${num(Math.max(inProcessing, 0))} processing)`,
-                fontSize: 7.5, color: "#92400e", bold: true,
-                margin: [8, 4, 8, 4], fillColor: "#fef3c7",
-              }]],
-            },
-            layout: "noBorders",
-          },
-        ],
-        columnGap: 8,
-        margin: [0, -2, 0, 6],
-      });
+      rows.push(calloutRow(
+        `Still in progress — ${num(inFlight)} challans ` +
+          `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
+          `${num(Math.max(inProcessing, 0))} processing)`,
+        "exit",
+        -2
+      ));
     }
   }
 
-  // Terminal outcome — a red callout carrying its own count, not a funnel bar.
-  if (leak) {
-    rows.push({
-      columns: [
-        { width: LABEL_W, text: "" },
-        {
-          width: "auto",
-          table: {
-            widths: ["auto"],
-            body: [[{
-              text: `${leak.label}: ${num(leak.month)}  ·  ${leak.note || ""}`,
-              fontSize: 7.5, color: "#b91c1c", bold: true,
-              margin: [8, 4, 8, 4], fillColor: "#fee2e2",
-            }]],
-          },
-          layout: "noBorders",
-        },
-      ],
-      columnGap: 8,
-      margin: [0, 0, 0, 6],
-    });
-  }
-
-  // Three-window counts for every step, including the leak.
+  // Three-window counts for every step, including the callouts.
   const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
   const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
   const tableBody = [[
@@ -2956,14 +3300,18 @@ function funnelSection(metrics, color, opts) {
     { text: "THIS WEEK", ...headerStyle, alignment: "right" },
     { text: "THIS MONTH", ...headerStyle, alignment: "right" },
   ]];
-  // A leak row has no unit word of its own — it is counted in whatever the last bar above it
-  // is counted in (sub-challans for the challan funnel, drivers for the tax funnels).
-  const leakUnit = bars.length ? bars[bars.length - 1].kind : "";
+  // A leak / exit row has no unit word of its own — it is counted in whatever the last bar
+  // ABOVE IT is counted in (sub-challans below the challan payment seam, drivers elsewhere).
+  const unitAtRank = (rank) => {
+    let u = "";
+    bars.forEach((b) => { if (Number(b.rank) < Number(rank)) u = b.kind; });
+    return u;
+  };
   steps.forEach((s) => {
     tableBody.push([
       { text: s.label, ...cellStyle },
       {
-        text: s.kind === "leak" ? leakUnit : s.kind,
+        text: isCallout(s) ? unitAtRank(s.rank) : s.kind,
         ...cellStyle, fontSize: 8, color: MUTED,
       },
       { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
@@ -2997,6 +3345,606 @@ function funnelSection(metrics, color, opts) {
     ],
     margin: [0, 10, 0, 0],
   };
+}
+
+// Lead Model Analytics — the wasted-trip recovery engine (reports/lead-model.js).
+// Custom section: headline stat cards, the recovery funnel (funnelSection reuse — same
+// SVG-band style as every other funnel), daily trend charts in the section accent,
+// buyer/corridor tables and the refund watch. All rows come from ReportMetrics /
+// ReportTimeseries under reportName 'lead_model'.
+const LEAD_FLOW_COPY = {
+  intro: "Where a month's trips actually end up. Every trip a customer creates either gets " +
+    "CALLED (a number is exchanged — the existing model earns there and the flow ends) or is " +
+    "WASTED. Wasted trips are what the lead panel recovers: they are priced, listed, and a " +
+    "driver buying one unlocks the customer's real number. Band widths are proportional to " +
+    "the month's trip count.",
+  footnote: "The diagram above draws the PREVIOUS DAY; the table's week and month columns carry " +
+    "the wider windows, and its SHARE column is quoted on the previous day too so the two can " +
+    "never disagree. Every stage counts trips by their CREATION day, so each is a true subset " +
+    "of its parent — a lead created Monday and sold Wednesday sits in Monday's cohort at every " +
+    "stage. That also means \"Sold\" here can differ from the Leads Sold chart further down, " +
+    "which counts by the day the lead was bought. A lead counts as EXPIRED once the customer's " +
+    "travel date has passed with no buyer — not when its price validity lapsed — so Sold, " +
+    "Expired and Still sellable add up to Converted exactly, and \"Still open\" on the diagram " +
+    "is the table's Still sellable row. Priced & listed and Not yet priced are a separate cut " +
+    "of those same leads (do they carry a price yet), not another outcome. Any band is at least " +
+    "2.6pt wide so a stage of a handful of trips stays visible next to one of thousands: read " +
+    "the printed counts, not the pixel widths. A band too thin to hold its own label is named " +
+    "by a leader line in its own colour, pointing from the label back to the band it counts. " +
+    "The lead panel opened on 2026-08-05; earlier days are legitimately all zero.",
+};
+
+// Group the section's 'flow' rows — metricKey `flow_<stage>_<prev|week|month>`, with the
+// parent stage carried in `unit` as 'trips|<parent>' — into one record per stage.
+function leadFlowStages(metrics) {
+  const out = {};
+  metrics.filter((m) => m.section === "flow").forEach((m) => {
+    const parsed = /^flow_([a-z]+)_(prev|week|month)$/.exec(m.metricKey || "");
+    if (!parsed) return;
+    const [, stage, window] = parsed;
+    const g = (out[stage] ||= {
+      key: stage, label: m.metricLabel, note: m.insightText, rank: Number(m.priorValue) || 0,
+      parent: String(m.unit || "").split("|")[1] || null,
+      prev: 0, week: 0, month: 0,
+    });
+    g[window] = Number(m.value) || 0;
+  });
+  return out;
+}
+
+// Lead Model SUMMARY — the one-page form the business report carries since 2026-08-11, when
+// the lead model was split into a report of its own (the same split Suvidha and Product got).
+// The full five-block section moved to the Lead Model Report; what stays here is the least a
+// reader needs to know whether the recovery engine is working:
+//
+//   · four KPI cards — deposit collected, recovery %, float held, lead sales revenue
+//   · the recovery funnel diagram for the previous day (the one visual that explains the model)
+//   · a one-line verdict in words, so the page reads without decoding the diagram
+//   · a pointer to the detail report
+//
+// Deliberately NOT here: the 9-stage funnel table, revenue / deposit trend charts, driver
+// adoption and the top-buyer table, marketplace health, and the refund watch. Those are five
+// pages of operating detail for the people running the lead panel — they live in the Lead
+// Model Report, which renders the SAME leadModelSection() below (LEAD_CFG sets
+// `leadModelFull`), so summary and detail can never disagree about a number.
+function leadModelSummarySection(metrics, sec, detailUrl) {
+  const accent = (sec && sec.color) || INDIGO;
+  const byKey = {};
+  metrics.filter((m) => m.section === "headline" || m.section === "breakdown")
+    .forEach((m) => { byKey[m.metricKey] = m; });
+
+  const fmtPct = (v) => (v == null ? "—" : `${(Math.round(Number(v) * 10) / 10)}%`);
+  const fmtInr = (v) => (v == null ? "—" : "₹" + num(v));
+
+  const statCard = (m, valueText, subText, subColor) => ({
+    width: "*",
+    stack: [
+      { text: (m ? m.metricLabel : "").toUpperCase(), fontSize: 7, bold: true, color: accent, characterSpacing: 0.3 },
+      { text: valueText, fontSize: 16, bold: true, color: INK, margin: [0, 2, 0, 1] },
+      { text: subText || "", fontSize: 7, color: subColor || MUTED },
+    ],
+  });
+  const deltaSub = (m) => {
+    if (!m || m.pctDelta == null) return { text: "— ", color: MUTED };
+    const d = deltaText(m.pctDelta);
+    return { text: d.text, color: d.color };
+  };
+
+  // Card order is the order the numbers were asked for: the day's deposit intake first (the
+  // flow that actually sums), then the verdict, then the level being held, then lead sales.
+  const mCollected = byKey.lead_deposit_collected, mRec = byKey.lead_recovery_pct,
+    mFloat = byKey.lead_deposit_float, mDep = byKey.lead_active_depositors,
+    mRev = byKey.lead_revenue;
+  const cards = {
+    columns: [
+      statCard(mCollected, fmtInr(mCollected && mCollected.value),
+        deltaSub(mCollected).text, deltaSub(mCollected).color),
+      statCard(mRec, fmtPct(mRec && mRec.value), deltaSub(mRec).text, deltaSub(mRec).color),
+      statCard(mFloat, fmtInr(mFloat && mFloat.value),
+        `${mDep ? num(mDep.value) : "0"} active depositor(s) × ₹5,000`, MUTED),
+      statCard(mRev, fmtInr(mRev && mRev.value), deltaSub(mRev).text, deltaSub(mRev).color),
+    ],
+    columnGap: 14,
+    margin: [12, 2, 0, 12],
+  };
+
+  // The previous day's flow, same diagram and same numbers as the detail report's block 1.
+  const flow = leadFlowStages(metrics);
+  const st = (k) => (flow[k] || { prev: 0 }).prev || 0;
+  const created = st("created"), wasted = st("wasted"), converted = st("converted"),
+    sold = st("sold"), expired = st("expired");
+
+  // The verdict in words. Percentages are quoted against the stage each number branches from,
+  // matching the diagram, so the sentence and the picture can never disagree.
+  const share = (a, b) => (b > 0 ? ((a / b) * 100 < 10
+    ? ((a / b) * 100).toFixed(1) : String(Math.round((a / b) * 100))) + "%" : "—");
+  const verdict = created > 0
+    ? `${num(created)} trips created on the day. ${num(wasted)} went uncalled ` +
+      `(${share(wasted, created)}), of which ${num(converted)} entered the lead panel ` +
+      `(${share(converted, wasted)}). ${num(sold)} sold (${share(sold, converted)} of the panel) ` +
+      `and ${num(expired)} expired unsold.`
+    : "No trips were created on this day.";
+
+  return {
+    stack: [
+      {
+        text: "A summary. The recovery funnel in full, revenue and deposit trends, driver " +
+          "adoption, marketplace health and the refund watch are in the Lead Model Report.",
+        fontSize: 8, color: MUTED, margin: [12, 0, 0, 10],
+      },
+      cards,
+      {
+        unbreakable: true,
+        stack: [
+          { text: "Recovery Funnel — where the previous day's trips ended up", fontSize: 11, bold: true, color: INK, margin: [12, 4, 0, 4] },
+          {
+            svg: recoveryFlowChart({ created, called: st("called"), wasted, converted, sold, expired },
+              { width: 515, height: 250 }),
+            width: 515,
+            margin: [12, 2, 0, 0],
+          },
+        ],
+      },
+      { text: verdict, fontSize: 8.5, color: INK, margin: [12, 8, 0, 0] },
+      {
+        text: [
+          { text: "Full detail: ", fontSize: 8, color: MUTED },
+          detailUrl
+            ? { text: "Lead Model Report  →", fontSize: 8, bold: true, color: accent, link: detailUrl }
+            : { text: "Lead Model Report", fontSize: 8, bold: true, color: accent },
+        ],
+        margin: [12, 6, 0, 0],
+      },
+      {
+        text: "Every stage counts trips by their CREATION day, so each is a true subset of its " +
+          "parent — a lead created Monday and sold Wednesday sits in Monday's cohort at every " +
+          "stage. A lead counts as expired once the customer's travel date has passed with no " +
+          "buyer, not when its price validity lapsed. The lead panel opened on 2026-08-05; " +
+          "earlier days are legitimately all zero.",
+        fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0],
+      },
+    ],
+    margin: [0, 10, 0, 0],
+  };
+}
+
+// --- Overall Leads Sold -------------------------------------------------------------------
+// The PAYMENT-DAY view of lead sales, deliberately independent of the recovery funnel above.
+// The funnel counts a trip-CREATION cohort ("of the trips created on the 20th, how many sold"),
+// so a lead listed on the 5th and bought today never appears in today's funnel row. This
+// section answers the other question — how many leads were actually bought today, this week,
+// this month — by bucketing successful LeadPayments on the day the driver paid.
+// Series `leads_sold_total`, emitted at all three grains by reports/lead-model.js and its
+// weekly/monthly siblings.
+function overallLeadsSection(metrics, seriesRows, sec) {
+  const accent = sec.color || BRAND;
+  const KEY = "leads_sold_total";
+  const dPts = seriesRows
+    .filter((s) => s.seriesKey === KEY && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  const wPts = (CFG._wk && CFG._wk[KEY]) || [];
+  const mPts = (CFG._mo && CFG._mo[KEY]) || [];
+  if (!dPts.length && !wPts.length && !mPts.length) return null;
+
+  const prev = metrics.find((m) => m.metricKey === KEY);
+  const sum = (pts) => pts.reduce((a, b) => a + (Number(b.value) || 0), 0);
+  // This section renders its numbers in plain BLACK, not the brand ink or the grain colour:
+  // the coral daily line read as an alert to the people using the page. Line colours below
+  // follow suit for the daily chart; weekly/monthly keep their grain hues.
+  const NUMBER_COLOR = "#000000";
+  const grainLab = (t) => ({ text: t, fontSize: 7.5, bold: true, color: NUMBER_COLOR, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+  const draw = (pts, w, h, color, fmt) => miniTrendChart(pts, {
+    width: w, height: h, color, labelColor: NUMBER_COLOR, xLabelFormatter: fmt,
+    denseX: fmt === formatMonthLabel,
+    ...(w < 300 ? { gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 } : {}),
+  });
+
+  // KPI strip: the day, then what the 7-point windows add up to.
+  const kpi = (label, value) => ({
+    width: "*",
+    stack: [
+      { text: label, fontSize: 7.5, bold: true, color: MUTED, characterSpacing: 0.3 },
+      { text: fmtValue(value, "count"), fontSize: 17, bold: true, color: NUMBER_COLOR, margin: [0, 1, 0, 0] },
+    ],
+  });
+
+  const out = [
+    {
+      text: "Leads bought, counted on the day the driver paid — not the day the trip was created.",
+      fontSize: 8, color: MUTED, italics: true, margin: [12, 0, 0, 6],
+    },
+    {
+      columns: [
+        kpi("PREV DAY", prev ? Number(prev.value) || 0 : 0),
+        kpi("LAST 7 DAYS", sum(dPts)),
+        kpi("LAST 7 WEEKS", sum(wPts)),
+        kpi("LAST 7 MONTHS", sum(mPts)),
+      ],
+      columnGap: 10, margin: [12, 0, 0, 8],
+    },
+  ];
+
+  if (wPts.length || mPts.length) {
+    out.push({
+      stack: [
+        grainLab("WEEKLY · last 7 weeks"),
+        { svg: draw(wPts, 515, 135, GRAIN_WEEKLY, formatWeekLabel), width: 515 },
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+        {
+          columns: [
+            { width: 247, stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 247, 120, NUMBER_COLOR, CFG.xLabelFormatter), width: 247 }] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [grainLab("MONTHLY · last 7 months"), { svg: draw(mPts, 247, 120, GRAIN_MONTHLY, formatMonthLabel), width: 247 }] },
+          ],
+          columnGap: 9,
+        },
+      ],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    });
+  } else {
+    // Plain daily report — no horizon rollups in scope, so one full-width daily chart.
+    out.push({
+      stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 515, 150, NUMBER_COLOR, CFG.xLabelFormatter), width: 515 }],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    });
+  }
+  return { stack: out };
+}
+
+function leadModelSection(metrics, seriesRows, sec) {
+  const accent = (sec && sec.color) || INDIGO;
+  const secName = (sec && sec.name) || "lead_model";
+  const secTitle = ((CFG.sectionTitle || {})[secName] || {}).title || (sec && sec.title) || "Lead Model Analytics";
+  const byKey = {};
+  metrics.filter((m) => m.section === "headline" || m.section === "breakdown")
+    .forEach((m) => { byKey[m.metricKey] = m; });
+
+  const fmtPct = (v) => (v == null ? "—" : `${(Math.round(Number(v) * 10) / 10)}%`);
+  const fmtInr = (v) => (v == null ? "—" : "₹" + num(v));
+
+  // A stat card matching the standard headline style: label / big value / sub-line.
+  const statCard = (m, valueText, subText, subColor) => ({
+    width: "*",
+    stack: [
+      { text: (m ? m.metricLabel : "").toUpperCase(), fontSize: 7.5, bold: true, color: accent, characterSpacing: 0.4 },
+      { text: valueText, fontSize: 18, bold: true, color: INK, margin: [0, 2, 0, 1] },
+      { text: subText || "", fontSize: 7.5, color: subColor || MUTED },
+    ],
+  });
+  const deltaSub = (m) => {
+    if (!m || m.pctDelta == null) return { text: "— ", color: MUTED };
+    const d = deltaText(m.pctDelta);
+    return { text: d.text, color: d.color };
+  };
+  const statRow = (cards) => ({ columns: cards, columnGap: 18, margin: [12, 2, 0, 10] });
+
+  // Sub-section header in the same shape every other merged-report section uses: accent bar,
+  // bold label, then "SECTION · what this block is". It registers itself in SUB_INDEX so the
+  // report's index lists it as an indented row with a live page number — the anchor id has to
+  // sit on the leaf TEXT node, because pdfmake only records layout positions (which
+  // pageReference needs) for laid-out leaves, not for wrappers.
+  const subHead = (label, desc) => {
+    const id = `ref-sub-${secName}-${SUB_INDEX.length}`;
+    SUB_INDEX.push({ section: secName, label, id });
+    return {
+      columns: [
+        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: accent }] },
+        {
+          width: "*", margin: [9, 0, 0, 0], stack: [
+            { id, text: label, fontSize: 12.5, bold: true, color: INK },
+            {
+              text: [
+                { text: secTitle.toUpperCase(), color: accent, bold: true },
+                { text: desc ? "   " + desc : "", color: MUTED },
+              ],
+              fontSize: 7.5, margin: [0, 1, 0, 0],
+            },
+          ],
+        },
+      ],
+      margin: [12, 10, 0, 5],
+    };
+  };
+
+  // Daily series helpers (7 points; the rollup always emits zeros for quiet days).
+  const daily = (key) => seriesRows
+    .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
+    .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
+    .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+  // Weekly / monthly points for a seriesKey, from the merged report's horizon tables
+  // (reporting.ReportTimeseriesWeekly / Monthly via fetchData). Empty in the plain daily
+  // report, which is what makes grainBlock fall back to a single daily chart there.
+  const wkPts = (key) => (CFG._wk && CFG._wk[key]) || [];
+  const moPts = (key) => (CFG._mo && CFG._mo[key]) || [];
+  const grainLab = (t) => ({ text: t, fontSize: 7.5, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
+
+  // House-style three-grain block, identical in shape to every other merged-report section:
+  // a wide WEEKLY chart on top, then DAILY and MONTHLY side by side, all kept on one page.
+  // `draw(pointsPerKey, width, height, grain)` builds the SVG, so the same block serves both
+  // the line charts and the grouped-bar marketplace chart.
+  const grainBlock = (title, keys, draw, note) => {
+    const dPts = keys.map(daily);
+    if (!dPts.some((p) => p.length)) return null;
+    const wPts = keys.map(wkPts), mPts = keys.map(moPts);
+    const hasW = wPts.some((p) => p.length), hasM = mPts.some((p) => p.length);
+    const head = [{ text: title, fontSize: 11, bold: true, color: INK, margin: [0, 6, 0, note ? 1 : 3] }];
+    if (note) head.push({ text: note, fontSize: 7, color: MUTED, italics: true, margin: [0, 0, 0, 4] });
+    // No horizon rollups in scope — one full-width daily chart is the whole block.
+    if (!hasW && !hasM) {
+      return {
+        stack: [...head, { svg: draw(dPts, 515, 150, "daily"), width: 515 }],
+        margin: [12, 2, 0, 0], unbreakable: true,
+      };
+    }
+    return {
+      stack: [
+        ...head,
+        grainLab("WEEKLY · last 7 weeks"),
+        { svg: draw(wPts, 515, 135, "weekly"), width: 515 },
+        { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#000" }], margin: [0, 4, 0, 4] },
+        {
+          columns: [
+            { width: 247, stack: [grainLab("DAILY · last 7 days"), { svg: draw(dPts, 247, 120, "daily"), width: 247 }] },
+            { width: 1, canvas: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 133, lineWidth: 1, lineColor: "#000" }] },
+            { width: 247, stack: [grainLab("MONTHLY · last 7 months"), { svg: draw(mPts, 247, 120, "monthly"), width: 247 }] },
+          ],
+          columnGap: 9,
+        },
+      ],
+      margin: [12, 2, 0, 0], unbreakable: true,
+    };
+  };
+
+  // Per-grain colour + x-axis formatter, matching the rest of the merged report
+  // (orange = daily, dark purple = weekly, gold = monthly — never blurred together).
+  const grainColor = (g) => (g === "weekly" ? GRAIN_WEEKLY : g === "monthly" ? GRAIN_MONTHLY : GRAIN_DAILY);
+  const grainX = (g) => (g === "weekly" ? formatWeekLabel : g === "monthly" ? formatMonthLabel : CFG.xLabelFormatter);
+  const lineDraw = (pts, w, h, g) => miniTrendChart(pts[0], {
+    width: w, height: h, color: grainColor(g), labelColor: INK,
+    xLabelFormatter: grainX(g), denseX: g === "monthly",
+    ...(w < 300 ? { gridRight: 20, gridLeft: 2, gridTop: 14, gridBottom: 16 } : {}),
+  });
+
+  const tableLayout = {
+    hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+    vLineWidth: () => 0,
+    hLineColor: () => accent,
+    paddingLeft: (i) => (i === 0 ? 0 : 10),
+    paddingRight: () => 0,
+    paddingTop: () => 4,
+    paddingBottom: () => 4,
+  };
+  const th = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al || "left" });
+  const td = (t, al, colorOverride, noWrap) => ({ text: t, fontSize: 9, color: colorOverride || INK, alignment: al || "left", margin: [0, 2, 0, 0], noWrap: !!noWrap });
+
+  const STATUS_COLOR = {
+    "Power buyer": UP, Repeat: INK, New: MUTED, Slowing: "#b45309", "At risk": DOWN,
+  };
+
+  // Group ranked table rows: { rank: { label, <metricKey>: value, status } }.
+  const grouped = (section, statusKey) => {
+    const out = {};
+    metrics.filter((m) => m.section === section).forEach((m) => {
+      const g = (out[m.priorValue] ||= { rank: m.priorValue, label: m.metricLabel });
+      g[m.metricKey] = m.value;
+      if (statusKey && m.metricKey === statusKey && m.insightText) g.status = m.insightText;
+    });
+    return Object.values(out).sort((a, b) => a.rank - b.rank);
+  };
+
+  const stack = [];
+  // A numbered sub-section: its heading rides inside the first block's unbreakable stack so
+  // it can never orphan at the foot of the previous page.
+  const pushSection = (heading, desc, blocks) => {
+    const list = blocks.filter(Boolean);
+    if (!list.length) { stack.push(subHead(heading, desc)); return; }
+    stack.push({ stack: [subHead(heading, desc), list[0]], unbreakable: true });
+    stack.push(...list.slice(1));
+  };
+
+  // ── Headline stat cards ──
+  const mRev = byKey.lead_revenue, mFloat = byKey.lead_deposit_float,
+    mDep = byKey.lead_active_depositors, mRec = byKey.lead_recovery_pct;
+  const depositorsN = mDep ? num(mDep.value) : "0";
+  const floatDelta = deltaSub(mFloat);
+  stack.push(statRow([
+    statCard(mRev, fmtInr(mRev && mRev.value), deltaSub(mRev).text, deltaSub(mRev).color),
+    statCard(mFloat, fmtInr(mFloat && mFloat.value),
+      `${depositorsN} active depositor(s) × ₹5,000` + (floatDelta.text.trim() !== "—" ? `  ·  ${floatDelta.text}` : ""),
+      MUTED),
+    statCard(mRec, fmtPct(mRec && mRec.value), deltaSub(mRec).text, deltaSub(mRec).color),
+  ]));
+
+  // ── 1 · Recovery funnel — the PREV DAY flow, then every stage across the three windows ──
+  const flow = leadFlowStages(metrics);
+  const st = (k) => flow[k] || { label: k, month: 0, week: 0, prev: 0, parent: null };
+  // Share is quoted on the same window the diagram draws (prev day), so the table's
+  // percentage and the diagram's percentage can never disagree.
+  const shareOfParent = (s) => {
+    const p = s.parent && flow[s.parent];
+    if (!p || !p.prev) return null;
+    return (s.prev / p.prev) * 100;
+  };
+
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("1 · Recovery Funnel", "Where the previous day's trips ended up"),
+      {
+        svg: recoveryFlowChart({
+          created: st("created").prev, called: st("called").prev, wasted: st("wasted").prev,
+          converted: st("converted").prev, sold: st("sold").prev, expired: st("expired").prev,
+        }, { width: 515, height: 250 }),
+        width: 515,
+        margin: [12, 2, 0, 0],
+      },
+    ],
+  });
+
+  // Every stage across the three windows.
+  const stageRows = Object.values(flow).sort((a, b) => a.rank - b.rank);
+  if (stageRows.length) {
+    stack.push({
+      unbreakable: true,
+      stack: [
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto", "auto"],
+            body: [
+              [th("STAGE"), th("SHARE", "right"), th("PREV DAY", "right"), th("THIS WEEK", "right"), th("THIS MONTH", "right")],
+              ...stageRows.map((s) => {
+                const share = shareOfParent(s);
+                return [
+                  {
+                    stack: [
+                      { text: s.label, fontSize: 9, color: INK },
+                      { text: s.note || "", fontSize: 6.5, color: MUTED, margin: [0, 0.5, 0, 0] },
+                    ],
+                    margin: [0, 2, 0, 0],
+                  },
+                  td(share == null ? "—" : fmtPct(share), "right", MUTED),
+                  { text: num(s.prev), fontSize: 9, bold: true, color: INK, alignment: "right", margin: [0, 2, 0, 0] },
+                  td(num(s.week), "right"),
+                  td(num(s.month), "right"),
+                ];
+              }),
+            ],
+          },
+          layout: tableLayout,
+          margin: [12, 2, 0, 3],
+        },
+        { text: LEAD_FLOW_COPY.footnote, fontSize: 7, color: MUTED, italics: true, margin: [12, 4, 0, 0] },
+      ],
+    });
+  }
+
+  // ── 2 · Revenue ──
+  pushSection("2 · Revenue", "Lead sales and panel deposits, by day, week and month", [
+    grainBlock("Lead Sales Revenue", ["lead_revenue"], lineDraw),
+    grainBlock("Lead Advance Deposit", ["lead_new_deposits"], lineDraw,
+      "New ₹5,000 panel deposits paid — the count of drivers who bought access, not the money held."),
+  ]);
+
+  // ── 3 · Driver adoption ──
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("3 · Driver Adoption",
+        "Did the ₹5,000 deposit turn into a buying habit, or a refund request?"),
+      statRow([
+        statCard(mDep, depositorsN, deltaSub(mDep).text, deltaSub(mDep).color),
+        statCard(byKey.lead_activated_7d_pct, fmtPct(byKey.lead_activated_7d_pct && byKey.lead_activated_7d_pct.value),
+          "first lead bought within 7 days of deposit"),
+        statCard(byKey.lead_repeat_rate, fmtPct(byKey.lead_repeat_rate && byKey.lead_repeat_rate.value),
+          "buyers with 2+ purchases ÷ buyers with 1+"),
+      ]),
+    ],
+  });
+  const adoptChart = grainBlock("Avg Leads Bought per Active Buyer", ["lead_avg_leads_per_buyer"], lineDraw);
+  if (adoptChart) stack.push(adoptChart);
+
+  const buyers = grouped("lead_buyers", "leads_bought");
+  if (buyers.length) {
+    stack.push({
+      stack: [
+        { text: "Top Lead Buyers · last 30 days", fontSize: 11, bold: true, color: INK, margin: [12, 8, 0, 4] },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto"],
+            body: [
+              [th("DRIVER"), th("LEADS", "right"), th("SPEND", "right"), th("STATUS", "right")],
+              ...buyers.map((b) => [
+                td(b.label),
+                td(num(b.leads_bought), "right"),
+                td(fmtInr(b.spend), "right"),
+                td(b.status || "—", "right", STATUS_COLOR[b.status] || MUTED, true),
+              ]),
+            ],
+          },
+          layout: tableLayout,
+          margin: [12, 0, 0, 2],
+        },
+        {
+          text: "Status thresholds — Power buyer: 8+ leads, bought within 7 days · Repeat: 2+ leads, " +
+            "within 14 days · Slowing: 2+ leads but quiet for 7+ days · At risk: nothing bought in 14+ days.",
+          fontSize: 7, color: MUTED, italics: true, margin: [12, 2, 0, 0],
+        },
+      ],
+      unbreakable: true,
+    });
+  } else {
+    stack.push({ text: "No lead purchases in the last 30 days yet.", fontSize: 8, color: MUTED, italics: true, margin: [12, 4, 0, 0] });
+  }
+
+  // ── 4 · Marketplace health — sold vs expired side by side, so the comparison is direct ──
+  const barDraw = (ptsPerKey, w, h, g) => {
+    const [soldPts, expPts] = ptsPerKey;
+    const dates = [...new Set([...soldPts, ...expPts].map((p) => p.pointDate))].sort();
+    const fmtX = grainX(g);
+    const align = (pts) => {
+      const m = {};
+      pts.forEach((p) => { m[p.pointDate] = p.value; });
+      return dates.map((d) => m[d] || 0);
+    };
+    // Sold on the bottom of the stack, expiry above it — the bar's full height is every
+    // lead that reached a verdict, and the gold share of it is the part that earned money.
+    return stackedBarChart(dates.map(fmtX), [
+      { name: "Sold", color: GOLD_INK, values: align(soldPts) },
+      { name: "Expired unsold", color: CORAL, values: align(expPts) },
+      // Legend on the wide chart only — that is the weekly hero in the three-grain layout and
+      // the daily chart when it stands alone, so the colours are named exactly once per block
+      // and the narrow daily/monthly panes get that space back as chart height.
+    ], { width: w, height: h, showLegend: w > 300, percent: true });
+  };
+  pushSection("4 · Marketplace Health", "Share of leads sold against those lost to expiry", [
+    grainBlock("Sell-through vs Expiry", ["leads_sold", "leads_expired"], barDraw,
+      "Each bar is the period's split between the two, so the mix stays comparable across " +
+      "periods of very different size; the grey number above each bar is that period's raw " +
+      "total, which the percentages otherwise hide. Sold is counted on the day a driver bought " +
+      "the lead, expired on the customer's travel date — different date bases, so treat the " +
+      "split as a balance of the day's wins and losses rather than a true sell-through rate."),
+  ]);
+
+  // ── 5 · Refund watch ──
+  stack.push({
+    unbreakable: true,
+    stack: [
+      subHead("5 · Refund Watch", "Deposits being handed back, and the reasons given"),
+      statRow([
+        statCard(byKey.lead_refund_requests_mtd, num(byKey.lead_refund_requests_mtd ? byKey.lead_refund_requests_mtd.value : 0),
+          "deposit refund requests this month"),
+        statCard(byKey.lead_refund_released_mtd, fmtInr(byKey.lead_refund_released_mtd && byKey.lead_refund_released_mtd.value),
+          "deposit money released back this month"),
+        statCard(byKey.lead_refund_rate, fmtPct(byKey.lead_refund_rate && byKey.lead_refund_rate.value),
+          "of all depositors ever, requested a refund"),
+      ]),
+    ],
+  });
+  const refundChart = grainBlock("Refund Requests", ["lead_refund_requests"], lineDraw);
+  if (refundChart) stack.push(refundChart);
+
+  const reasons = grouped("lead_refund_reasons");
+  if (reasons.length) {
+    stack.push({
+      stack: [
+        { text: "Top Refund Reasons (driver-entered, all-time)", fontSize: 10, bold: true, color: INK, margin: [12, 6, 0, 3] },
+        ...reasons.map((r) => ({
+          text: [
+            { text: "· ", color: accent, bold: true },
+            { text: r.label, color: INK },
+            { text: `  —  ${num(r.reason_count)} request(s)`, color: MUTED },
+          ],
+          fontSize: 9, margin: [16, 1, 0, 0],
+        })),
+      ],
+      unbreakable: true,
+    });
+  }
+
+  return { stack, margin: [0, 0, 0, 0] };
 }
 
 function appUsageSection(metrics, color) {
@@ -3609,6 +4557,7 @@ async function renderPdf(reportDate, outDir, cfg) {
     };
     detailLinks.suvidha = await resolve("suvidha", getLatestReportUrl);
     detailLinks.product = await resolve("product", getLatestProductReportUrl);
+    detailLinks.lead = (await resolve("lead", getLatestLeadReportUrl)) || LEAD_DRIVE_URL;
   }
   const doc = buildDoc(data, reportDate, detailLinks);
   if (process.env.DEBUG_IDS === "true") {
@@ -3657,11 +4606,33 @@ const PRODUCT_CFG = {
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 
+// The "Lead Model Report": the wasted-trip recovery engine on its own, for sharing with the
+// people running the lead panel without handing over the whole business report. Same merged
+// 3-horizon layout and the same section content — this is a filter over the business report,
+// not a fork of it, so the two can never drift apart.
+const LEAD_CFG = {
+  mergedHorizons: true,
+  includeYearPage: true,
+  heroTitle: "LEAD MODEL REPORT",
+  filePrefix: "lead-report",
+  sectionNames: ["lead_model", "overall_leads"],
+  kpiGroups: ["Leads"],
+  includeDetailHandoff: false, // a detail report itself — nothing to hand off to
+  // The ONLY report that renders the lead model in full. The business report carries
+  // leadModelSummarySection() instead and links here.
+  leadModelFull: true,
+  // One KPI group (Leads, four cards) — three horizon pages meant three near-identical rows
+  // of four cards on three whole pages. Stacked into one.
+  compactKpiPages: true,
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
   // MERGED=true → the merged Business Report; PRODUCT=true → the Product Report;
-  // otherwise the plain daily layout.
+  // LEAD=true → the Lead Model Report; otherwise the plain daily layout.
   const cfg = process.env.PRODUCT === "true" ? PRODUCT_CFG
+    : process.env.LEAD === "true" ? LEAD_CFG
     : process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
@@ -3672,4 +4643,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG };
+module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG };

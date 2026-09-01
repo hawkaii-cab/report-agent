@@ -9,6 +9,7 @@
 //   WHATSAPP_RECIPIENTS_WEEKLY=+91…,+91…   weekly recipients (default: built-in list)
 //   WHATSAPP_RECIPIENTS_SUVIDHA=+91…,+91…  suvidha recipients (default: built-in list)
 //   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily business template (default)
+//   WHATSAPP_TEMPLATE_NAME_SUMMARY=daily_exception_summary  exception summary (default)
 //   WHATSAPP_TEMPLATE_NAME_SUVIDHA=daily_suvidha_report  suvidha template (default)
 //   WHATSAPP_TEMPLATE_NAME_WEEKLY=weekly_report    weekly template (default)
 //   WHATSAPP_TEMPLATE_LANG=en              (default)
@@ -64,7 +65,6 @@ function fmtDateForTemplate(dateStr) {
 const DEFAULT_RECIPIENTS = [
   "+919083346516",
   "+919971121413",
-  "+919368215106",
   "+919811978533",
   "+919837853929",
   "+919911961979",
@@ -73,6 +73,7 @@ const DEFAULT_RECIPIENTS = [
   "+919582104311",
   "+919997751340",
   "+918882511472",
+  "+917470468734",
 ];
 
 // Suvidha report audience — its own list, distinct from the exec daily list above.
@@ -85,7 +86,6 @@ const DEFAULT_SUVIDHA_RECIPIENTS = [
   "+919064983473",
   "+919997751340",
   "+917086925798",
-  "+919368215106",
   "+918882511472",
   "+919083346516",
 ];
@@ -104,6 +104,22 @@ const GRAINS = {
     filePrefix: "report",
     templateName: process.env.WHATSAPP_TEMPLATE_NAME || "daily_business_report",
     fileLabel: (d) => `cabswale-report-${d}.pdf`,
+    bodyValues: (d) => [fmtDateForTemplate(d)],
+    recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS),
+  },
+  // Daily exception summary — the one-page brief covering all four reports, sent JUST BEFORE
+  // the full business report so it lands first in the thread. Same exec recipient list as
+  // the daily grain (no separate env var by design — everyone who reads the full report
+  // should get the summary ahead of it).
+  //
+  // Its Interakt template is NOT the daily one: set WHATSAPP_TEMPLATE_NAME_SUMMARY to the
+  // approved template name once Meta clears it. Until then the default below will 4xx, which
+  // is why function.js isolates this send — a missing template must never block the report.
+  summary: {
+    filePrefix: "summary",
+    templateName:
+      process.env.WHATSAPP_TEMPLATE_NAME_SUMMARY || "daily_exception_summary",
+    fileLabel: (d) => `cabswale-summary-${d}.pdf`,
     bodyValues: (d) => [fmtDateForTemplate(d)],
     recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS),
   },

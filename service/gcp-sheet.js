@@ -181,8 +181,16 @@ async function backfillRange(fromISO, toISO) {
 // (dbY = day-before-yesterday) whose Google_cloud is still empty; NEVER overwrite an existing value
 // (manual entries / an already-rebuilt cell are preserved); NEVER touch yesterday/today (unsettled).
 // techExp is CREATE OR REPLACE'd from the sheet daily, so writing the identical net figure here keeps
-// both stores consistent — the next rebuild re-affirms the same value. The billing net formula is the
-// exact one gcpNetCost() uses (SUM(cost)+SUM(credits), Pacific-day). Called at the start of the daily
+// both stores consistent — the next rebuild re-affirms the same value. That only holds because of the
+// nightly ordering, which is load-bearing:
+//   04:00 IST  this MERGE puts the settled GCP cost into techExp
+//   04:01-04:09  reports build, all reading the same techExp
+//   ~04:10 IST syncGcpCostToSheet() (function.js) writes the SAME figures into the "Tech exp" sheet
+//   05:00 IST  "Nightly Sync - Tech Exp" rebuilds techExp from that sheet -> re-affirms, wipes nothing
+// The rebuild used to run at 04:06 IST — between step 2 and step 3 — so it dropped the newest day's
+// value (not yet in the sheet) mid-run, and reports built after it disagreed with reports built
+// before. See the SCHEDULING INVARIANT note in reports/run.js. The billing net formula is the exact
+// one gcpNetCost() uses (SUM(cost)+SUM(credits), Pacific-day). Called at the start of the daily
 // rollup (reports/run.js) so the report reads a fresh techExp regardless of the sheet's timing.
 async function syncGcpCostToTechExp() {
   const dbY = addDays(yesterdayIST(), -1); // today(IST) - 2

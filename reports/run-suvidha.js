@@ -26,6 +26,7 @@ const REPORTS = [
   require('./suvidha-agents'),
   require('./border-tax-requests'),
   require('./challan-analytics'),
+  require('./challanwala'),
   require('./consumption'),
   require('./value-drivers'),
   require('./month-progress'),

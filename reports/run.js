@@ -32,6 +32,7 @@ const REPORTS = [
   require('./driver-ltv'),
   require('./daily-arpu'),
   require('./trips'),
+  require('./lead-model'),
   require('./routes'),
   require('./expense'),
   require('./tech-expense'),
@@ -116,6 +117,24 @@ async function runRollup(reportDate) {
 
   await applyViews();
 
+  // Two bases are frozen every day, and the report reads the SECOND one:
+  //   total_balance   — SUM(balance), no filter. The ORIGINAL definition. Overdrawn drivers
+  //                     net off, so it is a NET POSITION, not a liability. Kept only so the
+  //                     pre-2026-08-18 history stays intact and the basis change is auditable.
+  //   total_liability — SUM(balance) WHERE balance > 0, test drivers excluded. The CURRENT
+  //                     definition of `driver_wallet_balance` (redefined 2026-08-18): what
+  //                     cabswale actually owes drivers. You do not owe a negative balance.
+  //
+  // ⚠ total_liability CANNOT BE BACKFILLED. Rows written before 2026-08-18 have it NULL and
+  // must stay NULL. `currentDriverBalance` is current-state only, there is no frozen per-day
+  // balance anywhere (DriverDailySnapshot has no balance column), and replaying
+  // driverWalletTransactions misestimates the overdraft component by ~60% (-Rs.5.66L replayed
+  // vs -Rs.3.52L actual), so any reconstruction would be invented precision. The reader in
+  // reports/driver-wallet-balance.js therefore SKIPS null days rather than falling back to
+  // total_balance — silently mixing the two bases would put a fake ~3.3% step in the trend.
+  //
+  // The test-driver exclusion is a no-op on this table (it holds none) but is written out
+  // anyway so the definition is self-documenting and survives the mirror gaining one.
   console.log("  syncing daily driver wallet balance...");
   try {
     await query(`
@@ -123,14 +142,21 @@ async function runRollup(reportDate) {
       USING (
         SELECT
           DATE(@d) AS syncedAt,
-          SUM(balance) AS total_balance
+          SUM(balance) AS total_balance,
+          SUM(IF(balance > 0
+                 AND driverId NOT IN (
+                   SELECT driverId
+                   FROM \`bwi-cabswalle.businessDataset.TestingDriverId\`
+                   WHERE driverId IS NOT NULL
+                 ), balance, 0)) AS total_liability
         FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
       ) S
       ON T.syncedAt = S.syncedAt
       WHEN MATCHED THEN
-        UPDATE SET total_balance = S.total_balance
+        UPDATE SET total_balance = S.total_balance, total_liability = S.total_liability
       WHEN NOT MATCHED THEN
-        INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
+        INSERT (syncedAt, total_balance, total_liability)
+        VALUES (S.syncedAt, S.total_balance, S.total_liability)
     `, { d: reportDate });
   } catch (err) {
     console.warn("  WARNING: Could not sync driver wallet balance:", err.message);
@@ -150,7 +176,18 @@ async function runRollup(reportDate) {
   }
 
   // techExp staleness guard. expenses.techExp is CREATE OR REPLACE'd from the "Tech exp" Google
-  // Sheet by a scheduled query at 04:06 IST. That job is all-or-nothing: ONE unparseable date cell
+  // Sheet by the "Nightly Sync - Tech Exp" scheduled query.
+  //
+  // SCHEDULING INVARIANT — that job must never fire while this rollup is running. It was at 04:06
+  // IST (22:36 UTC), i.e. INSIDE this run (04:00–04:09 IST), and the CREATE OR REPLACE wipes the
+  // Google_cloud values syncGcpCostToTechExp() MERGEs in above (the sheet's column is empty for
+  // recent days). Reports built before the rebuild saw those values, reports built after did not,
+  // so `tech_expenses` and `profit` disagreed on days when the ~1s race went the wrong way —
+  // 2026-08-07 (₹4,681 vs ₹1,947) and 2026-08-09 (₹7,057 vs ₹5,144); 2026-08-08 won it by 1.2s and
+  // looked fine. Moved to 05:00 IST (23:30 UTC) on 2026-08-10 so it lands after the rollup ends.
+  // If the rollup's start time ever moves, move this job too.
+  //
+  // That job is all-or-nothing: ONE unparseable date cell
   // (a date typed as text, e.g. '7/19/2026') aborts the whole rebuild and leaves techExp frozen at
   // its last good day — it has happened twice (2026-07-14, 2026-07-22).
   //
@@ -171,7 +208,7 @@ async function runRollup(reportDate) {
         `date is ${reportDate}. Tech Expense figures for the missing days are NOT real — the view ` +
         `dilutes the last known month total across the extra days, producing a fake downward trend. ` +
         `Cause is almost always a date cell entered as TEXT in the "Tech exp" sheet, which fails the ` +
-        `04:06 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
+        `05:00 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
         `\`bwi-cabswalle.expenses.techExp\` AS SELECT * FROM \`bwi-cabswalle.expenses.ext_techExpRaw\` ` +
         `WHERE Date_ IS NOT NULL`
       );

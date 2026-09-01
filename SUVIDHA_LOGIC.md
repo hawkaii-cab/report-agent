@@ -19,6 +19,14 @@
 | **Test drivers** | Wallet-based numbers exclude drivers in `businessDataset.TestingDriverId`. Payments-based and request-table numbers do **not**. |
 | **Rank in priorValue** | In the agents / border-tax / challan / club sections, the stored `priorValue` is a **display rank**, not a prior-day value — those sections show no % change. |
 
+⚠ **`businessDataset.Suvidha*` carries only the COMPLETED requests — it has no failure side.** Verified 2026-08-12 for border tax: all 42,117 `SuvidhaBorderTax` rows join to `production.borderTaxRequests` by `id = docId`, and 15,181 of the 15,186 rows in the last three months carry production `status = 'completed'`. The full request lifecycle — `completed` / `cancelled` / `refunded` / `expired` / `pending` / `paymentInitiated` — lives **only** in `production.borderTaxRequests` (sibling tables: `stateTaxRequests`, `allIndiaTaxRequests`), together with `cancelledDetailsCancelReason` and `cancelledDetailsCancelledByName`.
+
+Consequences, and they are large:
+- **Revenue is right, the rate is not.** Revenue must stay on the completed rows (nothing is earned otherwise), but any *completion rate* computed from `businessDataset` is completed ÷ completed ≈ 100% by construction. Border tax reads **97% there and 55% against all created requests** (12 Jul – 11 Aug 2026: 12,251 created, 6,752 completed, 2,220 cancelled, 3,240 refunded).
+- **Dedup before counting production.** `production.borderTaxRequests` is a curated one-row-per-request table (80,374 rows / 80,372 docIds — still take `ROW_NUMBER() OVER (PARTITION BY docId ORDER BY updatedAt DESC) = 1`). `production.borderTaxRequestsRaw` is the append-only change log at ~3 rows per request; counting it directly trebles everything.
+- **Reasons live on `refunded`, not `cancelled`.** 99.6% of `status = 'cancelled'` rows have a blank reason; the refunded rows carry the free text — and it is free text (`server error` / `Server Error` / `Server Issue` / `site not working` are one cause), so it must be folded into canonical buckets before it means anything.
+- **Two funnels now read the production tables** (2026-08-13): the Border Tax and State Tax funnels each **continue into a request tail** — created / completed / cancelled+refunded / expired / pending / payment-initiated / amount-added, counted in requests from `production.borderTaxRequests` and `production.stateTaxRequests`. Appended to the same funnel, not a separate block, so one page shows the end-to-end process. Both funnels **stopped reading `businessDataset` entirely**; their old "Request created" step was really *drivers who already had a completed request*. Shared module `reports/request-lifecycle.js`; full spec in `BUSINESS_REPORT_LOGIC.md` §23c-ii and §23d-ii. Challan is **excluded** — its production table died on 2026-07-17, see §23b. `out/bordertax-performance-2026-08-11.csv` was the first cut of the full picture.
+
 ---
 
 ## 1. Suvidha Revenue & Collection (`reports/suvidha.js` → report `suvidha`)
@@ -228,7 +236,40 @@ Source: `businessDataset.SuvidhaBorderTax` (holds only completed requests) + `bu
 
 ---
 
+## 7a. Challanwala (`reports/challanwala.js` → report `challanwala`)
+
+Added **2026-08-13**. Answers one question: of the challans drivers hand us, which side actually finishes the job — Cabswale in-house, or the Challanwala partner? Both parties are reported on **identical stages** so they compare directly, and the partner's own approval pipeline is broken out so a rejection can be attributed rather than just counted.
+
+View **`reporting.v_challanwala_daily`** ← `businessDataset.SubChallanRequests`, one row per (IST `createdAt` day × settlement party). Every column is a `COUNTIF` or `SUM`, so the module rolls day/week/month by summing rows — each sub-challan has exactly one created day and one party, so summing never double-counts.
+
+⚠ **TESTING DRIVERS ARE EXCLUDED** (`businessDataset.TestingDriverId`, 30 ids) — and here it changes the story, not just the totals. Of 213 raw rows **31 are test traffic**, and **all six `cancelled` rows and all six `pending` rows are test-only**. Reporting the raw table invents a cancellation problem that does not exist: in live data **nothing has ever been cancelled**, failures surface as `refunded`. Two further rows carry a NULL partner (one is literally `id = 'test123'`) and drop out with them — `partnerDetails_id NOT IN (...)` is NULL-rejecting, which is the behaviour we want. **§7's `v_challan_requests_daily` does NOT yet apply this filter**, so its counts still include test traffic.
+
+**Grain.** One row = one SUB-challan. A driver's request can carry several: 180 sub-challans / 102 requests / 92 drivers over 2026-07-15 → 2026-08-12 (1.76 per request).
+
+**Sections** (each metric × prev day / week-to-date / month-to-date, suffix `_prev` / `_week` / `_month`):
+
+| Section | Contents |
+|---|---|
+| `headline` | handled · completed · refunded · processing · pending · cancelled · completion rate · avg hours to settle |
+| `party` | the same stages + rate + turnaround, for `cabswale` and `challanwala` separately |
+| `pipeline` | Challanwala's own states: APPROVAL_APPROVED, COMPLETED, ASSIGNED_TO_CHALLANTEAM, START_WORKING_ON_CHALLAN, PENDING, ADMIN_REJECTED, CHALLANTEAM_REJECTED |
+| `ai_agent` | agent completed / failed / cancelled — **cabswale side only**, no partner row has ever carried an agent status |
+| `routing` | challan type × party |
+| `money` | face value · charged · reduction · collected · Cabswale SC · Challanwala SC · GST · gateway · refund exposure |
+
+**`challanWalaStatus` is an EMPTY STRING, not NULL, on cabswale rows** — it is the partner's field and is only meaningful where `settlement_by = 'challanwala'`. Its two rejection states map **exactly** onto the refunds: `ADMIN_REJECTED` + `CHALLANTEAM_REJECTED` = the refunded count, every time.
+
+⚠ **Two different amounts, and they do not always agree.** `challanAmount` is the challan's **face** value; `amountBreakdown_amount` is what the driver was **charged**. They match on 119 of the 131 completed live sub-challans — and on **every single** challanwala/Online row — but on **12 rows** (9 Virtual court, 3 Physical court, all cabswale-settled) the charge is far below face, **₹45,100** lower in total. That is either a genuine court reduction or a data problem. Both figures are carried and the gap is reported as its own metric (`completed_reduction`, `completed_reduced_n`); **do not book it as revenue or as a driver saving until it is confirmed with ops.** With this split the money reconciles on both sides: charged + Cabswale SC + Challanwala SC + GST + gateway = collected.
+
+**Turnaround** is stored as `completed_hours_sum` + `completed_hours_n`, never as a pre-computed average, so the module can average correctly over any date range.
+
+**Findings on the first run** (live, 2026-07-15 → 2026-08-12): Cabswale settled 110 sub-challans at a **90% completion rate** and a 20 h median; Challanwala handled 70 at **46%**, with 36% still processing and a 28 h median. Routing is near-total: **every Online challan goes to the partner, and 105 of 117 Virtual court challans stay in-house.** Cabswale's service charge is earned on **both** sides (₹15,400 in-house + ₹5,700 on partner-settled).
+
+---
+
 ## 7. Challan Analytics (`reports/challan-analytics.js` → report `challan_analytics`)
+
+⚠ **This section does NOT exclude testing drivers** — see §7a. Its counts include the 31 test rows, which is where all six `cancelled` and all six `pending` sub-challans come from.
 
 ### 7.1 The view: `reporting.v_challan_requests_daily`
 

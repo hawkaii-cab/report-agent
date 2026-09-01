@@ -393,4 +393,277 @@ function pctBarChart(items, opts = {}) {
   });
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, pctBarChart, fmtShort };
+// Stacked bars — two or more parts of one whole per period, e.g. leads sold vs leads expired
+// unsold. Legend sits under the axis, as in the reference design.
+//   labels = ['Jun 8', 'Jun 15', ...]  (already formatted for the axis)
+//   series = [{ name, color, values: [n numbers] }]   bottom -> top of the stack
+//
+// opts.percent = true draws it as a 100% stack: every bar is full height and the segments are
+// each period's SHARE, which is what makes the mix comparable across periods of very different
+// size. Normalising throws the volume away, so the period's raw total is printed above each
+// bar — without it a bar that is 100% expired out of 1 lead looks identical to one out of 500.
+// A period with no data at all draws nothing rather than an empty full-height bar.
+function stackedBarChart(labels, series, opts = {}) {
+  const { width = 515, height = 150, showLegend = true, percent = false } = opts;
+  const totals = labels.map((_, i) =>
+    series.reduce((sum, s) => sum + (Number(s.values[i]) || 0), 0));
+  const valueAt = (s, i) => {
+    const raw = Number(s.values[i]) || 0;
+    if (!percent) return raw;
+    return totals[i] > 0 ? (raw / totals[i]) * 100 : null; // null => nothing drawn
+  };
+  // Every real segment carries its own share label; a zero-height phantom bar stacked on top
+  // carries the period total. (One ECharts series has one label, so the total needs its own
+  // series — it is left out of legend.data, so it never shows up in the legend.)
+  const barSeries = series.map((s) => ({
+    type: 'bar', name: s.name, stack: 'total', barMaxWidth: 34,
+    data: labels.map((_, i) => valueAt(s, i)),
+    // Near-flat fill: a strong gradient would put each segment's pale end against the
+    // next segment's dark end, reading as a band that isn't in the data.
+    itemStyle: {
+      color: vGrad([{ offset: 0, color: rgba(s.color, 0.95) }, { offset: 1, color: rgba(s.color, 0.87) }]),
+    },
+    label: percent
+      ? { show: true, position: 'inside', fontSize: 7.5, fontWeight: 'bold', color: '#FFFFFF',
+          formatter: (o) => (o.value >= 12 ? Math.round(o.value) + '%' : '') }
+      : { show: false },
+  }));
+  if (percent) {
+    barSeries.push({
+      type: 'bar', stack: 'total', barMaxWidth: 34, silent: true,
+      data: labels.map(() => 0),
+      itemStyle: { color: 'transparent' },
+      label: { show: true, position: 'top', fontSize: 7, color: '#6b7280',
+        formatter: (o) => (totals[o.dataIndex] > 0 ? fmtShort(totals[o.dataIndex]) : '') },
+    });
+  }
+  return render(width, height, {
+    legend: showLegend
+      ? { data: series.map((s) => s.name), bottom: 0, left: 'center', itemWidth: 10, itemHeight: 8,
+          itemGap: 16, textStyle: { fontSize: 8, color: '#555' } }
+      : { show: false },
+    // Extra right padding in percent mode: the total sits centred above the last bar and
+    // would otherwise be clipped by the grid edge (a 3-digit total loses its last digit).
+    grid: { left: 6, right: percent ? 24 : 14, top: percent ? 20 : 12, bottom: showLegend ? 20 : 4, containLabel: true },
+    xAxis: {
+      type: 'category', data: labels,
+      axisLine: { lineStyle: { color: '#d0d0d0' } }, axisTick: { show: false },
+      axisLabel: { color: '#888', fontSize: 8, interval: 0, hideOverlap: false },
+    },
+    yAxis: percent
+      ? { type: 'value', max: 100, splitLine: { lineStyle: { color: '#eee' } },
+          axisLabel: { color: '#aaa', fontSize: 8, formatter: (v) => v + '%' } }
+      : { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eee' } },
+          axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtShort } },
+    series: barSeries,
+  });
+}
+
+// Lead-model recovery flow — a Sankey-style band diagram of the wasted-trip recovery
+// engine, hand-rolled as an SVG string. Every other chart here is ECharts SSR; this one needs
+// exact control of band geometry and in-band labels, which a generic sankey series does not
+// give. pdfmake embeds it through the same { svg } node as the ECharts output.
+//
+//   Trips created --+-- Called (number exchange) ..... the existing model, flow ends here
+//                   +-- Wasted (uncalled) --+-- never entered the panel (leaks away)
+//                                           +-- Into the lead panel --+-- Sold (unlocked)
+//                                                                     +-- Expired unsold
+//                                                                     +-- Still open
+//
+// "Still open" is the deliberate remainder — converted minus sold minus expired. It covers
+// both a lead that is priced and inside its validity window AND one not yet priced; neither
+// has an outcome, and lumping them keeps the outcome bands summing exactly to the panel.
+//
+// Band heights are proportional to `created`, EXCEPT that any non-zero stage is floored at
+// MIN_BAND pt — a stage of 3 trips out of 3,000 must still read as a visible band rather than
+// vanish. Every band therefore carries its own printed count: the geometry shows the shape,
+// the labels carry the truth.
+//   stages = { created, called, wasted, converted, sold, expired }
+function recoveryFlowChart(stages, opts = {}) {
+  const {
+    width = 515, height = 250,
+    // Semantic colours, on-brand: indigo = the existing number-exchange model, neutral gray
+    // = wasted, gold = sold (money recovered), coral = expired (wasted a second time).
+    calledColor = '#1E104E', wastedColor = '#9FAAB6', leakColor = '#E8ECEF',
+    soldColor = '#E0A21A', expiredColor = '#FF653F', openColor = '#C7D0D8',
+    ink = '#1E104E', muted = '#6b7280',
+  } = opts;
+
+  const n = (v) => Math.max(0, Number(v) || 0);
+  const created = n(stages.created), called = n(stages.called), wasted = n(stages.wasted);
+  const converted = n(stages.converted), sold = n(stages.sold), expired = n(stages.expired);
+  const stillOpen = Math.max(0, converted - sold - expired);
+
+  const fmt = (v) => Math.round(v).toLocaleString('en-IN');
+  const pct = (a, b) => {
+    if (!(b > 0)) return '—';
+    const p = (a / b) * 100;
+    return (p > 0 && p < 10 ? p.toFixed(1) : String(Math.round(p))) + '%';
+  };
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  if (created <= 0) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="54" viewBox="0 0 ${width} 54">` +
+      `<text x="${width / 2}" y="30" font-family="Ubuntu, sans-serif" font-size="8" fill="${muted}" ` +
+      `text-anchor="middle">No trips created in this window yet.</text></svg>`;
+  }
+
+  const PAD_T = 17;       // top caption row
+  const GAP = 15;         // white channel between the called flow and the wasted flow
+  const BOT_ROWS = 34;    // two caption rows under the bands
+  const LEGEND_H = 40;
+  const TRACK = height - PAD_T - BOT_ROWS - LEGEND_H;
+  const MIN_BAND = 2.6;
+  const xTaper = Math.round(width * 0.30);  // where the wasted band starts narrowing
+  const xSplit = Math.round(width * 0.52);  // where the panel splits into outcomes
+
+  const txt = (x, y, s, o = {}) =>
+    `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="Ubuntu, sans-serif" ` +
+    `font-size="${o.size || 6.6}" fill="${o.fill || muted}"` +
+    `${o.bold ? ' font-weight="bold"' : ''}${o.anchor ? ` text-anchor="${o.anchor}"` : ''}` +
+    `${o.spacing ? ` letter-spacing="${o.spacing}"` : ''}>${esc(s)}</text>`;
+  const rect = (x, y, w, h, fill) =>
+    `<rect x="${x}" y="${y.toFixed(2)}" width="${w}" height="${Math.max(0, h).toFixed(2)}" fill="${fill}"/>`;
+  // Cubic-bezier band between two vertical edges — the Sankey ribbon.
+  const ribbon = (x0, y0t, y0b, x1, y1t, y1b, fill) => {
+    const cx = (x0 + x1) / 2;
+    return `<path d="M${x0},${y0t.toFixed(2)} C${cx},${y0t.toFixed(2)} ${cx},${y1t.toFixed(2)} ` +
+      `${x1},${y1t.toFixed(2)} L${x1},${y1b.toFixed(2)} C${cx},${y1b.toFixed(2)} ${cx},` +
+      `${y0b.toFixed(2)} ${x0},${y0b.toFixed(2)} Z" fill="${fill}"/>`;
+  };
+
+  const out = [];
+  const usable = TRACK - GAP;
+  const scale = usable / created;
+  const band = (v) => (v > 0 ? Math.max(v * scale, MIN_BAND) : 0);
+
+  // --- level 1: created splits into called + wasted (they sum to created by construction) ---
+  let hCalled = band(called), hWasted = band(wasted);
+  const fit = usable / Math.max(usable, hCalled + hWasted); // undo any overshoot from the floor
+  hCalled *= fit; hWasted *= fit;
+  const yCalled = PAD_T;
+  const yWasted = yCalled + hCalled + GAP;
+  const yWastedBot = yWasted + hWasted;
+
+  // --- level 2: every wasted trip lands in exactly one of four outcomes, so the right-hand
+  // stack always fills the wasted band exactly — no ragged white space when the panel is
+  // still small. "Never listed" is the share that was wasted but never entered the panel. ---
+  const neverListed = Math.max(0, wasted - converted);
+  // `den`/`denLabel` are the share each outcome is quoted against — the three panel outcomes
+  // against the panel, "never listed" against everything wasted. Carried on the band so a
+  // callout can print the same share the captions do.
+  const outcomes = [
+    { v: sold, color: soldColor, label: 'Sold', onDark: true, den: converted, denLabel: 'of panel' },
+    { v: expired, color: expiredColor, label: 'Expired unsold', onDark: true, den: converted, denLabel: 'of panel' },
+    { v: stillOpen, color: openColor, label: 'Still open', onDark: false, den: converted, denLabel: 'of panel' },
+    { v: neverListed, color: leakColor, label: 'Never listed', onDark: false, den: wasted, denLabel: 'of wasted' },
+  ].filter((o) => o.v > 0);
+
+  const SPLIT_GAP = 2;                                     // hairline between outcome bands
+  const gaps = Math.max(0, outcomes.length - 1) * SPLIT_GAP;
+  // Heights proportional to `wasted`, floored so a handful of trips still shows, then
+  // normalised so the stack (bands + hairlines) is exactly as tall as the wasted band.
+  const raw = outcomes.map((o) => (wasted > 0 ? Math.max((o.v / wasted) * hWasted, MIN_BAND) : 0));
+  const rawSum = raw.reduce((s, h) => s + h, 0) || 1;
+  const norm = raw.map((h) => (h / rawSum) * Math.max(0, hWasted - gaps));
+
+  // called — constant-height band running the full width
+  out.push(rect(0, yCalled, width, hCalled, calledColor));
+  // wasted — solid to xTaper, then fans into its outcome bands
+  out.push(rect(0, yWasted, xTaper, hWasted, wastedColor));
+
+  let ySrc = yWasted, yDst = yWasted;
+  const placed = [];
+  outcomes.forEach((o, i) => {
+    const hSrc = (raw[i] / rawSum) * hWasted;              // its slice of the solid band
+    const h = norm[i];                                     // its band on the right
+    out.push(ribbon(xTaper, ySrc, ySrc + hSrc, xSplit, yDst, yDst + h, o.color));
+    out.push(rect(xSplit, yDst, width - xSplit, h, o.color));
+    placed.push({ ...o, y: yDst, h });
+    ySrc += hSrc;
+    yDst += h + SPLIT_GAP;
+  });
+
+  // --- in-band labels, only where the band is tall enough to hold the text ---
+  if (hCalled >= 13) out.push(txt(11, yCalled + hCalled / 2 + 3, `Called · ${fmt(called)}`,
+    { size: 8.5, bold: true, fill: '#FFFFFF' }));
+  if (hWasted >= 13) out.push(txt(11, yWasted + hWasted / 2 + 3, `Wasted · ${fmt(wasted)}`,
+    { size: 8.5, bold: true, fill: ink }));
+  placed.forEach((o) => {
+    if (o.h < 11) return;
+    out.push(txt(xSplit + 9, o.y + o.h / 2 + 3, `${o.label} · ${fmt(o.v)}`,
+      { size: 8, bold: true, fill: o.onDark ? '#FFFFFF' : ink }));
+  });
+
+  // --- callouts for the hairline bands ---
+  // A stage of a dozen leads out of thousands is floored to a 2.6pt band: it is visible, but it
+  // cannot hold its own label, and a caption parked at the foot of the chart names a line the
+  // eye can't connect it to (that was the old EXPIRED UNSOLD caption — it sat under "Never
+  // listed", four bands away from the coral hairline it described). Each unlabelled band now
+  // prints its label in its own colour inside the free right-hand space of the roomiest band
+  // below it, with a leader line running back up to the hairline it names.
+  // `Sold` is exempt: its caption already sits in the white channel immediately above the
+  // stack, touching its own band.
+  const calloutFor = {};   // label -> true, so the fallback captions know what was drawn
+  placed.forEach((o, i) => {
+    if (o.h >= 11 || o.label === 'Sold') return;
+    // roomiest band below — the leader may cross the bands in between, which is what makes it
+    // readable as a pointer rather than as another band's label.
+    const host = placed.slice(i + 1).filter((b) => b.h >= 16).sort((a, b) => b.h - a.h)[0];
+    if (!host) return;
+    const hostY = host.y + 11 + Object.keys(calloutFor).length * 11; // stack multiple callouts
+    if (hostY > host.y + host.h - 4) return;
+    const lx = width - 6;
+    out.push(`<path d="M${lx},${(o.y + o.h / 2).toFixed(2)} L${lx},${(hostY - 2.5).toFixed(2)} ` +
+      `L${lx - 4},${(hostY - 2.5).toFixed(2)}" stroke="${o.color}" stroke-width="0.9" fill="none"/>`);
+    out.push(txt(lx - 7, hostY, `${o.label.toUpperCase()} · ${fmt(o.v)} · ${pct(o.v, o.den)} ${o.denLabel}`,
+      { bold: true, spacing: 0.5, anchor: 'end', fill: o.color }));
+    calloutFor[o.label] = true;
+  });
+
+  // --- captions. The top row frames the source and the called branch; the sold caption sits
+  // in the white channel just above the split; the handoff sits under the taper. ---
+  out.push(txt(0, 10, `TRIPS CREATED · ${fmt(created)}`, { bold: true, spacing: 0.5 }));
+  out.push(txt(width, 10, `CALLED (NUMBER EXCHANGE) · ${fmt(called)} · ${pct(called, created)}`,
+    { bold: true, spacing: 0.5, anchor: 'end', fill: calledColor }));
+  if (sold > 0) {
+    out.push(txt(width, yWasted - 4, `LEADS SOLD · ${fmt(sold)} · ${pct(sold, converted)} of panel`,
+      { bold: true, spacing: 0.5, anchor: 'end', fill: soldColor }));
+  }
+  const row1 = yWastedBot + 12;
+  out.push(txt(xTaper + (xSplit - xTaper) / 2, row1,
+    `WASTED INTO LEAD PANEL · ${fmt(converted)} · ${pct(converted, wasted)} of wasted`,
+    { bold: true, spacing: 0.5, anchor: 'middle' }));
+  // Fallback only: when the expired band is tall enough to carry its own in-band label, or
+  // when no band below had room for a callout, the count still has to appear somewhere.
+  if (expired > 0 && !calloutFor['Expired unsold']) {
+    const expiredBand = placed.find((o) => o.label === 'Expired unsold');
+    if (!(expiredBand && expiredBand.h >= 11)) {
+      out.push(txt(width, row1, `EXPIRED UNSOLD · ${fmt(expired)} · ${pct(expired, converted)} of panel`,
+        { bold: true, spacing: 0.5, anchor: 'end', fill: expiredColor }));
+    }
+  }
+
+  // --- legend: 3 x 2, one entry per band the eye has to tell apart ---
+  const legend = [
+    [calledColor, 'Number-exchange trips (existing model)'],
+    [wastedColor, 'Wasted trips entering the lead panel'],
+    [soldColor, 'Leads sold — number unlocked'],
+    [expiredColor, 'Leads expired unsold (lost twice)'],
+    [openColor, 'Still open — no verdict yet'],
+    [leakColor, 'Wasted, never listed as a lead'],
+  ];
+  const colW = Math.floor(width / 3);
+  const legTop = height - LEGEND_H + 10;
+  legend.forEach(([color, label], i) => {
+    const lx = (i % 3) * colW;
+    const ly = legTop + Math.floor(i / 3) * 14;
+    out.push(`<circle cx="${lx + 4.5}" cy="${(ly - 2.5).toFixed(1)}" r="4.2" fill="${color}"/>`);
+    out.push(txt(lx + 13, ly, label, { size: 7.2, fill: ink }));
+  });
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
+    `viewBox="0 0 ${width} ${height}">${out.join('')}</svg>`;
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, pctBarChart, stackedBarChart, recoveryFlowChart, fmtShort };

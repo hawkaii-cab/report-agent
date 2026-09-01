@@ -10,7 +10,12 @@ npm run report:pdf                       # render yesterday's PDF → out/report
 REPORT_DATE=2026-05-19 npm run report:run
 REPORT_DATE=2026-05-19 npm run report:pdf
 AI_INSIGHTS=true  npm run report:run     # opt in to AI insight prose (off by default)
+npm run report:exception:run             # exception summary rollup -> reporting.ReportExceptions
+npm run report:exception:pdf             # render out/summary-<date>.pdf
+EXCEPTION_AI=false npm run report:exception:run   # skip its AI prose (numbers still computed)
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
+npm run sheet:b2c                        # B2C Google Sheet: insert yesterday's row at the top + fill it
+B2C_SHEET_DRY=true npm run sheet:b2c     # print the plan, write nothing
 ```
 
 Both entry points read the **`REPORT_DATE` env var, NOT argv** — passing the date as a positional argument to `node service/render.js` is silently ignored and you'll get a PDF for the default day. See `service/render.js:354` and `reports/run.js`.
@@ -70,7 +75,7 @@ Render contract: `render.js` ONLY reads `reporting.ReportMetrics` / `reporting.R
 
 ## Logic documentation — keep in sync (MANDATORY)
 
-`SUVIDHA_LOGIC.md` and `BUSINESS_REPORT_LOGIC.md` (repo root) document, for every number in the Suvidha and daily business reports: the source BigQuery table, the exact filter conditions, and the formula. **Whenever you change any metric's logic — a SQL view, a report module's query/filter/formula, a new metric, a removed metric, a renamed category — update the matching section of these .md files in the SAME change.** They are the human-readable source of truth for "where does this number come from"; a stale entry is worse than none.
+`SUVIDHA_LOGIC.md`, `BUSINESS_REPORT_LOGIC.md` and `EXCEPTION_SUMMARY_LOGIC.md` (repo root) document, for every number in the Suvidha, daily business and exception-summary reports: the source BigQuery table, the exact filter conditions, and the formula. `EXCEPTION_SUMMARY_LOGIC.md` additionally owns every detection threshold, direction rule and exclusion — change a threshold and update it there. **Whenever you change any metric's logic — a SQL view, a report module's query/filter/formula, a new metric, a removed metric, a renamed category — update the matching section of these .md files in the SAME change.** They are the human-readable source of truth for "where does this number come from"; a stale entry is worse than none.
 
 ## Domain model (do not confuse)
 

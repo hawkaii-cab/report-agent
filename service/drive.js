@@ -62,9 +62,18 @@ const REPORT_KINDS = {
     folderId: process.env.DRIVE_PRODUCT_FOLDER_ID || "1hYxFdYCx4ugmel53zzHUpgyAVQUxlZKm",
     prefix: "product-report",
   },
+  // The Lead Model report, split out of the business report on 2026-08-11 (the business
+  // report now carries only a one-page summary and links here).
+  lead: {
+    folderId: process.env.DRIVE_LEAD_FOLDER_ID || "16AJuNC7URm5lvJUEY-ocTlEpDGHis7A3",
+    prefix: "lead-report",
+  },
 };
 for (const k of Object.values(REPORT_KINDS)) {
-  k.folderUrl = `https://drive.google.com/drive/folders/${k.folderId}`;
+  // Every kind ships a real folder id, so this is normally a string. It stays null-safe only
+  // so an explicitly blank DRIVE_*_FOLDER_ID disables that kind cleanly instead of uploading
+  // to a folder called "null" — callers can then tell "no folder" from "folder, no file yet".
+  k.folderUrl = k.folderId ? `https://drive.google.com/drive/folders/${k.folderId}` : null;
   k.latestName = `${k.prefix}-latest.pdf`;
   k.nameRe = new RegExp(`^${k.prefix}-(\\d{4}-\\d{2}-\\d{2})\\.pdf$`);
   k.dateOf = (name) => name.slice(k.prefix.length + 1, k.prefix.length + 11);
@@ -74,6 +83,8 @@ const FOLDER_ID = REPORT_KINDS.suvidha.folderId;
 const FOLDER_URL = REPORT_KINDS.suvidha.folderUrl;
 const PRODUCT_FOLDER_ID = REPORT_KINDS.product.folderId;
 const PRODUCT_FOLDER_URL = REPORT_KINDS.product.folderUrl;
+const LEAD_FOLDER_ID = REPORT_KINDS.lead.folderId;
+const LEAD_FOLDER_URL = REPORT_KINDS.lead.folderUrl;   // null until DRIVE_LEAD_FOLDER_ID is set
 
 function driveClient() {
   // OAuth-as-user first: Google gives service accounts zero storage quota, so SA uploads
@@ -135,6 +146,7 @@ async function findLatestFile(drive, kind) {
 // The fileId is stable (content is updated in place), so the URL printed in one
 // day's business report keeps opening the newest PDF on every later day too.
 async function getLatestUrl(kind) {
+  if (!kind.folderId) return null;   // kind not configured yet (see REPORT_KINDS.lead)
   const latest = await findLatestFile(driveClient(), kind);
   return latest ? `https://drive.google.com/file/d/${latest.id}/view` : null;
 }
@@ -228,9 +240,18 @@ const uploadProductReport = (reportDate, outDir) => uploadReport(REPORT_KINDS.pr
 const cleanupOldProductReports = () => cleanupOldReports(REPORT_KINDS.product);
 const getLatestProductReportUrl = () => getLatestUrl(REPORT_KINDS.product);
 
+const uploadLeadReport = (reportDate, outDir) => uploadReport(REPORT_KINDS.lead, reportDate, outDir);
+const cleanupOldLeadReports = () => cleanupOldReports(REPORT_KINDS.lead);
+const getLatestLeadReportUrl = () => getLatestUrl(REPORT_KINDS.lead);
+
 async function main() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
   for (const [label, kind] of Object.entries(REPORT_KINDS)) {
+    if (!kind.folderId) {
+      console.log(`drive upload (${label}) — skipped, no folder configured ` +
+        `(set DRIVE_${label.toUpperCase()}_FOLDER_ID)`);
+      continue;
+    }
     console.log(`drive upload (${label}) — ${reportDate} (IST) → folder ${kind.folderId}`);
     try {
       const up = await uploadReport(kind, reportDate);
@@ -258,8 +279,13 @@ module.exports = {
   uploadProductReport,
   cleanupOldProductReports,
   getLatestProductReportUrl,
+  uploadLeadReport,
+  cleanupOldLeadReports,
+  getLatestLeadReportUrl,
   FOLDER_ID,
   FOLDER_URL,
   PRODUCT_FOLDER_ID,
   PRODUCT_FOLDER_URL,
+  LEAD_FOLDER_ID,
+  LEAD_FOLDER_URL,
 };

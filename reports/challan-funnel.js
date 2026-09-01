@@ -3,8 +3,8 @@
 //
 // The measurement unit changes partway down, and that is stated per step rather than hidden:
 //
-//   steps 1-2  unit = distinct drivers  (production.driverAppScreenCountEvents)
-//   steps 3-6  unit = sub-challans      (businessDataset.SubChallanRequests)
+//   steps 1-5  unit = distinct drivers  (production.driverAppScreenCountEvents)
+//   steps 6-10 unit = sub-challans      (businessDataset.SubChallanRequests)
 //
 // It has to change. A driver can have one challan completed and another refunded, so per driver
 // the payment stages overlap and "distinct drivers" stops being a funnel. A sub-challan has
@@ -24,6 +24,9 @@ const SC = '`bwi-cabswalle.businessDataset.SubChallanRequests`';
 
 // --- App steps (unit: distinct drivers) ---------------------------------------------------
 // `screen` is the screenName in production.driverAppScreenCountEvents.
+// `kind` is the row kind the renderer draws: omitted = a funnel bar counted in drivers,
+// 'leak' = a red failure callout, 'exit' = an amber diversion out of the flow. Neither
+// callout kind is a stage everybody passes through, so neither gets a bar or a retention %.
 const APP_STEPS = [
   {
     screen: 'challanNew',
@@ -34,6 +37,23 @@ const APP_STEPS = [
     screen: 'challan_new_check_challan_submitted',
     label: 'Vehicle number checked',
     note: 'tapped "Check Challan" with a valid form',
+  },
+  {
+    screen: 'challan_settlement_amount_status',
+    label: 'Settlement amount status shown',
+    note: 'the lookup returned — settlement amount either found or not found',
+  },
+  {
+    screen: 'challan_error_window',
+    label: 'Hit an error window',
+    note: 'the main error window rendered — the driver could not continue from here',
+    kind: 'leak',
+  },
+  {
+    screen: 'challan_customer_support',
+    label: 'Contacted support from challan',
+    note: 'left the flow to reach customer support',
+    kind: 'exit',
   },
 ];
 
@@ -162,8 +182,8 @@ async function build(reportDate) {
   // One continuous ranked list. Every step is emitted even at zero, so the funnel keeps its
   // shape on a quiet day.
   //   priorValue  — position in the funnel, 1..n
-  //   unit        — row kind AND unit word: 'drivers' / 'challans' (bar), 'leak' (terminal
-  //                 outcome, red callout)
+  //   unit        — row kind AND unit word: 'drivers' / 'challans' (bar), 'leak' (failure,
+  //                 red callout), 'exit' (diversion out of the flow, amber callout)
   //   insightText — the caption printed under the step label
   let rank = 0;
   const push = (step, unit, vals) => {
@@ -187,7 +207,7 @@ async function build(reportDate) {
 
   APP_STEPS.forEach((step) => {
     const r = byScreen[step.screen] || {};
-    push(step, 'drivers', {
+    push(step, step.kind || 'drivers', {
       prev: r.drivers_prev, week: r.drivers_week, month: r.drivers_month,
     });
   });
