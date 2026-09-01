@@ -10,20 +10,31 @@ async function build(reportWeekEnd) {
   const prior = weeks[weeks.length - 2];
 
   const rows = await query(
+    // Spine is generated, not taken from the subscription view — see reports/revenue.js.
+    'WITH spine AS ( ' +
+    '  SELECT wk AS weekStart ' +
+    '  FROM UNNEST(GENERATE_DATE_ARRAY(DATE(@start), DATE(@end), INTERVAL 1 WEEK)) AS wk ' +
+    ') ' +
     'SELECT ' +
-    '  CAST(s.weekStart AS STRING) AS weekStart, ' +
-    '  s.revenue AS subscription_revenue, ' +
+    '  CAST(sp.weekStart AS STRING) AS weekStart, ' +
+    '  IFNULL(s.revenue, 0) AS subscription_revenue, ' +
     '  IFNULL(b.booking_revenue, 0) AS booking_revenue, ' +
-    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue ' +
-    'FROM `bwi-cabswalle.reporting.v_subscription_weekly` s ' +
-    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_weekly` b ON s.weekStart = b.weekStart ' +
+    '  IFNULL(su.net_revenue, 0) AS suvidha_revenue, ' +
+    '  IFNULL(gt.guaranteed_revenue, 0) AS guaranteed_revenue ' +
+    'FROM spine sp ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_subscription_weekly` s ON s.weekStart = sp.weekStart ' +
+    'LEFT JOIN `bwi-cabswalle.reporting.v_booking_weekly` b ON b.weekStart = sp.weekStart ' +
     'LEFT JOIN ( ' +
-    '  SELECT weekStart, SUM(amount - IFNULL(suvidhaTax, 0)) AS net_revenue ' +
-    '  FROM `bwi-cabswalle.reporting.v_collection_weekly` ' +
-    "  WHERE category = 'suvidha' GROUP BY weekStart " +
-    ') su ON s.weekStart = su.weekStart ' +
-    'WHERE s.weekStart BETWEEN DATE(@start) AND DATE(@end) ' +
-    'ORDER BY s.weekStart',
+    '  SELECT weekStart, SUM(net_revenue) AS net_revenue ' +
+    '  FROM `bwi-cabswalle.reporting.v_suvidha_weekly` GROUP BY weekStart ' +
+    ') su ON su.weekStart = sp.weekStart ' +
+    'LEFT JOIN ( ' +
+    '  SELECT DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), WEEK(MONDAY)) AS weekStart, SUM(advanceAmount) AS guaranteed_revenue ' +
+    '  FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    '  WHERE status = \'completed\' ' +
+    '  GROUP BY weekStart ' +
+    ') gt ON gt.weekStart = sp.weekStart ' +
+    'ORDER BY sp.weekStart',
     { start: weeks[0], end: cur }
   );
 
@@ -32,8 +43,9 @@ async function build(reportWeekEnd) {
     const d = day(ws);
     const sub = Number(d.subscription_revenue || 0) / 1.18;
     const book = Number(d.booking_revenue || 0) / 1.18;
-    const suv = Number(d.suvidha_revenue || 0) / 1.18;
-    return { sub, book, suv, total: sub + book + suv };
+    const suv = Number(d.suvidha_revenue || 0);
+    const gt = Number(d.guaranteed_revenue || 0) / 1.18;
+    return { sub, book, suv, gt, total: sub + book + suv + gt };
   };
 
   const c = parts(cur), p = parts(prior);
@@ -47,6 +59,7 @@ async function build(reportWeekEnd) {
     mk('breakdown', 'rev_subscription_revenue', 'Subscription Revenue', c.sub,   p.sub),
     mk('breakdown', 'rev_booking_revenue',      'Booking Revenue',      c.book,  p.book),
     mk('breakdown', 'rev_suvidha_revenue',      'Suvidha Revenue',      c.suv,   p.suv),
+    mk('breakdown', 'rev_guaranteed_trips_revenue', 'Guaranteed Trips Revenue', c.gt, p.gt),
   ];
 
   const series = [];

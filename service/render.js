@@ -16,8 +16,16 @@ const {
   stackedAreaChart,
   areaBasicChart,
   miniTrendChart,
+  waterfallChart,
+  pctBarChart,
   fmtShort,
 } = require("./charts");
+const {
+  FOLDER_URL: SUVIDHA_DRIVE_URL,
+  PRODUCT_FOLDER_URL: PRODUCT_DRIVE_URL,
+  getLatestReportUrl,
+  getLatestProductReportUrl,
+} = require("./drive");
 
 // --- fonts: Ubuntu (clean, modern business sans; verified to carry the ₹ glyph) ---
 // Bundled in-repo (service/fonts) so they ship with the deploy — the Cloud Run buildpack
@@ -78,17 +86,19 @@ const SERIES_DESC = {
   subscription_revenue: "Subscription payments (GST-excluded) — new + renewals",
   new_user_subscription: "First-ever subscription payments",
   old_user_subscription: "Renewal subscription payments",
+  active_membership: "Drivers with an active membership — production.drivers' membershipActive count, snapshotted daily",
   booking_revenue: "CabsWale's take from bookings",
   trips_phone_exchange: "Trips where a phone number was exchanged",
+  trips_created: "Total trips created (all types)",
+  trips_confirmed: "Trips where a phone number was exchanged (confirmed)",
+  lead_cost: "Google Ads spend ÷ trips created",
+  trip_cost: "Google Ads spend ÷ trips confirmed",
+  missed_trips: "Missed trips",
+  tried_trips: "Tried trips",
   suvidha_total_revenue: "Suvidha service-charge revenue — taxes + challan",
-  suvidha_taxes_revenue: "Suvidha taxes / RTO service revenue",
-  suvidha_challan_revenue: "Suvidha challan service revenue",
-  total_expense: "Marketing spend",
-  total_tech_expense: "Technology / infrastructure spend",
-  onboarded_users: "New drivers onboarded",
-  premium_users_daily: "Total premium drivers (current count)",
-  active_users_7d: "Drivers active in the last 7 days",
-  active_users_30d: "Drivers active in the last 30 days",
+  active_users_daily: "Drivers active that day (DAU)",
+  active_users_7d: "Distinct drivers active in the trailing 7 days",
+  active_users_30d: "Distinct drivers active in the trailing 30 days",
 };
 
 // Stock (point-in-time level) metrics: their week/month value is the *current count*,
@@ -99,6 +109,7 @@ const SERIES_DESC = {
 const STOCK_KEYS = new Set([
   "premium_users", "premium_users_daily", "active_membership",
   "active_users_daily", "active_users_7d", "active_users_30d",
+  "driver_wallet_balance",
 ]);
 
 // --- cover palette ---
@@ -129,6 +140,22 @@ const DEFAULT_CFG = {
   // chart per section (primary metric), with a dashed week-/month-to-date point on flows.
   mergedHorizons: false,
   includeYearPage: false, // year-to-date KPI page (reportName 'year_progress')
+  // null -> all SECTIONS / all COVER_KPIS groups. An array filters the report down to
+  // those section names / KPI-group titles (the Product Report uses both).
+  sectionNames: null,
+  kpiGroups: null,
+  // Extra KEY METRICS cards for this report only, appended to an existing COVER_KPIS
+  // group: { [groupTitle]: [{ key, label }] }. Lets the Product Report carry a KPI the
+  // business report shouldn't show, without forking the shared COVER_KPIS list.
+  extraKpiItems: null,
+  // Sections dropped from this report. Only consulted when `sectionNames` is null, so a
+  // report that lists its sections explicitly (the Product Report) is unaffected.
+  // The drop-off funnels are product analytics, not business numbers — they live in the
+  // Product Report only (removed from the business report 2026-08-03).
+  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel"],
+  // Closing-page buttons linking the Drive-published detail PDFs (Suvidha / Product).
+  // The detail reports themselves turn this off so they don't link to each other.
+  includeDetailHandoff: true,
   // Daily-chart heights (pt). The merged report shrinks these to make room for the
   // weekly/monthly mini-charts beneath each section.
   chartHeights: { single: 280, multi: 240, stacked: 280 },
@@ -142,12 +169,12 @@ let CFG = { ...DEFAULT_CFG };
 const SECTIONS = [
   {
     name: "value_drivers",
-    title: "Paying Drivers",
+    title: "Drivers Benefited",
     series: "total_unique_drivers",
     color: "#0d9488",
-    breakdownLabel: "Paying Drivers",
+    breakdownLabel: "Drivers Benefited",
     multiCharts: [
-      { series: "total_unique_drivers", title: "Paying Drivers" },
+      { series: "total_unique_drivers", title: "Drivers Benefited" },
       { series: "unique_customers", title: "Value Customers (Phone Exchanged)" },
     ],
   },
@@ -193,6 +220,13 @@ const SECTIONS = [
     ],
   },
   {
+    name: "driver_wallet_balance",
+    title: "Driver Wallet Balance",
+    series: "driver_wallet_balance",
+    color: "#4f46e5",
+    chartType: "area-basic",
+  },
+  {
     name: "driver_ltv",
     title: "Driver LTV",
     series: "driver_ltv",
@@ -223,6 +257,12 @@ const SECTIONS = [
         series: "old_user_subscription",
         title: "Old User Subscription Revenue",
       },
+    ],
+    // Merged BUSINESS REPORT only: day/week/month trend block for the active-membership
+    // stock. Kept out of `multiCharts` (which both reports read) so the daily standalone
+    // report is unchanged.
+    mergedExtraCharts: [
+      { series: "active_membership", title: "Active Membership" },
     ],
   },
   {
@@ -290,9 +330,98 @@ const SECTIONS = [
     title: "Active Users",
     color: "#db2777",
     multiCharts: [
+      { series: "active_users_daily", title: "Daily Active Users" },
       { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
       { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
     ],
+  },
+  {
+    name: "trips",
+    title: "Trips Analytics",
+    series: "trips_created",
+    color: "#0d9488",
+    breakdownLabel: "Trips Breakdown",
+    multiCharts: [
+      { series: "trips_created", title: "Trips Created" },
+      { series: "trips_confirmed", title: "Trips Confirmed" },
+      { series: "lead_cost", title: "Lead Cost (Google Ads ÷ Trips Created)" },
+      { series: "trip_cost", title: "Trip Cost (Google Ads ÷ Trips Confirmed)" },
+    ],
+  },
+  {
+    name: "routes",
+    title: "Top 25 Routes",
+    color: "#4f46e5",
+  },
+  {
+    name: "payment_distribution",
+    title: "Payment Distribution",
+    color: "#be123c",
+  },
+  {
+    name: "state_wise_payment_distribution",
+    title: "State Wise Payment Distribution",
+    color: "#6366f1",
+  },
+  {
+    name: "guaranteed_trips",
+    title: "Guaranteed Trips Analytics",
+    color: "#f59e0b",
+  },
+  {
+    name: "club_analytics",
+    title: "Club Analytics",
+    color: "#0891b2",
+  },
+  {
+    name: "guaranteed_booking_routes",
+    title: "Guaranteed Booking Routes",
+    color: "#0d9488",
+  },
+  {
+    name: "challan_funnel",
+    title: "Challan Drop-off Funnel",
+    color: "#4338ca",
+  },
+  {
+    name: "border_tax_funnel",
+    title: "Border Tax Drop-off Funnel",
+    color: "#b45309",
+  },
+  {
+    name: "state_tax_funnel",
+    title: "State Tax Drop-off Funnel",
+    color: "#be123c",
+  },
+  {
+    name: "sos_funnel",
+    title: "SOS Funnel",
+    color: "#7e22ce",
+  },
+  {
+    name: "support_funnel",
+    title: "Support Request Drop-off Funnel",
+    color: "#0369a1",
+  },
+  {
+    name: "stay_funnel",
+    title: "Cabswale Stay Drop-off Funnel",
+    color: "#15803d",
+  },
+  {
+    name: "app_usage",
+    title: "Feature Engagement",
+    color: "#4f46e5",
+  },
+  {
+    name: "feature_time",
+    title: "Feature Time Spent",
+    color: "#9333ea",
+  },
+  {
+    name: "support_tickets",
+    title: "Support Tickets",
+    color: "#db2777",
   },
 ];
 
@@ -309,9 +438,30 @@ const sectionColor = (reportName) =>
 // --- formatting ---
 
 const num = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
+// Whole-second duration -> compact h/m/s (e.g. "8s", "2m 43s", "1h 05m"). Used by the
+// Feature Time Spent section, whose values are average seconds-per-driver.
+const fmtDuration = (secs) => {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(sec).padStart(2, "0")}s`;
+  return `${sec}s`;
+};
 const fmtValue = (v, unit) => {
   if (unit === "months") return (Number(v) || 0).toFixed(1) + " mo";
+  if (unit === "seconds") return fmtDuration(v);
   return (unit === "inr" ? "₹" : "") + num(v);
+};
+
+// Profit is the only metric that legitimately goes negative, and the magnitude of the
+// shortfall is the whole point of the number — so it renders RAW: never abbreviated to
+// k/L/Cr, and with the sign ahead of the symbol (-₹16,955, not ₹-17k). Everything else
+// keeps its existing compact formatting.
+const SIGNED_RAW_KEYS = new Set(["total_profit"]);
+const fmtSignedRaw = (v, unit) => {
+  if (v == null) return "—";
+  const n = Number(v) || 0;
+  return (n < 0 ? "-" : "") + (unit === "inr" ? "₹" : "") + num(Math.abs(n));
 };
 
 // { text, color } for a percent delta; em-dash when there is no baseline.
@@ -387,6 +537,17 @@ function avgRange(valMap, startStr, endStr) {
     cur = addDays(cur, 1);
   }
   return count > 0 ? sum / count : null;
+}
+
+async function getActiveHoldForRange(startDate, endDate) {
+  const res = await query(
+    "SELECT IFNULL(SUM(advanceAmount), 0) AS amount " +
+    "FROM `bwi-cabswalle.businessDataset.guaranteedTrips` " +
+    "WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@end) " +
+    "  AND status IN ('driverAssigned', 'driverAssigningManually', 'tripLocked', 'started')",
+    { start: startDate, end: endDate }
+  );
+  return Number(res[0] && res[0].amount || 0);
 }
 
 // --- data ---
@@ -505,6 +666,44 @@ async function fetchData(reportDate) {
     const priorMonthMatchingDay = getPriorMonthMatchingDay(reportDate);
     const prevMonthStartDay = monthStart(addMonths(reportDate, -1));
 
+    // Fetch weekly and monthly trip & value driver values from the SQL views directly
+    const [tripWeeklyRows, tripMonthlyRows, valWeeklyRows, valMonthlyRows] = await Promise.all([
+      query(
+        "SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips " +
+        "FROM `bwi-cabswalle.reporting.v_trips_weekly` " +
+        "WHERE week_start_date IN (DATE(@curWk), DATE(@prevWk))",
+        { curWk: weekStart, prevWk: prevWeekStart }
+      ),
+      query(
+        "SELECT CAST(month_start_date AS STRING) AS monthStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips " +
+        "FROM `bwi-cabswalle.reporting.v_trips_monthly` " +
+        "WHERE month_start_date IN (DATE(@curMo), DATE(@prevMo))",
+        { curMo: monthStartDay, prevMo: prevMonthStartDay }
+      ),
+      query(
+        "SELECT CAST(weekStart AS STRING) AS weekStart, b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, unique_customers, total_unique_drivers " +
+        "FROM `bwi-cabswalle.reporting.v_value_provided_weekly` " +
+        "WHERE weekStart IN (DATE(@curWk), DATE(@prevWk))",
+        { curWk: weekStart, prevWk: prevWeekStart }
+      ),
+      query(
+        "SELECT CAST(monthStart AS STRING) AS monthStart, b2b_drivers_count, unique_suvidha_drivers, b2c_drivers_count, unique_customers, total_unique_drivers " +
+        "FROM `bwi-cabswalle.reporting.v_value_provided_monthly` " +
+        "WHERE monthStart IN (DATE(@curMo), DATE(@prevMo))",
+        { curMo: monthStartDay, prevMo: prevMonthStartDay }
+      )
+    ]);
+
+    const tripWeeklyMap = {};
+    for (const r of tripWeeklyRows) tripWeeklyMap[r.weekStart] = r;
+    const tripMonthlyMap = {};
+    for (const r of tripMonthlyRows) tripMonthlyMap[r.monthStart] = r;
+
+    const valWeeklyMap = {};
+    for (const r of valWeeklyRows) valWeeklyMap[r.weekStart] = r;
+    const valMonthlyMap = {};
+    for (const r of valMonthlyRows) valMonthlyMap[r.monthStart] = r;
+
     const SNAPSHOT_KEYS = new Set([
       ...STOCK_KEYS,
       "driver_ltv",
@@ -522,10 +721,29 @@ async function fetchData(reportDate) {
       const [reportName, metricKey] = compoundKey.split("||");
       const isSnapshot = SNAPSHOT_KEYS.has(metricKey);
       const isPremiumUsers = metricKey === "premium_users" || metricKey === "premium_users_daily";
+      const isAvgMetric = metricKey === "lead_cost" || metricKey === "trip_cost";
+      const isDirectTripMetric = reportName === "trips" && !isAvgMetric;
+      const isDirectValueDriversMetric = reportName === "value_drivers";
 
       // WTD
       let wtdVal, priorWtdVal;
-      if (isPremiumUsers) {
+      if (metricKey === "guaranteed_hold_amount") {
+        wtdVal = await getActiveHoldForRange(weekStart, reportDate);
+        priorWtdVal = await getActiveHoldForRange(prevWeekStart, prevWeekEnd);
+      } else if (isDirectTripMetric) {
+        // Map metric keys (from ReportMetrics) to SQL view column names
+        const tripColMap = { trips_created: 'created_trips', trips_confirmed: 'confirmed_trips' };
+        const col = tripColMap[metricKey] || metricKey;
+        const curWkRow = tripWeeklyMap[weekStart] || {};
+        const prevWkRow = tripWeeklyMap[prevWeekStart] || {};
+        wtdVal = curWkRow[col] !== undefined ? Number(curWkRow[col]) : 0;
+        priorWtdVal = prevWkRow[col] !== undefined ? Number(prevWkRow[col]) : 0;
+      } else if (isDirectValueDriversMetric) {
+        const curWkRow = valWeeklyMap[weekStart] || {};
+        const prevWkRow = valWeeklyMap[prevWeekStart] || {};
+        wtdVal = curWkRow[metricKey] !== undefined ? Number(curWkRow[metricKey]) : 0;
+        priorWtdVal = prevWkRow[metricKey] !== undefined ? Number(prevWkRow[metricKey]) : 0;
+      } else if (isPremiumUsers || isAvgMetric) {
         wtdVal = avgRange(valMap, weekStart, reportDate);
         priorWtdVal = avgRange(valMap, prevWeekStart, prevWeekEnd);
       } else if (isSnapshot) {
@@ -538,7 +756,22 @@ async function fetchData(reportDate) {
 
       // MTD
       let mtdVal, priorMtdVal;
-      if (isPremiumUsers) {
+      if (metricKey === "guaranteed_hold_amount") {
+        mtdVal = await getActiveHoldForRange(monthStartDay, reportDate);
+        priorMtdVal = await getActiveHoldForRange(prevMonthStartDay, priorMonthMatchingDay);
+      } else if (isDirectTripMetric) {
+        const tripColMap = { trips_created: 'created_trips', trips_confirmed: 'confirmed_trips' };
+        const col = tripColMap[metricKey] || metricKey;
+        const curMoRow = tripMonthlyMap[monthStartDay] || {};
+        const prevMoRow = tripMonthlyMap[prevMonthStartDay] || {};
+        mtdVal = curMoRow[col] !== undefined ? Number(curMoRow[col]) : 0;
+        priorMtdVal = prevMoRow[col] !== undefined ? Number(prevMoRow[col]) : 0;
+      } else if (isDirectValueDriversMetric) {
+        const curMoRow = valMonthlyMap[monthStartDay] || {};
+        const prevMoRow = valMonthlyMap[prevMonthStartDay] || {};
+        mtdVal = curMoRow[metricKey] !== undefined ? Number(curMoRow[metricKey]) : 0;
+        priorMtdVal = prevMoRow[metricKey] !== undefined ? Number(prevMoRow[metricKey]) : 0;
+      } else if (isPremiumUsers || isAvgMetric) {
         mtdVal = avgRange(valMap, monthStartDay, reportDate);
         priorMtdVal = avgRange(valMap, prevMonthStartDay, priorMonthMatchingDay);
       } else if (isSnapshot) {
@@ -574,6 +807,56 @@ const NB_CARD_LAYOUT = {
   paddingRight: () => 8, paddingBottom: () => 7,
 };
 
+// Green "double tick" (✓✓) badge — marks a KPI card as manually validated. Drawn as an SVG
+// (two overlapping check marks), NOT a font glyph, so it renders regardless of font coverage.
+// Mirrors the validated badge in service/render-suvidha.js.
+const VALIDATED_TICK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="11" viewBox="0 0 16 11">' +
+  '<path d="M1 5.5 L4 8.5 L9 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M6 5.5 L9 8.5 L14.5 2" fill="none" stroke="#16a34a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '</svg>';
+
+// KPI metricKeys shown with the validated double-tick badge, read by key so a metric picks it up
+// wherever it renders — the daily section, the MTD page and the YTD page alike. The Revenue
+// section is fully validated: Total Revenue plus its three components. Suvidha revenue appears
+// under two keys — `rev_suvidha_revenue` in the daily Revenue breakdown, `suvidha_total_revenue`
+// on the MTD/YTD pages and the daily Suvidha section — so both are listed to badge it everywhere.
+const VALIDATED_KPI_KEYS = new Set([
+  // Revenue
+  "total_revenue",
+  "rev_subscription_revenue",
+  "rev_booking_revenue",
+  "rev_suvidha_revenue",
+  "suvidha_total_revenue",
+  "suvidha_taxes_revenue",
+  "suvidha_challan_revenue",
+  // Collection
+  "total_collection",
+  "subscription_collection",
+  "wallet_collection",
+  "suvidha_collected",
+  "wallet_topup",
+  "suvidha_total_collection",
+  // Suvidha govt pass-through — both sides of it: `suvidha_tax` is the amount PAID to government
+  // (bucketed by request completion), `suvidha_govt_amount_collection` is the govt share of what
+  // was COLLECTED (bucketed by payment date). Different numbers on any given day by design.
+  "suvidha_tax",
+  "suvidha_govt_amount_collection",
+  // Wallet consumption
+  "wallet_consumption",
+  "suvidha_consumption",
+  "booking_consumption",
+  // Expenses
+  "total_tech_expense",
+  // Users — both KPIs: newly-onboarded drivers (flow) and total premium drivers (stock).
+  "onboarded_users",
+  "premium_users",
+  // Active users (7-day / 30-day windows) and Driver Value (unique paying drivers).
+  "active_users_7d",
+  "active_users_30d",
+  "total_unique_drivers",
+]);
+
 // A KPI card: label / big value / delta — used in the cover grid. `m.accent` overrides
 // the label colour; `m.subtitle` replaces the day-over-day delta line (used by the
 // month-to-date page, where a prev-day delta is not meaningful). Returns the cell content
@@ -586,49 +869,16 @@ function kpiCard(m) {
       const d = deltaText(m.pctDelta);
       return { text: d.text.replace(" " + CFG.deltaSuffix, ""), fontSize: 8, color: d.color };
     })();
-  const isValidatedKpi = [
-    "total_collection",
-    "subscription_collection",
-    "wallet_collection",
-    "suvidha_collected",
-    "rev_subscription_revenue",
-    "profit_total_expense",
-    "total_expense",
-    "total_tech_expense",
-    "wallet_topup",
-    "suvidha_consumption",
-    "driver_value"
-  ].includes(m.metricKey);
+  const isValidatedKpi = VALIDATED_KPI_KEYS.has(m.metricKey);
   const labelText = m.metricLabel.toUpperCase();
   const labelTextElem = isValidatedKpi
     ? {
       columns: [
-        { text: labelText, width: "auto" },
-        {
-          width: 8,
-          canvas: [
-            {
-              type: "line",
-              x1: 0, y1: 3,
-              x2: 2, y2: 5,
-              lineWidth: 1.5,
-              lineColor: "#16a34a"
-            },
-            {
-              type: "line",
-              x1: 2, y1: 5,
-              x2: 6, y2: 1,
-              lineWidth: 1.5,
-              lineColor: "#16a34a"
-            }
-          ],
-          margin: [3, 1, 0, 0]
-        }
+        { text: labelText, width: "auto", fontSize: 7, bold: true,
+          color: m.accent || sectionColor(m.reportName), characterSpacing: 0.4 },
+        { width: "auto", svg: VALIDATED_TICK_SVG, width: 13, margin: [3, 0.5, 0, 0] },
       ],
-      fontSize: 7,
-      bold: true,
-      color: m.accent || sectionColor(m.reportName),
-      characterSpacing: 0.4,
+      columnGap: 0,
     }
     : {
       text: labelText,
@@ -643,7 +893,9 @@ function kpiCard(m) {
       {
         // Month-/year-to-date cards round off to compact notation (₹4.3Cr, ₹98.7L);
         // daily cards keep the exact figure.
-        text: m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
+        text: SIGNED_RAW_KEYS.has(m.metricKey)
+          ? fmtSignedRaw(m.value, m.unit)
+          : m.compact ? (m.unit === "inr" ? "₹" : "") + fmtShort(m.value) : fmtValue(m.value, m.unit),
         fontSize: 15,
         bold: true,
         color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK,
@@ -711,6 +963,13 @@ function groupHeading(group) {
   };
 }
 
+// Subsection registry for the dynamic index: every blockHeader() a section renders
+// registers itself here in render order, so the index can list sub-headings with live
+// page references. Populated as a side effect of reportSection() — which is why the
+// document assembly builds all section content into an array BEFORE constructing the
+// index table, then pushes that array into the flow at its usual position.
+const SUB_INDEX = []; // { section, label, id }
+
 // One report section: heading, headline number(s), breakdown table, trend chart.
 // `seriesRows` = every ReportTimeseries row for this report.
 function reportSection(sec, metrics, seriesRows, reportDate) {
@@ -718,11 +977,11 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     if (m.reportName === "daily_arpu") {
       if (m.metricKey === "daily_arpu") return { ...m, metricLabel: "ARPU" };
       if (m.metricKey === "daily_arpu_revenue") return { ...m, metricLabel: "Revenue" };
-      if (m.metricKey === "daily_arpu_drivers") return { ...m, metricLabel: "Paying Drivers" };
+      if (m.metricKey === "daily_arpu_drivers") return { ...m, metricLabel: "Drivers Benefited" };
     }
     return m;
   });
-  const rows = metrics.filter((m) => m.reportName === sec.name);
+  const rows = metrics.filter((m) => m.reportName === sec.name && !(sec.name === "consumption" && m.metricKey === "driver_wallet_balance"));
   const byKey = {};
   rows.forEach(m => { byKey[m.metricKey] = m; });
   const headline = rows.filter((m) => m.section === "headline");
@@ -737,6 +996,35 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   } else if (sec.name === "profit") {
     const headOrder = ["total_profit", "profit_revenue", "profit_total_expense"];
     headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+  } else if (sec.name === "subscription") {
+    // Revenue splits first, then Active Membership, then the expiry outlook (current month's
+    // frozen expiry cohort is followed by its renewed-of-cohort count and the all-renewals
+    // recharge count; later months show expiry only).
+    const breakOrder = ["new_user_subscription", "old_user_subscription", "active_membership",
+      "sub_expiry_m0", "sub_expiry_renewed_m0", "sub_renewed_m0", "sub_expiry_m1", "sub_expiry_m2", "sub_expiry_m3"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else if (sec.name === "revenue") {
+    const breakOrder = ["rev_subscription_revenue", "rev_vendor_revenue", "rev_booking_revenue", "rev_suvidha_revenue", "rev_guaranteed_trips_revenue"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else if (sec.name === "consumption") {
+    const breakOrder = ["booking_consumption", "suvidha_consumption", "guaranteed_hold_amount", "others_consumption"];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
+  } else if (sec.name === "trips") {
+    const headOrder = ["trips_created", "trips_confirmed", "lead_cost", "trip_cost"];
+    headline.sort((a, b) => headOrder.indexOf(a.metricKey) - headOrder.indexOf(b.metricKey));
+
+    const breakOrder = [
+      "trips_created",
+      "trips_confirmed",
+      "lead_cost",
+      "trip_cost",
+      "one_way_trips",
+      "round_trips",
+      "missed_trips",
+      "tried_trips",
+      "connected_trips"
+    ];
+    breakdown.sort((a, b) => breakOrder.indexOf(a.metricKey) - breakOrder.indexOf(b.metricKey));
   } else {
     headline.sort((a, b) => (Number(a.value) || 0) - (Number(b.value) || 0));
     breakdown.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
@@ -747,6 +1035,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   // row). The merged headline + breakdown table both skip these to avoid duplication.
   const chartedKeys = sec.multiCharts ? sec.multiCharts.map((mc) => mc.series)
     : sec.components ? [sec.series, ...sec.components] : [sec.series];
+  // Merged report only: extra charts (e.g. Active Membership) also count as "charted", so the
+  // breakdown table drops their duplicate row in favour of the chart block rendered below.
+  if (CFG.mergedHorizons && sec.mergedExtraCharts) chartedKeys.push(...sec.mergedExtraCharts.map((mc) => mc.series));
   const secTitle = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
   if (CFG.mergedHorizons) {
     // Full-width colour band naming the metric — fences each section off and makes every
@@ -755,6 +1046,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       table: {
         widths: ["*"], body: [[
           {
+            id: `ref-sec-${sec.name}`,
             text: secTitle.toUpperCase(), color: "#FFFFFF", bold: true, fontSize: 13,
             fillColor: sec.color, margin: [10, 6, 10, 6], characterSpacing: 0.5
           },
@@ -769,11 +1061,18 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     block.push({
       columns: [
         { canvas: [{ type: "rect", x: 0, y: 1, w: 4, h: 16, color: sec.color }], width: 4 },
-        { text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0] },
+        {
+          id: `ref-sec-${sec.name}`,
+          text: secTitle, fontSize: 14, bold: true, color: INK, margin: [8, 0, 0, 0]
+        },
       ],
       id: `pb-sec-${sec.name}`,
       margin: [0, 0, 0, 10],
     });
+  }
+
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+    return block;
   }
 
   // Optional axis clarifier (e.g. weekly: "each point = week ending Sunday").
@@ -812,7 +1111,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           });
         }
         lines.push(
-          { text: fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
+          { text: SIGNED_RAW_KEYS.has(m.metricKey) ? fmtSignedRaw(m.value, m.unit) : fmtValue(m.value, m.unit), fontSize: 22, bold: true, color: m.metricKey === 'total_profit' ? (m.value >= 0 ? UP : DOWN) : INK, margin: [0, 2, 0, 1] },
           { text: d.text, fontSize: 9, color: d.color },
         );
         // if (r)
@@ -830,7 +1129,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   }
 
   // Breakdown table.
-  if (breakdown.length && sec.name !== 'suvidha') {
+  if (breakdown.length && sec.name !== 'suvidha' && sec.name !== 'driver_ltv') {
     if (CFG.mergedHorizons) {
       // 3 scopes per sub-metric: Today (latest day) · This week (week-to-date) · This month
       // (month-to-date). Week/month read the rolling to-date values calculated in progressMap.
@@ -853,11 +1152,15 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       // EXCEPTION: a `components` section (Other Expenses) charts its line-items only as one
       // stacked composition — no per-item block — so list those items in the table here, else
       // the section would have no numeric breakdown at all.
-      const tableRows = sec.components
+      const tableRows = (sec.components
         ? breakdown.filter((m) => sec.components.includes(m.metricKey))
-        : sec.name === "consumption"
+        : (sec.name === "consumption" || sec.name === "trips")
           ? breakdown
-          : breakdown.filter((m) => !chartedKeys.includes(m.metricKey));
+          : breakdown.filter((m) => !chartedKeys.includes(m.metricKey))
+      // Subscription expiry/recharge rows, membership-waterfall (mw_) rows and
+      // renewal-rate (rr_) rows are rendered in their own blocks at the END of the
+      // section, so keep them out of this top table.
+      ).filter((m) => !/^(sub_(expiry|renewed)|mw|rr)_/.test(m.metricKey));
       if (tableRows.length) {
         // When weekly & monthly grains are empty for every row (e.g. the per-vendor tech /
         // marketing expense lists), the 3-scope table is just a long column of dashes that
@@ -873,7 +1176,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           const w = CFG._wk && CFG._wk[m.metricKey];
           const mo = CFG._mo && CFG._mo[m.metricKey];
           return (!w || !w.length) && (!mo || !mo.length);
-        });
+        }) && sec.name !== "trips";
         if (noWkMo && tableRows.length > 6) {
           const half = Math.ceil(tableRows.length / 2);
           const compactCell = (m) => [
@@ -894,19 +1197,28 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
             margin: [12, 0, 0, 8],
           });
         } else {
+          const isDailyTable = sec.name === "subscription" || sec.name === "driver_wallet_balance";
+          const widths = isDailyTable ? ["*", "auto"] : ["*", "auto", "auto", "auto"];
+          const headers = isDailyTable
+            ? [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right")]
+            : [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")];
+
           block.push({
             table: {
-              widths: ["*", "auto", "auto", "auto"],
+              widths,
               body: [
-                [hdr(sec.breakdownLabel || "BREAKDOWN", "left"), hdr("PREV DAY", "right"), hdr("THIS WEEK", "right"), hdr("THIS MONTH", "right")],
+                headers,
                 ...tableRows.map((m) => {
                   const prog = getProgress(sec.name, m.metricKey);
-                  return [
+                  const row = [
                     { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
                     valCell(m.value, m.unit, m.pctDelta),
-                    valCell(prog.wtd, m.unit, prog.wtdDelta),
-                    valCell(prog.mtd, m.unit, prog.mtdDelta),
                   ];
+                  if (!isDailyTable) {
+                    row.push(valCell(prog.wtd, m.unit, prog.wtdDelta));
+                    row.push(valCell(prog.mtd, m.unit, prog.mtdDelta));
+                  }
+                  return row;
                 }),
               ],
             },
@@ -1026,19 +1338,27 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const metricLabelOf = (k) => (metrics.find((m) => m.reportName === sec.name && m.metricKey === k) || {}).metricLabel || k;
     // Permanent per-grain colours (line/area + to-date); titles & point numbers stay navy.
     const lab = (t) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] });
-    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is" caption.
-    const blockHeader = (label, desc) => ({
-      columns: [
-        { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
-        {
-          width: "*", margin: [9, 0, 0, 0], stack: [
-            { text: label, fontSize: 12.5, bold: true, color: INK },
-            { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
-          ]
-        },
-      ],
-      margin: [0, 5, 0, 3],
-    });
+    // Styled sub-section header: accent bar + bold metric name + a "SECTION · what-it-is"
+    // caption. Also registers itself (with a pageReference anchor id) in SUB_INDEX so the
+    // dynamic index lists it as an indented sub-row under this section.
+    const blockHeader = (label, desc) => {
+      const id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+      SUB_INDEX.push({ section: sec.name, label, id });
+      return {
+        columns: [
+          { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 22, color: sec.color }] },
+          {
+            width: "*", margin: [9, 0, 0, 0], stack: [
+              // The anchor id lives on the leaf TEXT node — pdfmake only records layout
+              // positions (which pageReference needs) for laid-out leaves, not wrappers.
+              { id, text: label, fontSize: 12.5, bold: true, color: INK },
+              { text: [{ text: secTitle.toUpperCase(), color: sec.color, bold: true }, { text: desc ? "   " + desc : "", color: MUTED }], fontSize: 7.5, margin: [0, 1, 0, 0] },
+            ]
+          },
+        ],
+        margin: [0, 5, 0, 3],
+      };
+    };
 
     // Composition section (e.g. Other Expenses): keep it STACKED at all three grains.
     if (sec.components) {
@@ -1076,18 +1396,24 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     const chartList = sec.multiCharts
       ? sec.multiCharts.map((mc) => ({ key: mc.series, label: mc.title }))
       : [{ key: sec.series, label: sec.title }];
+    // Merged-report-only extra charts (e.g. Active Membership), appended after the multiCharts.
+    if (sec.mergedExtraCharts) chartList.push(...sec.mergedExtraCharts.map((mc) => ({ key: mc.series, label: mc.title })));
     // Lead with the section's primary metric (e.g. Wallet Consumption before Recharge).
     const pIdx = chartList.findIndex((c) => c.key === sec.series);
     if (pIdx > 0) chartList.unshift(chartList.splice(pIdx, 1)[0]);
 
     // Today / This week / This month numbers, shown inside each metric's own block.
     const lastVal = (idx, key) => { const a = idx && idx[key]; return a && a.length ? a[a.length - 1].value : null; };
-    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / p) * 100 : null; };
+    // ABS on the baseline for the same reason as reports/lib.js pctDelta — a negative prior
+    // (profit) otherwise inverts the sign of the change.
+    const pctPrev = (idx, key) => { const a = idx && idx[key]; if (!a || a.length < 2) return null; const c = a[a.length - 1].value, p = a[a.length - 2].value; return p ? ((c - p) / Math.abs(p)) * 100 : null; };
     const numbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
       const getProgress = (reportName, k) => (CFG._progressMap && CFG._progressMap[reportName + "||" + k]) || { wtd: null, wtdDelta: null, mtd: null, mtdDelta: null };
       const prog = getProgress(sec.name, key);
-      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const cell = (v) => (v == null ? "—"
+        : SIGNED_RAW_KEYS.has(key) ? fmtSignedRaw(v, unit)
+        : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const kpi = (l, v, pct) => {
         const d = deltaText(pct); return {
           width: "*", stack: [
@@ -1108,7 +1434,9 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
 
     const todayOnlyNumbersRow = (key, unit) => {
       const m = metrics.find((x) => x.reportName === sec.name && x.metricKey === key) || {};
-      const cell = (v) => (v == null ? "—" : unit === "inr" ? "₹" + fmtShort(v) : num(v));
+      const cell = (v) => (v == null ? "—"
+        : SIGNED_RAW_KEYS.has(key) ? fmtSignedRaw(v, unit)
+        : unit === "inr" ? "₹" + fmtShort(v) : num(v));
       const d = deltaText(m.pctDelta);
       return {
         columns: [
@@ -1131,13 +1459,50 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         .map((s) => ({ pointDate: s.pointDate, value: s.value }))
         .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
 
-      if (sec.name === "active_users") {
+      if (sec.name === "routes" || sec.name === "payment_distribution") {
+        return; // Handled specially below
+      }
+
+      if (sec.name === "active_users" || sec.name === "driver_wallet_balance") {
+        // 3+ charts on one page (Active Users: daily/weekly/monthly) need a shorter chart so
+        // they all fit without spilling to a second page; 1-2 charts keep the taller 135.
+        const chH = chartList.length >= 3 ? 118 : 135;
         block.push({
           stack: [
             // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
             blockHeader(cs.label, SERIES_DESC[cs.key]),
             todayOnlyNumbersRow(cs.key, unit),
-            { svg: miniTrendChart(daily, { width: 515, height: 135, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+            { svg: miniTrendChart(daily, { width: 515, height: chH, color: GRAIN_DAILY, labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
+          ],
+          margin: [12, 2, 0, 0],
+          unbreakable: true,
+        });
+      } else if (sec.name === "driver_ltv") {
+        const mo = (CFG._mo && CFG._mo[cs.key]) || [];
+        const isMonthComplete = monthStart(addDays(reportDate, 1)) !== monthStart(reportDate);
+        const prog = (CFG._progressMap && CFG._progressMap[sec.name + "||" + cs.key]) || {};
+        const mtd = !isMonthComplete && prog.mtd !== undefined ? prog.mtd : (CFG._mtd ? CFG._mtd[cs.key] : undefined);
+        block.push({
+          stack: [
+            // Styled header: section accent + metric name + what-it-is caption (page-identifiable).
+            blockHeader(cs.label, SERIES_DESC[cs.key]),
+            todayOnlyNumbersRow(cs.key, unit),
+            {
+              svg: miniTrendChart(mo, {
+                width: 515,
+                height: 135,
+                color: GRAIN_MONTHLY,
+                partialColor: GRAIN_PARTIAL,
+                labelColor: INK,
+                xLabelFormatter: formatMonthLabel,
+                partial: mtd != null ? { value: mtd, label: "now" } : null,
+                gridRight: 46,
+                gridLeft: 6,
+                gridTop: 12,
+                gridBottom: 18
+              }),
+              width: 515
+            },
           ],
           margin: [12, 2, 0, 0],
           unbreakable: true,
@@ -1190,6 +1555,142 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         });
       }
     });
+
+    // Subscription expiry outlook — rendered LAST in the section (below the Active Membership
+    // chart), per request: paid-membership expiry counts per month + the current-month recharge.
+    if (sec.name === "subscription") {
+      const expRows = breakdown.filter((m) => /^sub_(expiry|renewed)_/.test(m.metricKey));
+      if (expRows.length) {
+        block.push({
+          stack: [
+            blockHeader("Subscription Expiry Outlook", "Current month frozen on the 1st; renewals out of that cohort; future months live"),
+            {
+              table: {
+                widths: ["*", "auto"],
+                body: [
+                  [
+                    { text: "MONTH", fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, border: [false, false, false, true] },
+                    { text: "DRIVERS", fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: "right", border: [false, false, false, true] },
+                  ],
+                  ...expRows.map((m) => [
+                    { text: m.metricLabel, fontSize: 10, color: INK, margin: [0, 3, 0, 0] },
+                    { text: num(m.value), fontSize: 10, bold: true, color: INK, alignment: "right", margin: [0, 3, 0, 0] },
+                  ]),
+                ],
+              },
+              layout: {
+                hLineWidth: (i) => (i === 1 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => sec.color,
+                paddingLeft: (i) => (i === 0 ? 0 : 14), paddingRight: () => 0, paddingTop: () => 4, paddingBottom: () => 4,
+              },
+              margin: [12, 0, 0, 8],
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+
+      // Membership Waterfall — month-to-date bridge of the active-membership stock:
+      // Opening (1st) + New + Win-backs + Renewed-of-expiring − Expired ± Adj = Closing.
+      // Expired is the GROSS cohort due so far (renewed added back separately), so net
+      // churn = Expired − Renewed. Adj reconciles the flag-based opening/closing snapshot
+      // against the payment/cohort-based flows (different sources — deliberate drift line).
+      const mw = (k) => byKey[k] && byKey[k].value != null ? Number(byKey[k].value) : null;
+      if (mw("mw_opening") != null && mw("mw_closing") != null) {
+        const openLbl = (byKey.mw_opening.metricLabel.match(/1 [A-Za-z]{3}/) || ["Open"])[0];
+        const closeLbl = (byKey.mw_closing.metricLabel.match(/\d+ [A-Za-z]{3}/) || ["Now"])[0];
+        block.push({
+          stack: [
+            blockHeader("Membership Waterfall (month-to-date)",
+              "Active members bridged 1st → today; expired is gross (renewals added back); Adj = source drift"),
+            {
+              svg: waterfallChart([
+                { label: openLbl,      value: mw("mw_opening"), kind: "total" },
+                { label: "New",        value: mw("mw_new"),     kind: "pos" },
+                { label: "Win-back",   value: mw("mw_winback"), kind: "pos" },
+                { label: "Renewed",    value: mw("mw_renewed"), kind: "pos" },
+                { label: "Expired",    value: mw("mw_expired"), kind: "neg" },
+                { label: "Adj",        value: mw("mw_drift"),   kind: "adj" },
+                { label: closeLbl,     value: mw("mw_closing"), kind: "total" },
+              ]),
+              margin: [12, 2, 0, 0],
+            },
+            // What each bar means — kept on the page so the chart reads without the docs.
+            {
+              margin: [14, 4, 0, 0],
+              stack: [
+                ["New", "first-ever subscription payment made this month (driver was not due to expire this month)."],
+                ["Win-back", "driver whose plan expired in an EARLIER month and who paid again this month."],
+                ["Renewed", "driver due to expire THIS month (frozen 1st-of-month cohort) who paid again this month."],
+                ["Expired", "due to expire by the report date — gross count; the renewed ones are added back by the Renewed bar, so net churn = Expired − Renewed."],
+                ["Adj", "reconciliation remainder — the membership snapshot and the payment-based flows come from different sources, so the small gap is shown honestly instead of hidden."],
+              ].map(([term, def]) => ({
+                text: [
+                  { text: term + " — ", bold: true, color: INK },
+                  { text: def, color: MUTED },
+                ],
+                fontSize: 7,
+                margin: [0, 0.5, 0, 0],
+              })),
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+
+      // Renewal rate by plan group / by top cities — pooled over the last 3 COMPLETED
+      // months' frozen expiry cohorts (rates are final, they don't drift through the
+      // month). Bar values are % (rr_ rows); each row's priorValue carries the pooled
+      // cohort size for the caption. Cities = top 5 by rate among cohorts ≥ 50 drivers.
+      // Explicit ordering — the breakdown array arrives in BigQuery result order, which
+      // is arbitrary: plans longest-first (image convention), cities by their emitted
+      // rank suffix (rate-descending from the rollup).
+      const rrPlanOrder = ["Quarterly", "Monthly"];
+      const rrPlans = breakdown.filter((m) => /^rr_plan_/.test(m.metricKey))
+        .sort((a, b) => rrPlanOrder.indexOf(a.metricLabel) - rrPlanOrder.indexOf(b.metricLabel));
+      const rrCities = breakdown.filter((m) => /^rr_city_/.test(m.metricKey))
+        .sort((a, b) => Number(a.metricKey.slice(8)) - Number(b.metricKey.slice(8)));
+      const rrDutyOrder = ["rr_duty_0", "rr_duty_1_2", "rr_duty_3_5", "rr_duty_6p"];
+      const rrDuties = breakdown.filter((m) => /^rr_duty_/.test(m.metricKey))
+        .sort((a, b) => rrDutyOrder.indexOf(a.metricKey) - rrDutyOrder.indexOf(b.metricKey));
+      if (rrPlans.length || rrCities.length) {
+        const items = (rows) => rows.map((m) => ({ label: m.metricLabel, value: m.value }));
+        const cohortNote = (rows) => rows.map((m) => `${m.metricLabel} ${num(m.priorValue)}`).join(" · ");
+        const chartCol = (title, rows) => ({
+          width: 247, stack: [
+            { text: title, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, margin: [0, 0, 0, 1] },
+            { svg: pctBarChart(items(rows), { width: 247, height: 150, color: sec.color }), width: 247 },
+            { text: "expiring drivers: " + cohortNote(rows), fontSize: 6.5, color: MUTED, italics: true, margin: [0, 2, 0, 0] },
+          ],
+        });
+        block.push({
+          stack: [
+            blockHeader("Renewal Rate — Last 3 Completed Months",
+              "renewed = expiring-cohort driver who paid again within their expiry month; pooled across the 3 monthly cohorts"),
+            {
+              columns: [
+                ...(rrPlans.length ? [chartCol("BY PLAN GROUP", rrPlans)] : []),
+                ...(rrCities.length ? [chartCol("BY TOP CITIES · best rate, cohort ≥ 50", rrCities)] : []),
+              ],
+              columnGap: 12, margin: [12, 2, 0, 0],
+            },
+            // Third chart on its own row: renewal rate vs duties (customer connections via
+            // TripsConfirmed) the driver received in the calendar month BEFORE expiry.
+            ...(rrDuties.length ? [{
+              columns: [chartCol("BY DUTIES RECEIVED · month before expiry", rrDuties)],
+              margin: [12, 6, 0, 0],
+            }] : []),
+            {
+              text: "Active plans only: Quarterly = 3 mo · Monthly = monthly + plusplan (both 30-day). Legacy plans (yearly, half-yearly — no longer sold) are excluded from this chart.",
+              fontSize: 7, color: MUTED, italics: true, margin: [14, 3, 0, 0],
+            },
+          ],
+          margin: [12, 6, 0, 0],
+          unbreakable: true,
+        });
+      }
+    }
     return block;
   }
 
@@ -1217,6 +1718,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         margin: [12, 8, 0, 3],
       };
       if (i > 0 && i % 2 === 0) title.id = `pb-chart-${sec.name}-${i}`;
+      // Register for the index's subsection rows (reuse the pb- id when one exists —
+      // a node has one id, and the page-break logic keys on the pb- prefix).
+      if (!title.id) title.id = `ref-sub-${sec.name}-${SUB_INDEX.length}`;
+      SUB_INDEX.push({ section: sec.name, label: mc.title, id: title.id });
       block.push(title);
       const actual = seriesRows
         .filter((s) => s.seriesKey === mc.series && (s.kind == null || s.kind === "actual"))
@@ -1340,6 +1845,10 @@ const COVER_KPIS = [
       { key: "rev_subscription_revenue", label: "Subscription Revenue" },
       { key: "rev_booking_revenue", label: "Booking Revenue" },
       { key: "suvidha_total_revenue", label: "Suvidha Revenue" },
+      // Vendor Revenue — subscription payments with no driverId and amount > Rs.5,000
+      // (GST-excluded). A fifth stream of Total Revenue, carved OUT of Subscription Revenue
+      // above rather than added on top, so the streams still sum to the total.
+      { key: "rev_vendor_revenue", label: "Vendor Revenue" },
     ]
   },
   {
@@ -1356,6 +1865,7 @@ const COVER_KPIS = [
       { key: "wallet_consumption", label: "Wallet Consumption" },
       { key: "booking_consumption", label: "Wallet Booking Consumption" },
       { key: "suvidha_consumption", label: "Wallet Suvidha Consumption" },
+      { key: "driver_wallet_balance", label: "Driver Wallet Balance" },
     ]
   },
   {
@@ -1379,7 +1889,7 @@ const COVER_KPIS = [
 // On-brand KPI-group accents — full brand palette (indigo · plum · coral · gold), cycled.
 COVER_KPIS.forEach((g, i) => { g.color = GROUP_PALETTE[i % GROUP_PALETTE.length]; });
 
-function buildDoc({ metrics, series }, reportDate) {
+function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // Resolve a KPI def to a card; empty placeholder when the metric is missing or blank.
   const emptyCard = { metricKey: null, metricLabel: "", value: null, priorValue: null, pctDelta: null, unit: "" };
   const resolveKpi = (def) => {
@@ -1437,8 +1947,138 @@ function buildDoc({ metrics, series }, reportDate) {
     { text: "", pageBreak: "after" },
   ];
 
+  // Build every report section FIRST (into an array, not the flow) so blockHeader() has
+  // populated SUB_INDEX before the index table below is constructed. The content itself
+  // is pushed into the document at its usual position after the progress pages.
+  SUB_INDEX.length = 0;
+  // Sections/KPI groups this render includes (CFG.sectionNames / CFG.kpiGroups filter
+  // the full business layout down — e.g. the Product Report).
+  const activeSections = CFG.sectionNames
+    ? SECTIONS.filter((s) => CFG.sectionNames.includes(s.name))
+    : SECTIONS.filter((s) => !(CFG.excludeSectionNames || []).includes(s.name));
+  const activeKpiGroups = CFG.kpiGroups
+    ? COVER_KPIS.filter((g) => CFG.kpiGroups.includes(g.title))
+    : COVER_KPIS;
+  const sectionContent = [];
+  for (const sec of activeSections) {
+    const rows = series.filter((s) => s.reportName === sec.name);
+    sectionContent.push(...reportSection(sec, metrics, rows, reportDate));
+    if (sec.name === "routes") {
+      sectionContent.push(routesSection(metrics.filter(m => m.reportName === "routes")));
+    }
+    if (sec.name === "payment_distribution") {
+      sectionContent.push(paymentDistributionSection(metrics.filter(m => m.reportName === "payment_distribution"), sec.color));
+    }
+    if (sec.name === "state_wise_payment_distribution") {
+      sectionContent.push(stateWisePaymentDistributionSection(metrics.filter(m => m.reportName === "state_wise_payment_distribution"), sec.color));
+    }
+    if (sec.name === "guaranteed_trips") {
+      sectionContent.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
+    }
+    if (sec.name === "club_analytics") {
+      sectionContent.push(clubAnalyticsSection(metrics.filter(m => m.reportName === "club_analytics"), sec.color));
+    }
+    if (sec.name === "guaranteed_booking_routes") {
+      sectionContent.push(guaranteedBookingRoutesSection(metrics.filter(m => m.reportName === "guaranteed_booking_routes"), sec.color));
+    }
+    if (FUNNEL_COPY[sec.name]) {
+      sectionContent.push(funnelSection(
+        metrics.filter(m => m.reportName === sec.name), sec.color, FUNNEL_COPY[sec.name]));
+    }
+    if (sec.name === "app_usage") {
+      // section 'usage_data' only — app_usage also emits a 'headline' total_app_users row
+      // that belongs on the KEY METRICS page, not as a feature row in this table.
+      sectionContent.push(appUsageSection(metrics.filter(m => m.reportName === "app_usage" && m.section === "usage_data"), sec.color));
+    }
+    if (sec.name === "feature_time") {
+      sectionContent.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
+    }
+    if (sec.name === "support_tickets") {
+      sectionContent.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
+    }
+  }
+
+  // Dynamic Index (Table of Contents)
+  const skipIndex = new Set(["daily_arpu", "tech_expenses", "other_expenses"]);
+  const formatIndexLabel = (name, defaultTitle) => {
+    if (name === "value_drivers") return "Drivers Benefited";
+    if (name === "collection") return "Collection (prev day)";
+    if (name === "revenue") return "Revenue (prev day)";
+    if (name === "profit") return "Profit (prev day)";
+    if (name === "consumption") return "Wallet Recharge & Consumption";
+    if (name === "driver_ltv") return "Driver LTV & ARPU";
+    if (name === "expenses") return "Marketing, Tech & Other Expenses";
+    if (name === "users") return "Users Analytics";
+    if (name === "trips") return "B2C Trips Analytics (Quotation process)";
+    if (name === "routes") return "Top 25 Routes (Customers & Drivers)";
+    return defaultTitle;
+  };
+
+  const indexBody = [
+    [
+      { text: "SECTION", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4 },
+      { text: "", fontSize: 9, bold: true },
+      { text: "PAGE", fontSize: 9, bold: true, color: INK, characterSpacing: 0.4, alignment: "right" }
+    ],
+    [
+      { text: "Prev Day Metrics", color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
+    ]
+  ];
+
+  // Row indices of subsection rows — rendered smaller and tighter than section rows.
+  const subIndexRows = new Set();
+  for (const sec of activeSections) {
+    if (skipIndex.has(sec.name)) continue;
+    const title = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
+    const label = formatIndexLabel(sec.name, title);
+    indexBody.push([
+      { text: label, color: INK, fontSize: 10, bold: true },
+      { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
+      { pageReference: `ref-sec-${sec.name}`, color: INK, fontSize: 10, bold: true, alignment: "right" }
+    ]);
+    // Indented sub-rows: every blockHeader() this section rendered (chart blocks, expiry
+    // outlook, waterfall, …). Skip a sub that just repeats the section's own title —
+    // single-chart sections chart the section metric itself and add nothing to the index.
+    for (const sub of SUB_INDEX) {
+      if (sub.section !== sec.name) continue;
+      if (sub.label.trim().toLowerCase() === label.trim().toLowerCase()
+        || sub.label.trim().toLowerCase() === String(title).trim().toLowerCase()) continue;
+      subIndexRows.add(indexBody.length);
+      indexBody.push([
+        { text: sub.label, color: MUTED, fontSize: 8.5, margin: [16, 0, 0, 0] },
+        { text: " · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ", color: MUTED, fontSize: 8.5, alignment: "right", margin: [0, 0, 5, 0] },
+        { pageReference: sub.id, color: MUTED, fontSize: 8.5, alignment: "right" }
+      ]);
+    }
+  }
+
   content.push(
-    ...pageHeading("KEY METRICS", "Daily Metrics", prettyDate(reportDate)),
+    ...pageHeading("INDEX", "Report Directory", prettyDate(reportDate)),
+    { text: "", margin: [0, 10, 0, 10] },
+    {
+      table: {
+        widths: ["auto", "*", 30],
+        body: indexBody
+      },
+      layout: {
+        hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+        vLineWidth: () => 0,
+        hLineColor: () => INK,
+        paddingLeft: () => 0,
+        paddingRight: () => 0,
+        // Subsection rows sit tight under their section; section rows keep the airy 6pt.
+        paddingTop: (i) => (subIndexRows.has(i) ? 1.5 : 6),
+        paddingBottom: (i) => (subIndexRows.has(i) ? 1.5 : 6)
+      },
+      margin: [12, 10, 12, 10]
+    },
+    { text: "", pageBreak: "after" }
+  );
+
+  content.push(
+    ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
     {
       text: "*Note: All revenue figures are GST-excluded.",
       fontSize: 8,
@@ -1450,14 +2090,39 @@ function buildDoc({ metrics, series }, reportDate) {
   // One labelled group per row of KPIs — heading above each card row. Wrap each
   // (heading + grid) so the heading never orphans at the foot of a page. Box titles
   // take their group's palette colour (overriding the per-report section colour).
-  for (const group of COVER_KPIS) {
+  for (const group of activeKpiGroups) {
+    const extras = (CFG.extraKpiItems || {})[group.title] || [];
+    const items = [...group.items, ...extras].filter((d) => d.key !== "driver_wallet_balance");
     content.push({
       unbreakable: true,
       stack: [
         groupHeading(group),
-        kpiGrid(group.items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
+        kpiGrid(items.map((d) => ({ ...resolveKpi(d), accent: group.color }))),
       ],
     });
+  }
+  // Product report: the previous day's top-3 features by engagement count and by average
+  // time spent, as KPI cards. Dynamic (recomputed per day from the app_usage /
+  // feature_time rows), unlike the static COVER_KPIS key lists.
+  if (CFG.topFeatureKpis) {
+    const top3 = (reportName, key) => metrics
+      .filter((m) => m.reportName === reportName && m.metricKey === key)
+      .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+      .slice(0, 3);
+    const featureGroups = [
+      { title: "Top Feature Engagement (Prev Day)", color: INDIGO, cards: top3("app_usage", "prev_day_count") },
+      { title: "Top Feature Time Spent (Prev Day)", color: CORAL, cards: top3("feature_time", "prev_day_time") },
+    ];
+    for (const g of featureGroups) {
+      if (!g.cards.length) continue;
+      content.push({
+        unbreakable: true,
+        stack: [
+          groupHeading(g),
+          kpiGrid(g.cards.map((m) => ({ ...m, accent: g.color, subtitle: "prev day" }))),
+        ],
+      });
+    }
   }
   // Month-to-date progress page — same grouped KPI grid as KEY METRICS, but each value
   // is summed over the current month (from reportName 'month_progress'). Only the fully
@@ -1475,13 +2140,13 @@ function buildDoc({ metrics, series }, reportDate) {
     content.push(
       ...pageHeading("MONTH-TO-DATE PROGRESS", monthName, "Cumulative · to report date", "pb-month"),
     );
-    for (const group of COVER_KPIS) {
+    for (const group of activeKpiGroups) {
       if (group.title === "Users") continue;
       content.push({
         unbreakable: true,
         stack: [
           groupHeading(group),
-          kpiGrid(group.items.map((d) => monthCard(d, group.color))),
+          kpiGrid(group.items.filter((d) => d.key !== "driver_wallet_balance").map((d) => monthCard(d, group.color))),
         ],
       });
     }
@@ -1502,7 +2167,7 @@ function buildDoc({ metrics, series }, reportDate) {
     content.push(
       ...pageHeading("YEAR-TO-DATE", fyLabel, `Financial year from 1 April ${fyStart}`, "pb-year"),
     );
-    for (const group of COVER_KPIS) {
+    for (const group of activeKpiGroups) {
       if (group.title === "Users") continue;
       content.push({
         unbreakable: true,
@@ -1514,11 +2179,9 @@ function buildDoc({ metrics, series }, reportDate) {
     }
   }
 
-  // one block per report section
-  for (const sec of SECTIONS) {
-    const rows = series.filter((s) => s.reportName === sec.name);
-    content.push(...reportSection(sec, metrics, rows, reportDate));
-  }
+  // one block per report section — pre-built above (before the index) so SUB_INDEX was
+  // populated; pushed into the flow here, at the sections' usual position.
+  content.push(...sectionContent);
 
 
   // Closing disclaimer page — flags that the report is still under construction.
@@ -1548,6 +2211,81 @@ function buildDoc({ metrics, series }, reportDate) {
     },
   );
 
+  // Detail-report handoff — the Suvidha and Product reports are not WhatsApp'd; they
+  // are published to Google Drive (service/drive.js). Each button opens that report's
+  // <prefix>-latest.pdf DIRECTLY — a stable fileId whose content is replaced in place
+  // every day, so the link never goes stale and never lands on a folder listing. Falls
+  // back to the folder URL only before the -latest file's first upload (or when Drive
+  // is unreachable at render time). The detail reports themselves render with
+  // includeDetailHandoff:false so they don't cross-link each other.
+  if (CFG.includeDetailHandoff) {
+    // Button-styled link (single borderless cell, brand fill, white label) — the label
+    // text carries the link, so tapping the button opens the PDF.
+    const linkButton = (label, url) => ({
+      table: {
+        widths: ["auto"],
+        body: [
+          [
+            {
+              text: `${label}  →`,
+              link: url,
+              fontSize: 12,
+              bold: true,
+              color: "#ffffff",
+              fillColor: CORAL,
+              margin: [18, 9, 18, 9],
+              noWrap: true,
+            },
+          ],
+        ],
+      },
+      layout: "noBorders",
+    });
+    content.push(
+      {
+        canvas: [{ type: "rect", x: 0, y: 0, w: 60, h: 4, color: BRAND }],
+        margin: [0, 56, 0, 16],
+      },
+      { text: "Need more detail?", fontSize: 18, bold: true, color: INK },
+      {
+        text: "The daily Suvidha and Product reports are published to Google Drive — each button below always opens the latest report.",
+        fontSize: 11,
+        color: MUTED,
+        margin: [0, 12, 0, 10],
+      },
+      {
+        columns: [
+          { width: "auto", ...linkButton("Suvidha Detailed Report", detailLinks.suvidha || SUVIDHA_DRIVE_URL) },
+          { width: "auto", ...linkButton("Product Detailed Report", detailLinks.product || PRODUCT_DRIVE_URL) },
+        ],
+        columnGap: 14,
+        margin: [0, 6, 0, 0],
+      },
+    );
+  }
+
+  // --- Check for missing pageReferences ---
+  const ids = new Set();
+  const pageRefs = new Set();
+  function traverse(node) {
+    if (!node) return;
+    if (node.id) ids.add(node.id);
+    if (node.pageReference) pageRefs.add(node.pageReference);
+    if (Array.isArray(node)) {
+      node.forEach(traverse);
+    } else if (typeof node === 'object') {
+      for (const key of Object.keys(node)) {
+        traverse(node[key]);
+      }
+    }
+  }
+  traverse(content);
+  const missing = Array.from(pageRefs).filter(ref => !ids.has(ref));
+  if (missing.length > 0) {
+    console.warn("MISSING PAGE REFERENCE IDS IN buildDoc:", missing);
+    console.warn("ALL DECLARED IDS:", Array.from(ids));
+  }
+
   return {
     pageSize: "A4",
     pageMargins: [40, 44, 40, 48],
@@ -1557,12 +2295,11 @@ function buildDoc({ metrics, series }, reportDate) {
     // page (when the previous section filled to the bottom edge), inserting a blank
     // orphan page. Gating on previousNodesOnPage avoids that double-break.
     pageBreakBefore: (currentNode) => {
+      // Force page breaks for our marked pb- tags, plus specifically for the routes and payment sections
+      if (currentNode.id === "pb-sec-routes" || currentNode.id === "pb-sec-payment_distribution" || currentNode.id === "pb-sec-state_wise_payment_distribution" || currentNode.id === "pb-sec-guaranteed_trips" || currentNode.id === "pb-sec-club_analytics" || currentNode.id === "pb-sec-guaranteed_booking_routes" || currentNode.id === "pb-sec-challan_funnel" || currentNode.id === "pb-sec-border_tax_funnel" || currentNode.id === "pb-sec-state_tax_funnel" || currentNode.id === "pb-sec-sos_funnel" || currentNode.id === "pb-sec-support_funnel" || currentNode.id === "pb-sec-stay_funnel" || currentNode.id === "pb-sec-app_usage" || currentNode.id === "pb-sec-feature_time" || currentNode.id === "pb-sec-support_tickets") {
+        return true; // Always start these huge sections on a fresh page
+      }
       if (!currentNode.id || !currentNode.id.startsWith("pb-")) return false;
-      // Force a fresh page before each section / 2-chart boundary — but NOT when the
-      // node already sits near the top of its page. A blind break there would shove the
-      // node to the next page and strand the little above it (a prior section's overflow
-      // tail, e.g. a chart's forecast caption) alone on an otherwise-empty page — the
-      // classic pdfmake blank-orphan. verticalRatio is 0 at the top, ~1 at the bottom.
       const ratio = currentNode.startPosition
         ? currentNode.startPosition.verticalRatio
         : 1;
@@ -1591,6 +2328,1257 @@ function buildDoc({ metrics, series }, reportDate) {
   };
 }
 
+function routesSection(metrics) {
+  const customerRows = metrics
+    .filter((m) => m.section === "customer_routes")
+    .sort((a, b) => a.priorValue - b.priorValue);
+  const driverRows = metrics
+    .filter((m) => m.section === "driver_routes")
+    .sort((a, b) => a.priorValue - b.priorValue);
+
+  const headerStyle = { bold: true, fontSize: 8, color: "#FFFFFF", fillColor: "#4f46e5", margin: [0, 4, 0, 4] };
+  const cellStyle = { fontSize: 8, margin: [0, 3, 0, 3] };
+
+  const norm = (str) => {
+    if (!str) return "";
+    return str.toLowerCase()
+      .replace(/_/g, "-")
+      .replace(/→/g, "-")
+      .replace(/\s+/g, "")
+      .replace(/-+/g, "-");
+  };
+
+  const customerNorms = new Set(customerRows.map((r) => norm(r.metricLabel)));
+  const driverNorms = new Set(driverRows.map((r) => norm(r.metricLabel)));
+
+  const buildTable = (rows, labelCol, valLabel, pctLabel, isCustomer) => {
+    const tableBody = [
+      [
+        { text: "#", ...headerStyle, alignment: "center" },
+        { text: labelCol, ...headerStyle },
+        { text: valLabel, ...headerStyle, alignment: "right" },
+        { text: pctLabel, ...headerStyle, alignment: "right" },
+      ]
+    ];
+
+    rows.forEach((r, i) => {
+      const normRoute = norm(r.metricLabel);
+      const inBoth = isCustomer ? driverNorms.has(normRoute) : customerNorms.has(normRoute);
+      const fill = inBoth ? (i % 2 === 0 ? "#f9fafb" : "#ffffff") : "#fee2e2";
+
+      tableBody.push([
+        { text: String(r.priorValue), ...cellStyle, alignment: "center", fillColor: fill, color: MUTED },
+        { text: r.metricLabel ? r.metricLabel.replace(/\s*→\s*/g, "-").replace(/\s*-\s*/g, "-") : "", ...cellStyle, fillColor: fill, bold: true },
+        { text: fmtValue(r.value, "count"), ...cellStyle, alignment: "right", fillColor: fill },
+        { text: r.pctDelta != null ? r.pctDelta.toFixed(1) + "%" : "0%", ...cellStyle, alignment: "right", fillColor: fill, color: MUTED },
+      ]);
+    });
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: [15, "*", 40, 50],
+        body: tableBody,
+      },
+      layout: "lightHorizontalLines",
+    };
+  };
+
+  return {
+    columns: [
+      {
+        width: "48%",
+        stack: [
+          { text: "Customer Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
+          buildTable(customerRows, "Customer Route (From-To)", "Trips", "% of Total", true),
+        ]
+      },
+      { width: "4%", text: "" },
+      {
+        width: "48%",
+        stack: [
+          { text: "Driver Demanded", bold: true, fontSize: 10, margin: [0, 0, 0, 5], color: INDIGO },
+          buildTable(driverRows, "Driver Route (From-To)", "Drivers", "% of Total", false),
+        ]
+      }
+    ],
+    margin: [12, 10, 0, 0]
+  };
+}
+
+function paymentDistributionSection(metrics, color) {
+  const mtd1m = metrics.find(m => m.section === "current_month" && m.metricKey === "1_month_plan");
+  const mtd3m = metrics.find(m => m.section === "current_month" && m.metricKey === "3_month_plan");
+  const mtd6m = metrics.find(m => m.section === "current_month" && m.metricKey === "6_month_plan");
+  const mtdYearly = metrics.find(m => m.section === "current_month" && m.metricKey === "yearly_plan");
+
+  const ytd1m = metrics.find(m => m.section === "financial_year" && m.metricKey === "1_month_plan");
+  const ytd3m = metrics.find(m => m.section === "financial_year" && m.metricKey === "3_month_plan");
+  const ytd6m = metrics.find(m => m.section === "financial_year" && m.metricKey === "6_month_plan");
+  const ytdYearly = metrics.find(m => m.section === "financial_year" && m.metricKey === "yearly_plan");
+
+  const getVal = (m) => m ? m.value : 0;
+
+  const data = [
+    { plan: "1 Month Plan (549)", mtd: getVal(mtd1m), ytd: getVal(ytd1m) },
+    { plan: "3 Month Plan (749/999)", mtd: getVal(mtd3m), ytd: getVal(ytd3m) },
+    { plan: "6 Month Plan (1299)", mtd: getVal(mtd6m), ytd: getVal(ytd6m) },
+    { plan: "Yearly Plan (2099)", mtd: getVal(mtdYearly), ytd: getVal(ytdYearly) },
+  ];
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "PLANS", ...headerStyle, alignment: "left" },
+      { text: "CURRENT MONTH", ...headerStyle, alignment: "right" },
+      { text: "CURRENT FINANCIAL YEAR", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r, i) => {
+    tableBody.push([
+      { text: r.plan, ...cellStyle },
+      { text: num(r.mtd), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.ytd), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  const totalMtd = data.reduce((sum, r) => sum + r.mtd, 0);
+  const totalYtd = data.reduce((sum, r) => sum + r.ytd, 0);
+  tableBody.push([
+    { text: "Total Payments", ...cellStyle, bold: true, margin: [0, 10, 0, 0] },
+    { text: num(totalMtd), ...cellStyle, bold: true, alignment: "right", margin: [0, 10, 0, 0] },
+    { text: num(totalYtd), ...cellStyle, bold: true, alignment: "right", margin: [0, 10, 0, 0] },
+  ]);
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      },
+      {
+        text: "*Note: This table counts the volume (number of payment transactions) for each subscription plan. It does not reflect total revenue sums.",
+        fontSize: 7,
+        color: MUTED,
+        italics: true,
+        margin: [12, 5, 0, 0]
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function stateWisePaymentDistributionSection(metrics, color) {
+  const byState = {};
+  metrics.forEach(m => {
+    if (!byState[m.metricLabel]) {
+      byState[m.metricLabel] = { state: m.metricLabel, plans: 0, suvidha: 0, booking: 0 };
+    }
+    if (m.metricKey === "count_plans") byState[m.metricLabel].plans = m.value;
+    if (m.metricKey === "count_suvidha") byState[m.metricLabel].suvidha = m.value;
+    if (m.metricKey === "count_booking") byState[m.metricLabel].booking = m.value;
+  });
+
+  const data = Object.values(byState);
+  data.sort((a, b) => b.plans - a.plans);
+
+  let finalData = data;
+  if (data.length > 20) {
+    const top20 = data.slice(0, 20);
+    const others = data.slice(20);
+    const othersRow = {
+      state: "Others",
+      plans: others.reduce((sum, r) => sum + r.plans, 0),
+      suvidha: others.reduce((sum, r) => sum + r.suvidha, 0),
+      booking: others.reduce((sum, r) => sum + r.booking, 0)
+    };
+    finalData = [...top20, othersRow];
+  }
+
+  // Find maximum values for each column, excluding the "Others" row
+  let maxPlans = 0;
+  let maxSuvidha = 0;
+  let maxBooking = 0;
+  finalData.forEach(r => {
+    if (r.state !== "Others") {
+      if (r.plans > maxPlans) maxPlans = r.plans;
+      if (r.suvidha > maxSuvidha) maxSuvidha = r.suvidha;
+      if (r.booking > maxBooking) maxBooking = r.booking;
+    }
+  });
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "STATE", ...headerStyle, alignment: "left" },
+      { text: "COUNT OF PLANS", ...headerStyle, alignment: "right" },
+      { text: "COUNT OF SUVIDHA", ...headerStyle, alignment: "right" },
+      { text: "COUNT OF BOOKING", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  finalData.forEach((r) => {
+    const isPlansMax = r.plans === maxPlans && maxPlans > 0 && r.state !== "Others";
+    const isSuvidhaMax = r.suvidha === maxSuvidha && maxSuvidha > 0 && r.state !== "Others";
+    const isBookingMax = r.booking === maxBooking && maxBooking > 0 && r.state !== "Others";
+
+    tableBody.push([
+      { text: r.state, ...cellStyle },
+      { text: num(r.plans), ...cellStyle, bold: true, alignment: "right", ...(isPlansMax ? { fillColor: "#dcfce7" } : {}) },
+      { text: num(r.suvidha), ...cellStyle, bold: true, alignment: "right", ...(isSuvidhaMax ? { fillColor: "#dcfce7" } : {}) },
+      { text: num(r.booking), ...cellStyle, bold: true, alignment: "right", ...(isBookingMax ? { fillColor: "#dcfce7" } : {}) },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function guaranteedBookingRoutesSection(metrics, color) {
+  const byRoute = {};
+  metrics.forEach(m => {
+    if (!byRoute[m.metricLabel]) {
+      byRoute[m.metricLabel] = { route: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_count") byRoute[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_count") byRoute[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_count") byRoute[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byRoute);
+  data.sort((a, b) => a.rank - b.rank); // Sort by original rank (which is this_month_count DESC)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "ROUTE", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY COUNT", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.route, ...cellStyle },
+      { text: num(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+// Challan Drop-off Funnel — ONE continuous funnel: the app steps and the payment stages on a
+// single shared scale, so the collapse from feature-open to paid challan is visible in the bar
+// widths rather than split across two charts.
+//
+// The measurement unit changes partway down (distinct drivers -> sub-challans; see
+// reports/challan-funnel.js for why it must), so every bar carries its unit word, and the step
+// where it changes prints no retention percentage — challans over drivers is not a ratio.
+//
+// Because the payment stages are ~3% of the opening step, their bars are only a few points
+// wide on the shared scale. That is the finding, not a defect: the count is printed beside the
+// bar whenever the bar is too narrow to hold it.
+//
+// Reads reporting.ReportMetrics rows written by reports/challan-funnel.js: metricLabel is the
+// step name, priorValue its position in the funnel, insightText its caption, and unit the row
+// kind — 'drivers' / 'challans' (a bar, unit word as shown) or 'leak' (terminal outcome,
+// red callout).
+//
+// Per-funnel prose, keyed by section name. Presence in this map is also what marks a section
+// as a funnel section in the render loop, so a new funnel needs an entry here.
+const FUNNEL_COPY = {
+  challan_funnel: {
+    intro: "One funnel, opening the feature through to a paid challan. All bars share the " +
+      "same scale, so the payment stages are genuinely this small next to the app steps.",
+    footnote: "The unit changes at the payment steps: a driver can have one challan completed " +
+      "and another refunded, so payment is counted per sub-challan, not per driver — " +
+      "those steps are not a percentage of the driver steps above them. Payment stages are " +
+      "cumulative: the lifecycle is sequential (payment initiated, pending, processing, " +
+      "then completed / cancelled / expired / refunded), so a challan counts at every " +
+      "stage it has passed through — the completed ones are counted in processing too.",
+  },
+  border_tax_funnel: {
+    intro: "One funnel, opening the module through to a completed border tax request. Every " +
+      "step counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "Scope is the borderTaxNew module only — the legacy borderTax screen is a " +
+      "different flow and is excluded, as are the border_tax_* custom events, which fire " +
+      "from both modules and so belong cleanly to neither. \"Payment screen reached\" is one " +
+      "route that the whole payment flow renders inside (QR, waiting, receipt), so drop-off " +
+      "within payment is not visible. SuvidhaBorderTax has no status field, only a completion " +
+      "timestamp — there is no payment lifecycle to chart, which is why the drop-off is all " +
+      "in the app steps. About a tenth of requesters have no module screen-view in the window " +
+      "(deep link or legacy module), so the chain is not a strict subset.",
+  },
+  sos_funnel: {
+    intro: "The full alert — a driver starting an SOS, through to a nearby driver calling them. " +
+      "The first three steps are the DRIVER IN DISTRESS; the rest are the HELPERS one alert " +
+      "reaches, which is why the funnel grows rather than shrinks at that point.",
+    footnote: "\"SOS started\" is DERIVED and is a LOWER BOUND: the app fires no sos_triggered " +
+      "event, so it is reconstructed as the drivers who either cancelled a countdown or later " +
+      "confirmed they were safe — the only two ways a started countdown can end. Any alert " +
+      "that fired but where the driver never tapped \"I'm safe\" is missing from it. Adding a " +
+      "real sos_triggered event is the single most useful change to this module. Cancelled and " +
+      "continued are two outcomes of the same step, not a chain, so each is shown as a share " +
+      "of \"SOS started\" rather than of the line above it; accepted and declined work the same " +
+      "way off \"help request answered\". No percentage is drawn where the population changes " +
+      "from the driver in distress to the helpers — one alert notifies many nearby drivers, so " +
+      "that ratio is fan-out, not conversion. production.sos is not used: it stopped syncing " +
+      "after May 2026, and screen-count events are the source here regardless.",
+  },
+  stay_funnel: {
+    intro: "One funnel, opening the home stays module through to paying for a room listing. " +
+      "Every step counts distinct drivers, so each percentage is a true share of the one above.",
+    footnote: "⚠ READ THE SHAPE, NOT THE RATE. The conversion events barely fire: since March " +
+      "2026 this module has logged about 12,000 drivers opening it and roughly 25 action " +
+      "events in total. home_stays_listing_updated and home_stays_upi_payment_tapped have " +
+      "NEVER fired, and the wallet-payment event has fired exactly once, on 29 April. A rate " +
+      "this small is missing instrumentation, not driver behaviour, so the percentages below " +
+      "should not be read as conversion until the app fires these reliably — the step names " +
+      "are already wired, so the funnel starts working by itself the day they land. The " +
+      "module also has two different journeys (a driver seeking a room calls an owner; an " +
+      "owner lists one and pays), so rank 2 unions both sides to keep the funnel monotonic, " +
+      "and ranks 3-6 follow the listing side only, since that is the side that pays. The " +
+      "payment total is the count of DISTINCT drivers who tapped either method, so it is a " +
+      "union rather than wallet plus UPI added together — a driver who tried both counts once " +
+      "in the total but appears in both method rows, and each method is shown as a share of " +
+      "that total rather than of the row above it. There is no home-stays table in BigQuery, " +
+      "so app events are the only available source.",
+  },
+  support_funnel: {
+    intro: "One funnel, opening the support screen through to a resolved ticket. Every step " +
+      "counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "Ticket status is the LATEST state of each ticket, not any state it passed " +
+      "through: the table is a per-update snapshot (~170k rows for ~8.4k tickets a month), so " +
+      "each ticket is reduced to its most recent row before counting. Scope is the support " +
+      "screen only — support is also reachable from the Raahi assistant chip, profile " +
+      "completion and the membership screen, which are entry taps inside other modules with " +
+      "different intent. A consequence is that \"ticket raised\" is not a subset of the step " +
+      "above it: about a third of the drivers who raise a ticket never opened this screen. " +
+      "The app is documented as firing support_query_submitted on successful submit, but that " +
+      "event lands zero rows — the ticket table is used instead, which is the better source " +
+      "since it carries status.",
+  },
+  state_tax_funnel: {
+    intro: "One funnel, opening the module through to a completed state tax request. Every " +
+      "step counts distinct drivers, so each percentage is a true share of the step above.",
+    footnote: "\"Payment method tapped\" merges the UPI and wallet taps — the app fires one or " +
+      "the other at the same call site, so they are a single decision point, and it records " +
+      "intent to pay, not payment success. The State Tax Check service is a separate product " +
+      "and is not a stage of this flow, so it is excluded. There is a measurement gap between " +
+      "tapping a payment method and the request appearing: the app is meant to fire " +
+      "state_tax_request_submitted when the submit sheet is confirmed, but that event is not " +
+      "reaching the analytics table, so the step cannot be charted. SuvidhaStateTax has no " +
+      "status field, only a completion timestamp.",
+  },
+};
+
+// Shared by every drop-off funnel (challan, border tax, state tax). `opts.intro` and
+// `opts.footnote` carry the per-funnel prose; everything else is driven by the rows. The
+// still-in-flight callout only fires for a funnel with a challan-style cumulative lifecycle
+// (3+ same-unit payment bars plus a leak) and is inert for the single-stage request funnels.
+function funnelSection(metrics, color, opts) {
+  const accent = color || INDIGO;
+  const { intro, footnote } = opts || {};
+
+  // `bridge` ("Drivers who paid") was dropped from the funnel on 2026-08-03, but rows for
+  // dates rolled up before then are still in ReportMetrics — skip them so re-rendering an
+  // older date does not resurrect the step as a bar.
+  const byStep = {};
+  metrics.filter((m) => m.section === "funnel" && m.unit !== "bridge").forEach((m) => {
+    const s = (byStep[m.metricLabel] ||= {
+      label: m.metricLabel, note: m.insightText, rank: m.priorValue, kind: m.unit,
+      prev: 0, week: 0, month: 0,
+    });
+    if (m.metricKey === "prev_day_drivers") s.prev = m.value;
+    if (m.metricKey === "this_week_drivers") s.week = m.value;
+    if (m.metricKey === "this_month_drivers") s.month = m.value;
+    // Optional: which rank this step's retention is a share OF. Emitted only by funnels whose
+    // steps are not a simple chain — e.g. two SIBLING outcomes of the same parent (cancelled
+    // vs continued), where "% of previous step" would divide one sibling by the other. Absent
+    // on every other funnel, which falls back to the preceding bar.
+    if (m.metricKey === "compare_rank") s.compareRank = m.value;
+  });
+
+  const steps = Object.values(byStep).sort((a, b) => a.rank - b.rank);
+  if (!steps.length) return { text: "" };
+
+  const bars = steps.filter((s) => s.kind !== "leak");
+  const leak = steps.find((s) => s.kind === "leak");
+
+  const TRACK = 290;    // pt available to the widest bar
+  const MIN_BAR = 7;    // a sliver, so a tiny stage stays proportional instead of being padded
+  const INSIDE_MIN = 46; // below this the count is printed beside the bar, not inside it
+  const LABEL_W = 190;
+  // Scale anchor = the WIDEST bar, not rank 1. For a simple funnel those are the same bar. They
+  // differ when a funnel legitimately grows partway down — the SOS funnel crosses from the
+  // driver in distress to the many nearby helpers one alert notifies — and anchoring on rank 1
+  // there would compute bar widths above the track and overflow the page.
+  const top = bars.length ? Math.max(...bars.map((b) => Number(b.month) || 0)) : 0;
+
+  // Bars walk from the section accent toward a lighter tint so the eye follows the funnel down.
+  const FILLS = [accent, "#5B4FB8", "#6355C4", "#6D5FBF", "#7C6FCA", "#8B7FD1"];
+
+  const rows = [];
+  let prevBar = null;
+
+  bars.forEach((s, i) => {
+    // Retention. Only meaningful between two steps sharing a unit — across the
+    // drivers -> challans seam the ratio would divide challans by drivers, so it is
+    // suppressed and the unit change is stated instead. A step carrying `compareRank` is a
+    // share of THAT step rather than the preceding one (sibling outcomes of one parent), and
+    // the denominator is named so the percentage cannot be misread.
+    const base = s.compareRank
+      ? bars.find((b) => Number(b.rank) === Number(s.compareRank)) || prevBar
+      : prevBar;
+    let retention = null;
+    let retentionNote = "entry — 100%";
+    if (base) {
+      if (base.kind !== s.kind) {
+        retentionNote = `unit changes to ${s.kind} — not comparable to the step above`;
+      } else if (base.month) {
+        retention = (s.month / base.month) * 100;
+        retentionNote =
+          (retention < 10 ? retention.toFixed(1) : String(Math.round(retention))) +
+          (base === prevBar ? "% of previous step" : `% of "${base.label}"`);
+      } else {
+        retentionNote = "";
+      }
+    }
+
+    const barW = top > 0 ? Math.max(MIN_BAR, Math.round((s.month / top) * TRACK)) : MIN_BAR;
+    const inside = barW >= INSIDE_MIN;
+    const countText = [
+      { text: num(s.month), bold: true, fontSize: 11 },
+      { text: " " + s.kind, fontSize: 7 },
+    ];
+
+    const barCell = {
+      table: {
+        widths: [barW],
+        body: [[{
+          text: inside ? countText : "",
+          color: "#FFFFFF", alignment: "left",
+          margin: inside ? [10, 6, 10, 6] : [0, 9, 0, 9],
+          fillColor: FILLS[Math.min(i, FILLS.length - 1)],
+        }]],
+      },
+      layout: "noBorders",
+      width: "auto",
+    };
+
+    const right = inside
+      ? [barCell]
+      : [barCell, {
+          width: "auto",
+          text: countText.map((t) => ({ ...t, color: INK })),
+          margin: [6, 5, 0, 0],
+        }];
+
+    rows.push({
+      columns: [
+        {
+          width: LABEL_W,
+          stack: [
+            { text: s.label, fontSize: 10, bold: true, color: INK },
+            { text: s.note || "", fontSize: 7, color: MUTED, margin: [0, 1, 0, 0] },
+            { text: retentionNote, fontSize: 7, bold: true, color: accent, margin: [0, 1, 0, 0] },
+          ],
+        },
+        ...right,
+        { width: "*", text: "" },
+      ],
+      columnGap: 0,
+      margin: [0, 0, 0, 6],
+    });
+
+    // Drop-off callout — drivers only. Across the seam the "(N drivers)" in the retention note
+    // carries the loss instead. On the payment stages a fall between steps is NOT a drop-off:
+    // the stages are cumulative, so a challan missing from the next one is either still queued
+    // or ended in the leak row — both are accounted for by the two callouts below.
+    // A step with an explicit `compareRank` is measured against its parent, so the loss is
+    // relative to that parent too — never to whichever sibling happens to sit above it.
+    const lost = base && base.kind === s.kind && s.kind === "drivers"
+      ? base.month - s.month : 0;
+    if (lost > 0) {
+      rows.push({
+        columns: [
+          { width: LABEL_W, text: "" },
+          {
+            width: "auto",
+            table: {
+              widths: ["auto"],
+              body: [[{
+                text: `Drop-off — ${num(lost)} ${s.kind} left after "${base.label.toLowerCase()}"`,
+                fontSize: 7.5, color: "#b91c1c", bold: true,
+                margin: [8, 4, 8, 4], fillColor: "#fee2e2",
+              }]],
+            },
+            layout: "noBorders",
+          },
+        ],
+        columnGap: 8,
+        margin: [0, -2, 0, 8],
+      });
+    }
+
+    prevBar = s;
+  });
+
+  // Still-in-flight callout. The payment stages are cumulative reached-counts, so the current
+  // occupancy of each stage is the difference between consecutive ones — that is where the
+  // challans missing from "Completed" actually are, and it is not a loss.
+  const challanBars = bars.filter((s) => s.kind === "challans");
+  if (challanBars.length >= 3 && leak) {
+    const [initiated, pending, processing] = challanBars;
+    const completed = challanBars[challanBars.length - 1];
+    const awaiting = pending.month - processing.month;
+    const inProcessing = processing.month - completed.month - leak.month;
+    const inFlight = initiated.month - completed.month - leak.month;
+    if (inFlight > 0) {
+      rows.push({
+        columns: [
+          { width: LABEL_W, text: "" },
+          {
+            width: "auto",
+            table: {
+              widths: ["auto"],
+              body: [[{
+                text: `Still in progress — ${num(inFlight)} challans ` +
+                  `(${num(Math.max(awaiting, 0))} awaiting processing, ` +
+                  `${num(Math.max(inProcessing, 0))} processing)`,
+                fontSize: 7.5, color: "#92400e", bold: true,
+                margin: [8, 4, 8, 4], fillColor: "#fef3c7",
+              }]],
+            },
+            layout: "noBorders",
+          },
+        ],
+        columnGap: 8,
+        margin: [0, -2, 0, 6],
+      });
+    }
+  }
+
+  // Terminal outcome — a red callout carrying its own count, not a funnel bar.
+  if (leak) {
+    rows.push({
+      columns: [
+        { width: LABEL_W, text: "" },
+        {
+          width: "auto",
+          table: {
+            widths: ["auto"],
+            body: [[{
+              text: `${leak.label}: ${num(leak.month)}  ·  ${leak.note || ""}`,
+              fontSize: 7.5, color: "#b91c1c", bold: true,
+              margin: [8, 4, 8, 4], fillColor: "#fee2e2",
+            }]],
+          },
+          layout: "noBorders",
+        },
+      ],
+      columnGap: 8,
+      margin: [0, 0, 0, 6],
+    });
+  }
+
+  // Three-window counts for every step, including the leak.
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+  const tableBody = [[
+    { text: "STEP", ...headerStyle, alignment: "left" },
+    { text: "UNIT", ...headerStyle, alignment: "left" },
+    { text: "PREV DAY", ...headerStyle, alignment: "right" },
+    { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+    { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+  ]];
+  // A leak row has no unit word of its own — it is counted in whatever the last bar above it
+  // is counted in (sub-challans for the challan funnel, drivers for the tax funnels).
+  const leakUnit = bars.length ? bars[bars.length - 1].kind : "";
+  steps.forEach((s) => {
+    tableBody.push([
+      { text: s.label, ...cellStyle },
+      {
+        text: s.kind === "leak" ? leakUnit : s.kind,
+        ...cellStyle, fontSize: 8, color: MUTED,
+      },
+      { text: num(s.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(s.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      { text: intro || "", fontSize: 8, color: MUTED, margin: [12, 0, 0, 10] },
+      { stack: rows, margin: [12, 0, 0, 4] },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => accent,
+          paddingLeft: (i) => (i === 0 ? 0 : 12),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 6, 0, 3],
+      },
+      { text: footnote || "", fontSize: 7, color: MUTED, italics: true, margin: [12, 8, 0, 0] },
+    ],
+    margin: [0, 10, 0, 0],
+  };
+}
+
+function appUsageSection(metrics, color) {
+  const byFeature = {};
+  metrics.forEach(m => {
+    if (!byFeature[m.metricLabel]) {
+      byFeature[m.metricLabel] = { feature: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_count") byFeature[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_count") byFeature[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_count") byFeature[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byFeature);
+  data.sort((a, b) => a.rank - b.rank); // Sort by original rank (which is this_month_count DESC)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "FEATURE NAME", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY COUNT", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.feature, ...cellStyle },
+      { text: num(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+// Feature Time Spent — time counterpart of appUsageSection. Same layout, but each cell is
+// the average time a driver spends on that feature (whole seconds), formatted as h/m/s.
+function featureTimeSection(metrics, color) {
+  const byFeature = {};
+  metrics.forEach(m => {
+    if (!byFeature[m.metricLabel]) {
+      byFeature[m.metricLabel] = { feature: m.metricLabel, prev: 0, week: 0, month: 0, rank: m.priorValue };
+    }
+    if (m.metricKey === "prev_day_time") byFeature[m.metricLabel].prev = m.value;
+    if (m.metricKey === "this_week_time") byFeature[m.metricLabel].week = m.value;
+    if (m.metricKey === "this_month_time") byFeature[m.metricLabel].month = m.value;
+  });
+
+  const data = Object.values(byFeature);
+  data.sort((a, b) => a.rank - b.rank); // rank = this_month avg-time DESC (set in the module)
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "FEATURE NAME", ...headerStyle, alignment: "left" },
+      { text: "PREV DAY (avg/driver)", ...headerStyle, alignment: "right" },
+      { text: "THIS WEEK", ...headerStyle, alignment: "right" },
+      { text: "THIS MONTH", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.feature, ...cellStyle },
+      { text: fmtDuration(r.prev), ...cellStyle, bold: true, alignment: "right" },
+      { text: fmtDuration(r.week), ...cellStyle, bold: true, alignment: "right" },
+      { text: fmtDuration(r.month), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+function supportTicketsSection(metrics, color) {
+  const byCategory = {};
+  const byAgent = {};
+  const totals = { total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0 };
+
+  metrics.forEach(m => {
+    if (m.section === "headline") {
+      if (m.metricKey === "total_tickets") totals.total = m.value;
+      if (m.metricKey === "total_open") totals.open = m.value;
+      if (m.metricKey === "total_in_progress") totals.inProgress = m.value;
+      if (m.metricKey === "total_hold") totals.hold = m.value;
+      if (m.metricKey === "total_resolved") totals.resolved = m.value;
+      return;
+    }
+
+    // Per-agent rows render in their own table below — keep them out of the category bucket.
+    if (m.section === "agent_data") {
+      const a = m.metricLabel;
+      if (!byAgent[a]) byAgent[a] = { agent: a, assigned: 0, open: 0, inProgress: 0, hold: 0, resolved: 0, rank: m.priorValue };
+      if (m.metricKey === "agent_assigned") byAgent[a].assigned = m.value;
+      if (m.metricKey === "agent_resolved") byAgent[a].resolved = m.value;
+      if (m.metricKey === "agent_open") byAgent[a].open = m.value;
+      if (m.metricKey === "agent_in_progress") byAgent[a].inProgress = m.value;
+      if (m.metricKey === "agent_hold") byAgent[a].hold = m.value;
+      return;
+    }
+
+    const category = m.metricLabel;
+    if (!byCategory[category]) {
+      byCategory[category] = { category, total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0, rank: m.priorValue };
+    }
+
+    if (m.metricKey === "category_total_tickets") byCategory[category].total = m.value;
+    if (m.metricKey === "category_open_count") byCategory[category].open = m.value;
+    if (m.metricKey === "category_in_progress_count") byCategory[category].inProgress = m.value;
+    if (m.metricKey === "category_hold_count") byCategory[category].hold = m.value;
+    if (m.metricKey === "category_resolved_count") byCategory[category].resolved = m.value;
+  });
+
+  const data = Object.values(byCategory);
+  data.sort((a, b) => a.rank - b.rank); // Sort by total count descending
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 9, color: INK, margin: [0, 3, 0, 0] };
+
+  // 5 horizontal neobrutalist KPI cards in a single row
+  const kpiColumns = [
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL TICKETS", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.total), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "all-time", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL OPEN", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.open), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: open", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL IN PROGRESS", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.inProgress), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: inProgress", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL HOLD", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.hold), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: hold", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    },
+    {
+      width: "*",
+      table: {
+        widths: ["*"],
+        heights: [48],
+        body: [[
+          {
+            stack: [
+              { text: "TOTAL RESOLVED", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: num(totals.resolved), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
+              { text: "status: resolved", fontSize: 7, color: MUTED, italics: true }
+            ],
+            fillColor: "#FFFFFF"
+          }
+        ]]
+      },
+      layout: NB_CARD_LAYOUT
+    }
+  ];
+
+  const tableBody = [
+    [
+      { text: "CATEGORY", ...headerStyle, alignment: "left" },
+      { text: "TOTAL TICKETS", ...headerStyle, alignment: "right" },
+      { text: "OPEN", ...headerStyle, alignment: "right" },
+      { text: "IN PROGRESS", ...headerStyle, alignment: "right" },
+      { text: "HOLD", ...headerStyle, alignment: "right" },
+      { text: "RESOLVED", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  data.forEach((r) => {
+    tableBody.push([
+      { text: r.category, ...cellStyle },
+      { text: num(r.total), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.open), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.inProgress), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.hold), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.resolved), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  // Per-agent performance table — every agent with assigned tickets, ordered by most resolved
+  // (rank set in the module). Columns mirror the category table's statuses.
+  const agentData = Object.values(byAgent).sort((a, b) => a.rank - b.rank);
+  const agentBody = [
+    [
+      { text: "AGENT", ...headerStyle, alignment: "left" },
+      { text: "ASSIGNED", ...headerStyle, alignment: "right" },
+      { text: "RESOLVED", ...headerStyle, alignment: "right" },
+      { text: "OPEN", ...headerStyle, alignment: "right" },
+      { text: "IN PROGRESS", ...headerStyle, alignment: "right" },
+      { text: "HOLD", ...headerStyle, alignment: "right" },
+    ]
+  ];
+  agentData.forEach((r) => {
+    agentBody.push([
+      { text: r.agent, ...cellStyle },
+      { text: num(r.assigned), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.resolved), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.open), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.inProgress), ...cellStyle, bold: true, alignment: "right" },
+      { text: num(r.hold), ...cellStyle, bold: true, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        columns: kpiColumns,
+        columnGap: 9,
+        margin: [12, 0, 0, 16]
+      },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 12),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      },
+      // ── Agent performance (ordered by most resolved) ──
+      ...(agentData.length ? [
+        { text: "AGENT PERFORMANCE", fontSize: 10, bold: true, color: INK, characterSpacing: 0.4, margin: [12, 16, 0, 2] },
+        { text: "By agent the ticket is assigned to · all-time · ordered by most resolved", fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 6] },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", "auto", "auto", "auto", "auto", "auto"],
+            body: agentBody,
+          },
+          layout: {
+            hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+            vLineWidth: () => 0,
+            hLineColor: () => color || INDIGO,
+            paddingLeft: (i) => (i === 0 ? 0 : 12),
+            paddingRight: () => 0,
+            paddingTop: () => 4,
+            paddingBottom: () => 4,
+          },
+          margin: [12, 0, 0, 3],
+        },
+      ] : []),
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+
+
+function guaranteedTripsSection(metrics, color) {
+  let total = 0, today = 0, tomorrow = 0, future = 0;
+  metrics.forEach(m => {
+    if (m.metricKey === "total_created_trips") total = m.value;
+    if (m.metricKey === "today_trips") today = m.value;
+    if (m.metricKey === "tomorrow_trips") tomorrow = m.value;
+    if (m.metricKey === "future_trips") future = m.value;
+  });
+
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+
+  const tableBody = [
+    [
+      { text: "BIFURCATION", ...headerStyle, alignment: "left" },
+      { text: "TRIP COUNT", ...headerStyle, alignment: "right" },
+    ],
+    [
+      { text: "Total Trip Created", ...cellStyle },
+      { text: num(total), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Today Trips", ...cellStyle },
+      { text: num(today), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Tomorrow Trips", ...cellStyle },
+      { text: num(tomorrow), ...cellStyle, bold: true, alignment: "right" },
+    ],
+    [
+      { text: "Future Trips", ...cellStyle },
+      { text: num(future), ...cellStyle, bold: true, alignment: "right" },
+    ]
+  ];
+
+  const bBody = [
+    [
+      { text: "Metric", ...headerStyle, alignment: "left" },
+      { text: "Prev Day", ...headerStyle, alignment: "right" },
+      { text: "Current Week", ...headerStyle, alignment: "right" },
+      { text: "Current Month", ...headerStyle, alignment: "right" },
+    ]
+  ];
+
+  const metricsMap = [
+    { keyPrefix: 'bookings', label: 'Bookings' },
+    { keyPrefix: 'pending', label: 'Pending' },
+    { keyPrefix: 'paid', label: 'Paid' },
+    { keyPrefix: 'driver_assigned', label: 'Driver Assigned' },
+    { keyPrefix: 'trip_locked', label: 'Trip Locked' },
+    { keyPrefix: 'trip_started', label: 'Trip Started' },
+    { keyPrefix: 'trip_completed', label: 'Trip Completed' },
+    { keyPrefix: 'cancelled_trips', label: 'Cancelled Trips' }
+  ];
+
+  metricsMap.forEach((mm) => {
+    const p = metrics.find(m => m.metricKey === `${mm.keyPrefix}_prev`);
+    const w = metrics.find(m => m.metricKey === `${mm.keyPrefix}_week`);
+    const mo = metrics.find(m => m.metricKey === `${mm.keyPrefix}_month`);
+
+    bBody.push([
+      { text: mm.label, ...cellStyle },
+      { text: num(p ? p.value : 0), ...cellStyle, alignment: "right" },
+      { text: num(w ? w.value : 0), ...cellStyle, alignment: "right" },
+      { text: num(mo ? mo.value : 0), ...cellStyle, alignment: "right" },
+    ]);
+  });
+
+  return {
+    stack: [
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto"],
+          body: tableBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 15],
+      },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto", "auto", "auto"],
+          body: bBody,
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      }
+    ],
+    margin: [0, 10, 0, 0]
+  };
+}
+
+// Club Analytics — three prev/week/month tables (member bifurcation, request funnel,
+// plan-name bifurcation) styled to match the Guaranteed Trips section.
+function clubAnalyticsSection(metrics, color) {
+  const headerStyle = { fontSize: 8, bold: true, color: INK, characterSpacing: 0.3 };
+  const cellStyle = { fontSize: 10, color: INK, margin: [0, 3, 0, 0] };
+  const subTitle = { fontSize: 9, bold: true, color: color || INDIGO, margin: [12, 0, 0, 6] };
+  // Tighter title when a scope note sits directly beneath it, plus the note style itself.
+  const subTitleTight = { ...subTitle, margin: [12, 0, 0, 2] };
+  const noteStyle = { fontSize: 7, italics: true, color: MUTED, margin: [12, 0, 0, 6] };
+
+  const val = (key) => {
+    const m = metrics.find((x) => x.metricKey === key);
+    return num(m ? m.value : 0);
+  };
+
+  // One prev/week/month table: firstHeader labels the left column, rows are [label, keyPrefix].
+  const buildTable = (firstHeader, rows, marginBottom) => ({
+    table: {
+      headerRows: 1,
+      widths: ["*", "auto", "auto", "auto"],
+      body: [
+        [
+          { text: firstHeader, ...headerStyle, alignment: "left" },
+          { text: "Prev Day", ...headerStyle, alignment: "right" },
+          { text: "Current Week", ...headerStyle, alignment: "right" },
+          { text: "Current Month", ...headerStyle, alignment: "right" },
+        ],
+        ...rows.map(([label, keyPrefix]) => [
+          { text: label, ...cellStyle },
+          { text: val(`${keyPrefix}_prev`), ...cellStyle, alignment: "right" },
+          { text: val(`${keyPrefix}_week`), ...cellStyle, alignment: "right" },
+          { text: val(`${keyPrefix}_month`), ...cellStyle, alignment: "right" },
+        ]),
+      ],
+    },
+    layout: {
+      hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+      vLineWidth: () => 0,
+      hLineColor: () => color || INDIGO,
+      paddingLeft: (i) => (i === 0 ? 0 : 14),
+      paddingRight: () => 0,
+      paddingTop: () => 4,
+      paddingBottom: () => 4,
+    },
+    margin: [12, 0, 0, marginBottom],
+  });
+
+  return {
+    stack: [
+      { text: "Request Bifurcation (Member vs Non-Member)", ...subTitleTight },
+      { text: "Considers all club requests, regardless of status.", ...noteStyle },
+      buildTable("REQUEST TYPE", [
+        ["Member Requests", "member"],
+        ["Non-Member Requests", "nonmember"],
+      ], 16),
+
+      { text: "Club Request Funnel", ...subTitle },
+      buildTable("STAGE", [
+        ["Payment Initiated", "payment_initiated"],
+        ["Pending", "pending"],
+        ["Started", "started"],
+        ["Completed", "completed"],
+        ["Cancelled", "cancelled"],
+      ], 16),
+
+      { text: "Plan Name Bifurcation", ...subTitleTight },
+      { text: "Considers active bookings only — Pending, Started or Completed. Excludes Payment Initiated and Cancelled/Refunded.", ...noteStyle },
+      buildTable("PLAN", [
+        ["12 Hours", "plan_12h"],
+        ["24 Hours", "plan_24h"],
+      ], 16),
+
+      // Check-in distribution — a single snapshot count per category (relative to the report
+      // day), styled like the Guaranteed Trips top table rather than the prev/week/month tables.
+      { text: "Check-in Distribution", ...subTitleTight },
+      { text: "Considers active requests only — Payment Initiated, Pending, Started or Completed. Excludes Cancelled/Refunded.", ...noteStyle },
+      {
+        table: {
+          headerRows: 1,
+          widths: ["*", "auto"],
+          body: [
+            [
+              { text: "CHECK-IN", ...headerStyle, alignment: "left" },
+              { text: "REQUEST COUNT", ...headerStyle, alignment: "right" },
+            ],
+            ...[
+              ["Today's Check-ins", "checkin_today"],
+              ["Tomorrow's Check-ins", "checkin_tomorrow"],
+              ["Future Check-ins", "checkin_future"],
+            ].map(([label, key]) => [
+              { text: label, ...cellStyle },
+              { text: val(key), ...cellStyle, bold: true, alignment: "right" },
+            ]),
+          ],
+        },
+        layout: {
+          hLineWidth: (i) => (i === 1 ? 1.2 : 0),
+          vLineWidth: () => 0,
+          hLineColor: () => color || INDIGO,
+          paddingLeft: (i) => (i === 0 ? 0 : 14),
+          paddingRight: () => 0,
+          paddingTop: () => 4,
+          paddingBottom: () => 4,
+        },
+        margin: [12, 0, 0, 3],
+      },
+    ],
+    margin: [0, 10, 0, 0],
+  };
+}
+
+
+
 async function renderPdf(reportDate, outDir, cfg) {
   outDir = outDir || path.join(__dirname, "..", "out");
   // Reset to daily defaults, then apply per-call overrides — so grains never leak state.
@@ -1606,7 +3594,36 @@ async function renderPdf(reportDate, outDir, cfg) {
 
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = path.join(outDir, `${CFG.filePrefix}-${reportDate}.pdf`);
-  await pdfmake.createPdf(buildDoc(data, reportDate)).write(outFile);
+  // Direct links to the always-current Suvidha / Product PDFs on Drive; folder URLs
+  // only as a fallback (first-ever run before -latest exists, or Drive unreachable)
+  // so a Drive hiccup can never fail the business render.
+  const detailLinks = {};
+  if (CFG.includeDetailHandoff) {
+    const resolve = async (label, lookup) => {
+      try {
+        return await lookup();
+      } catch (e) {
+        console.warn(`${label} latest-link lookup failed — falling back to folder URL: ${e.message || e}`);
+        return null;
+      }
+    };
+    detailLinks.suvidha = await resolve("suvidha", getLatestReportUrl);
+    detailLinks.product = await resolve("product", getLatestProductReportUrl);
+  }
+  const doc = buildDoc(data, reportDate, detailLinks);
+  if (process.env.DEBUG_IDS === "true") {
+    const ids = new Set(), refs = new Set();
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (n.id) ids.add(n.id);
+      if (n.pageReference) refs.add(n.pageReference);
+      for (const k of ["content", "stack", "columns", "text", "ul", "ol"]) if (n[k]) walk(n[k]);
+      if (n.table && n.table.body) walk(n.table.body);
+    })(doc.content);
+    console.log("DEBUG_IDS missing:", [...refs].filter((r) => !ids.has(r)));
+  }
+  await pdfmake.createPdf(doc).write(outFile);
   console.log(`wrote ${outFile}`);
 }
 
@@ -1619,10 +3636,33 @@ const MERGED_CFG = {
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 
+// The "Product Report": the business report's product-analytics sections only (same
+// merged 3-horizon layout, same section content — the business report keeps them too).
+// Published to its own Drive folder (service/drive.js) and linked from the business
+// report's closing-page button; no cross-links from this report (includeDetailHandoff).
+const PRODUCT_CFG = {
+  mergedHorizons: true,
+  heroTitle: "PRODUCT REPORT",
+  filePrefix: "product-report",
+  // support_tickets deliberately absent — it belongs to the (future) support report.
+  sectionNames: ["users", "active_users", "challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel", "app_usage", "feature_time"],
+  kpiGroups: ["Users"],
+  // Product-only KPI: distinct drivers on any app screen (production.driverAppScreenCountEvents).
+  // Not in COVER_KPIS itself — the business report keeps the lastAccess-based Users group as-is.
+  extraKpiItems: { Users: [{ key: "total_app_users", label: "Total App Users (Screen Events)" }] },
+  topFeatureKpis: true,
+  includeMonthPage: false,
+  includeYearPage: false,
+  includeDetailHandoff: false,
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
-  // MERGED=true → the merged Business Report; otherwise the plain daily layout.
-  const cfg = process.env.MERGED === "true" ? MERGED_CFG : undefined;
+  // MERGED=true → the merged Business Report; PRODUCT=true → the Product Report;
+  // otherwise the plain daily layout.
+  const cfg = process.env.PRODUCT === "true" ? PRODUCT_CFG
+    : process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
   } catch (e) {
@@ -1632,4 +3672,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf, MERGED_CFG };
+module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG };

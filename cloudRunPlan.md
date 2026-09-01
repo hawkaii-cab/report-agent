@@ -8,7 +8,7 @@ Decisions already locked in by the user:
 
 - **Function scope:** one function does the full pipeline (rollup → render → notify) end-to-end. One thing to monitor, one thing to redeploy.
 - **Secrets:** `INTERAKT_API_KEY` and other env vars are set on the function via plain `--set-env-vars`. Not Secret Manager (deliberate — speed of setup over rotation hygiene; can migrate later).
-- **Schedule:** 07:00 IST daily = cron `30 1 * * *` UTC.
+- **Schedule:** 04:00 IST daily = cron `0 4 * * *` (`Asia/Kolkata`).
 - **Region:** `asia-south1` (Mumbai). BigQuery dataset is in `US` but BQ queries are async — region choice doesn't matter for them, and `asia-south1` is the closest region to Interakt and recipients.
 
 Exploration findings (from a parallel agent survey of `~/code/work/cabswale/`):
@@ -21,7 +21,7 @@ Exploration findings (from a parallel agent survey of `~/code/work/cabswale/`):
 ## What we're building
 
 ```
-Cloud Scheduler  (cron: 30 1 * * * UTC = 07:00 IST)
+Cloud Scheduler  (cron: 0 4 * * * Asia/Kolkata = 04:00 IST)
        │  OIDC auth (invoker SA → roles/run.invoker)
        ▼
 Cloud Run function  daily-report  (gen 2, Node 20, region asia-south1)
@@ -194,7 +194,7 @@ gcloud functions add-invoker-policy-binding daily-report \
 FN_URL=$(gcloud functions describe daily-report --region=asia-south1 --format='value(serviceConfig.uri)')
 gcloud scheduler jobs create http daily-report-trigger \
   --location=asia-south1 \
-  --schedule="30 1 * * *" --time-zone=UTC \
+  --schedule="0 4 * * *" --time-zone=Asia/Kolkata \
   --uri="$FN_URL" --http-method=POST \
   --oidc-service-account-email=$INVOKER \
   --oidc-token-audience="$FN_URL"

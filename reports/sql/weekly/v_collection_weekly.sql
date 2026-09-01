@@ -6,6 +6,7 @@ SELECT
   DATE_TRUNC(istDate, WEEK(MONDAY)) AS weekStart,
   category,
   SUM(amount)                AS amount,
-  SUM(IFNULL(suvidhaTax, 0)) AS suvidhaTax
+  SUM(IFNULL(suvidhaTax, 0)) AS suvidhaTax,
+  SUM(IFNULL(suvidhaTaxPayments, 0)) AS suvidhaTaxPayments
 FROM `bwi-cabswalle.reporting.v_collection_daily`
 GROUP BY 1, 2;

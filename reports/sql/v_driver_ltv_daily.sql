@@ -26,10 +26,30 @@ WITH revenue_events AS (
                    amount / 1.18 AS revenue
               FROM `bwi-cabswalle.businessDataset.Payments`
              WHERE category = 'subscription'
-  UNION ALL SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, driverId,
-                   (amount - IFNULL(suvidhaTax, 0)) / 1.18 AS revenue
-              FROM `bwi-cabswalle.businessDataset.Payments`
-             WHERE category = 'suvidha'
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   round(serviceCharge + ((amount*0.02)+(serviceCharge*0.18)),0) AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaChallanRequests`
+             WHERE completedAt IS NOT NULL
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   serviceCharge / 1.18 AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaChallanCheck`
+             WHERE completedAt IS NOT NULL
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   serviceCharge / 1.18 AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaBorderTax`
+             WHERE completedAt IS NOT NULL
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   serviceCharge / 1.18 AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaPuc`
+             WHERE completedAt IS NOT NULL
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   serviceCharge / 1.18 AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaStateTax`
+             WHERE completedAt IS NOT NULL
+  UNION ALL SELECT DATE(completedAt, 'Asia/Kolkata') AS istDate, driverId,
+                   serviceCharge / 1.18 AS revenue
+              FROM `bwi-cabswalle.businessDataset.SuvidhaStateTaxCheck`
+             WHERE completedAt IS NOT NULL
   UNION ALL SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, partnerId AS driverId,
                    amount / 1.18 AS revenue
               FROM `bwi-cabswalle.businessDataset.TripsConfirmed`

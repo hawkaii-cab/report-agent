@@ -42,7 +42,9 @@ Required env vars when `WHATSAPP_NOTIFY=true`:
 |---|---|---|
 | `INTERAKT_API_KEY` | `Tm9Jam9iLU…` | From Interakt dashboard → Developer Settings. |
 | `WHATSAPP_RECIPIENTS` | `+919999999999,+918888888888` | Comma-separated; India numbers only (matches `cabswale-customers` convention). |
-| `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default. Must be an approved template tied to a PublicAPI campaign. |
+| `WHATSAPP_RECIPIENTS_SUVIDHA` | `+919999999999,…` | Override for the Suvidha report list (default: built-in list in `service/notify.js`). |
+| `WHATSAPP_TEMPLATE_NAME` | `daily_business_report` | Default for the daily business send. Must be an approved template tied to a PublicAPI campaign. |
+| `WHATSAPP_TEMPLATE_NAME_SUVIDHA` | `daily_suvidha_report` | Default for the Suvidha send (body "Daily Suvidha Report for {{1}}"). Distinct template so the message reads "Suvidha", not "Business". |
 | `WHATSAPP_TEMPLATE_LANG` | `en` | Default. |
 | `WHATSAPP_GCS_BUCKET` | `bwi-cabswalle.appspot.com` | Default — the existing cabswale Firebase Storage bucket (Firebase Storage *is* GCS; same `@google-cloud/storage` client). PDFs upload to `reports/report-<date>.pdf`. Override only if you want a separate bucket. |
 
@@ -57,6 +59,8 @@ REPORT_DATE=2026-05-21 npm run report:run \
 ```
 
 `report:notify` is decoupled from `report:pdf` on purpose — re-rendering the PDF for a debug regen won't accidentally re-send. The script exits 0 (no-op) when `WHATSAPP_NOTIFY` is unset, so the cron line can carry it unconditionally and you flip the flag to enable.
+
+**Suvidha report delivery (Google Drive — no WhatsApp).** The daily Cloud Function run (04:00 IST) WhatsApps the business report, then renders the focused **Suvidha** report and uploads it to a rolling **Google Drive folder** (`service/drive.js`) — the Suvidha report is **no longer sent over WhatsApp**. The folder always holds only the newest 7 reports (`suvidha-report-<date>.pdf`; the run deletes anything older, ranked by the date in the filename), and the business report's closing page prints the stable folder link, so recipients never need a new URL. Re-runs/backfills overwrite the same day's file in place — no duplicates. Requirements — **auth is the tricky part**: Google gives service accounts zero storage quota, so an SA can NEVER upload into a *My Drive* folder, no matter how it's shared (API error: "Service Accounts do not have storage quota"). Working options, in `service/drive.js` precedence order: **(1) OAuth as the folder owner** — create a Desktop-app OAuth client in `bwi-cabswalle`, run `node service/drive-auth.js` once as the folder's owner, and set `DRIVE_OAUTH_CLIENT_ID` / `DRIVE_OAUTH_CLIENT_SECRET` / `DRIVE_OAUTH_REFRESH_TOKEN` — keeps the existing My Drive folder + URL; **(2) a Workspace Shared Drive folder** shared with the runtime identities (`report-agent-sa@bwi-cabswalle.iam.gserviceaccount.com` in prod, `firebase-adminsdk-fgy4m@bwi-cabswalle.iam.gserviceaccount.com` locally) as Content Manager; or **(3) domain-wide delegation** (`DRIVE_IMPERSONATE_USER`). The **Google Drive API** must be enabled on `bwi-cabswalle` in every case, and `deploy.sh`/`deploy.ps1` forward whichever `DRIVE_*` vars exist in `.env` to the function. Other env: `DRIVE_FOLDER_ID` (default: the shared Suvidha folder), `DRIVE_KEEP_REPORTS` (default 7). The post-deploy smoke test (`?test=true`, fired by `deploy.ps1`/`deploy.sh`) WhatsApps the business report to `WHATSAPP_TEST_RECIPIENTS` only and exercises the Suvidha render + Drive upload (upload only — it never deletes). Local Suvidha test: `REPORT_DATE=… npm run report:suvidha:run && npm run report:suvidha:pdf && npm run report:suvidha:drive`. The old WhatsApp grain survives solely for manual/emergency sends (`npm run report:suvidha:notify`).
 
 ## Domain model
 
@@ -151,8 +155,8 @@ All 3 are headline metrics — values shown large above each chart. Revenue = `s
 
 | chart | seriesKey | source tables | L3 view | logic |
 |---|---|---|---|---|
-| Total Suvidha Revenue ⏩ | `suvidha_total_revenue` | all 8 (rows below) | `v_suvidha_daily` | `SUM(serviceCharge / 1.18)` across all Suvidha tables, per IST day |
-| Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaAitp` + `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
+| Total Suvidha Revenue ⏩ | `suvidha_total_revenue` | all 7 (rows below) | `v_suvidha_daily` | `SUM(serviceCharge / 1.18)` across all Suvidha tables, per IST day |
+| Taxes Revenue ⏩ | `suvidha_taxes_revenue` | `SuvidhaBorderTax` + `SuvidhaPuc` + `SuvidhaRcMobileUpdate` + `SuvidhaStateTax` + `SuvidhaStateTaxCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='non_challan'` |
 | Challan Revenue ⏩ | `suvidha_challan_revenue` | `SuvidhaChallanRequests` + `SuvidhaChallanCheck` | `v_suvidha_daily` | `SUM(serviceCharge / 1.18) WHERE grp='challan'` |
 
 ### 9 · Users (2 area-basic charts)
@@ -237,4 +241,6 @@ service/
   charts.js             ECharts SVG SSR — areaChart, areaBasicChart, stackedAreaChart, barChart
   render.js             pdfmake — SECTIONS array drives layout; reads reporting.* only
   notify.js             WhatsApp delivery — PDF → GCS signed URL → Interakt template POST
+  drive.js              Suvidha delivery — PDF → Google Drive folder, rolling last-7 cleanup
+  drive-auth.js         one-time OAuth consent helper — mints DRIVE_OAUTH_REFRESH_TOKEN
 ```

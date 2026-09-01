@@ -20,7 +20,31 @@ async function build(reportDate) {
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
   );
-  const rows = [...consumptionRows, ...topupRows];
+  // Suvidha wallet spend split by subcategory (same net logic as wallet_consumption).
+  const suvWalletRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, subcategory, amount ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_wallet_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    { start: windowStart, d: reportDate }
+  );
+  const holdRows = await query(
+    'SELECT CAST(DATE(createdAt, \'Asia/Kolkata\') AS STRING) AS istDate, ' +
+    '  SUM(CASE ' +
+    '    WHEN status IN (\'driverAssigned\', \'driverAssigningManually\', \'tripLocked\', \'started\') THEN advanceAmount ' +
+    '    ELSE 0 ' +
+    '  END) AS amount ' +
+    'FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    'WHERE DATE(createdAt, \'Asia/Kolkata\') BETWEEN DATE(@start) AND DATE(@d) ' +
+    'GROUP BY istDate',
+    { start: windowStart, d: reportDate }
+  );
+  const formattedHoldRows = holdRows.map(hr => ({
+    istDate: hr.istDate,
+    category: 'guaranteed_hold',
+    amount: hr.amount
+  }));
+  const rows = [...consumptionRows, ...topupRows, ...formattedHoldRows];
+  
   // cat=null sums the three debit categories — total wallet debits (outflow).
   // walletTopUp lives in the same view but is excluded from that total.
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
@@ -34,6 +58,7 @@ async function build(reportDate) {
     { section: 'headline',  key: 'wallet_topup',        label: 'Wallet Recharge',     cat: 'walletTopUp' },
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking', cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha', cat: 'suvidha' },
+    { section: 'breakdown', key: 'guaranteed_hold_amount', label: 'Hold Amount (Guaranteed Trips)', cat: 'guaranteed_hold' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other',   cat: 'others' },
   ];
 
@@ -44,11 +69,31 @@ async function build(reportDate) {
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null };
   });
 
+  // Suvidha wallet spend by subcategory — net amount per IST day from v_suvidha_wallet_daily.
+  const suvWalletFor = (ds, sub) => suvWalletRows
+    .filter((r) => r.istDate === ds && r.subcategory === sub)
+    .reduce((s, r) => s + Number(r.amount || 0), 0);
+  const SUV_WALLET_DEFS = [
+    { key: 'suvidha_border_tax_wallet', label: 'Border Tax Wallet', sub: 'borderTaxRequests' },
+    { key: 'suvidha_state_tax_check_wallet', label: 'State Tax Check Wallet', sub: 'stateTaxRequests' },
+    { key: 'suvidha_challan_check_wallet', label: 'Challan Check Wallet', sub: 'challanRequests' },
+  ];
+  for (const d of SUV_WALLET_DEFS) {
+    const value = suvWalletFor(reportDate, d.sub);
+    const priorValue = suvWalletFor(prior, d.sub);
+    metrics.push({ reportName: REPORT_NAME, section: 'breakdown', metricKey: d.key, metricLabel: d.label,
+      value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null });
+  }
+
   const series = [];
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     for (const d of defs) {
-      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: sumFor(ds, d.cat) });
+      const val = sumFor(ds, d.cat);
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: val });
+    }
+    for (const d of SUV_WALLET_DEFS) {
+      series.push({ reportName: REPORT_NAME, seriesKey: d.key, pointDate: ds, value: suvWalletFor(ds, d.sub) });
     }
   }
   return { metrics, series };

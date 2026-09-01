@@ -3,12 +3,21 @@ require("dotenv").config({
   quiet: true,
 });
 const functions = require("@google-cloud/functions-framework");
-const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays } = require("./reports/lib");
+const { yesterdayIST, lastCompleteWeekEnd, lastCompleteMonthEnd, monthStart, addDays, query } = require("./reports/lib");
 const { runRollup } = require("./reports/run");
 const { runWeeklyRollup } = require("./reports/run-weekly");
 const { runMonthlyRollup } = require("./reports/run-monthly");
-const { renderPdf, MERGED_CFG } = require("./service/render");
+const { runSuvidhaRollup } = require("./reports/run-suvidha");
+const { runSuvidhaWeeklyRollup } = require("./reports/run-suvidha-weekly");
+const { runSuvidhaMonthlyRollup } = require("./reports/run-suvidha-monthly");
+const { renderPdf, MERGED_CFG, PRODUCT_CFG } = require("./service/render");
+const { renderSuvidhaPdf } = require("./service/render-suvidha");
 const { notify } = require("./service/notify");
+const {
+  uploadSuvidhaReport, cleanupOldSuvidhaReports,
+  uploadProductReport, cleanupOldProductReports,
+} = require("./service/drive");
+const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 
 const OUT_DIR = process.env.OUT_DIR || "/tmp";
 
@@ -16,16 +25,83 @@ const OUT_DIR = process.env.OUT_DIR || "/tmp";
 // report (every metric at 3 horizons); the weekly/monthly runs only refresh their rollup
 // tables (no PDF, no WhatsApp) so the next daily render reads fresh complete-period data.
 // Decoupled by design so no single invocation runs more than one heavy rollup (540s budget).
-//   POST /                  → daily rollup + merged PDF + WhatsApp (the delivered report)
-//   POST /?date=2026-05-19  → backfill the merged report for a specific day
+//   POST /                  → daily rollup + merged PDF + WhatsApp, THEN render the Suvidha
+//                             and Product PDFs and upload each to its rolling Google Drive
+//                             folder (the business report's closing-page buttons link to
+//                             them; neither is WhatsApp'd)
+//   POST /?date=2026-05-19  → backfill both reports for a specific day
 //   POST /?type=weekly      → weekly rollup only (cron: Mon 05:30 IST, before the daily run)
 //   POST /?type=monthly     → monthly rollup only (cron: 1st 05:00 IST, before the daily run)
+//   POST /?type=suvidha          → Suvidha-only daily rollup (no PDF, no WhatsApp)
+//   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
+//   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
+//   POST /?test=true        → post-deploy smoke test: render the latest rolled-up day (NO
+//                             rollup), WhatsApp the business report ONLY to
+//                             WHATSAPP_TEST_RECIPIENTS (never the exec list), and exercise
+//                             the Suvidha render + Drive upload (no cleanup/deletes).
+//                             Fired automatically by deploy.sh / deploy.ps1 after deploy.
 functions.http("runDailyReport", async (req, res) => {
   const type = req.query.type || req.body?.type || "daily";
   const dateArg = req.query.date || req.body?.date || process.env.REPORT_DATE;
+  const isTest = (req.query.test || req.body?.test) === "true";
   const t0 = Date.now();
   const durations = {};
   try {
+    // Test-mode: render-only + send to the test numbers. Render reads reporting.* tables only,
+    // so this never touches the rollup data the exec morning report depends on.
+    if (isTest) {
+      const testList = (process.env.WHATSAPP_TEST_RECIPIENTS || "")
+        .split(",").map((s) => s.trim()).filter(Boolean);
+      if (!testList.length) {
+        return res.status(400).json({ ok: false, test: true, error: "WHATSAPP_TEST_RECIPIENTS empty — refusing test send" });
+      }
+      // Render the latest day that actually has rolled-up data so the smoke test always
+      // produces a real report regardless of when the deploy lands relative to the daily cron.
+      // Filter out partial backfills (like a single metric inserted for the next day) by ensuring count > 10.
+      const rows = await query(
+        "SELECT reportDate AS d FROM `bwi-cabswalle.reporting.ReportMetrics` " +
+        "GROUP BY reportDate HAVING COUNT(*) > 10 ORDER BY reportDate DESC LIMIT 1"
+      );
+      const reportDate = dateArg || rows?.[0]?.d?.value || yesterdayIST();
+      let t = Date.now();
+      await renderPdf(reportDate, OUT_DIR, MERGED_CFG);
+      durations.render = Date.now() - t;
+      t = Date.now();
+      const r = await notify(reportDate, OUT_DIR, "daily", testList);
+      durations.notify = Date.now() - t;
+      // Also smoke-test the Suvidha → Drive path: render the latest day and upload it to
+      // the rolling folder. For an already-published day this overwrites the same file in
+      // place with identical content — harmless. No cleanup here: deletes stay exclusive
+      // to the 04:00 production run. Isolated so a Suvidha/Drive failure surfaces in the
+      // response but never fails the business smoke test.
+      let suvidhaDrive = null;
+      try {
+        t = Date.now();
+        await renderSuvidhaPdf(reportDate, OUT_DIR);
+        durations.suvidhaRender = Date.now() - t;
+        t = Date.now();
+        suvidhaDrive = await uploadSuvidhaReport(reportDate, OUT_DIR);
+        durations.suvidhaDrive = Date.now() - t;
+      } catch (e) {
+        console.error("test suvidha drive upload failed (non-fatal):", e.stack || e.message || e);
+        suvidhaDrive = { error: String(e.message || e) };
+      }
+      // Same smoke test for the Product → Drive path (no cleanup here either).
+      let productDrive = null;
+      try {
+        t = Date.now();
+        await renderPdf(reportDate, OUT_DIR, PRODUCT_CFG);
+        durations.productRender = Date.now() - t;
+        t = Date.now();
+        productDrive = await uploadProductReport(reportDate, OUT_DIR);
+        durations.productDrive = Date.now() - t;
+      } catch (e) {
+        console.error("test product drive upload failed (non-fatal):", e.stack || e.message || e);
+        productDrive = { error: String(e.message || e) };
+      }
+      return res.status(200).json({ ok: true, type: "daily", test: true, reportDate, totalMs: Date.now() - t0, durations, notify: r, suvidhaDrive, productDrive });
+    }
+
     if (type === "weekly") {
       const weekEnd = lastCompleteWeekEnd(dateArg || yesterdayIST());
       await runWeeklyRollup(weekEnd);
@@ -34,6 +110,21 @@ functions.http("runDailyReport", async (req, res) => {
     if (type === "monthly") {
       const monthEnd = lastCompleteMonthEnd(dateArg || yesterdayIST());
       await runMonthlyRollup(monthEnd);
+      return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha") {
+      const reportDate = dateArg || yesterdayIST();
+      await runSuvidhaRollup(reportDate);
+      return res.status(200).json({ ok: true, type, reportDate, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha-weekly") {
+      const weekEnd = lastCompleteWeekEnd(dateArg || yesterdayIST());
+      await runSuvidhaWeeklyRollup(weekEnd);
+      return res.status(200).json({ ok: true, type, reportDate: weekEnd, rollupOnly: true, totalMs: Date.now() - t0 });
+    }
+    if (type === "suvidha-monthly") {
+      const monthEnd = lastCompleteMonthEnd(dateArg || yesterdayIST());
+      await runSuvidhaMonthlyRollup(monthEnd);
       return res.status(200).json({ ok: true, type, reportDate: monthEnd, rollupOnly: true, totalMs: Date.now() - t0 });
     }
 
@@ -66,6 +157,62 @@ functions.http("runDailyReport", async (req, res) => {
     t = Date.now();
     const r = await notify(reportDate, OUT_DIR);
     durations.notify = Date.now() - t;
+
+    // Suvidha report — produced in the SAME daily run (same 04:00 schedule) but NO LONGER
+    // WhatsApp'd. It uploads to the rolling Google Drive folder the business report's
+    // closing page links to, then prunes the folder down to the newest 7 reports
+    // (service/drive.js). runRollup above already emitted every Suvidha metric into
+    // reporting.*, so we only render + upload here. Isolated in try/catch so a
+    // Suvidha/Drive failure never blocks or fails the delivered business report.
+    let suvidhaDrive = null;
+    try {
+      t = Date.now();
+      await renderSuvidhaPdf(reportDate, OUT_DIR);
+      durations.suvidhaRender = Date.now() - t;
+      t = Date.now();
+      const up = await uploadSuvidhaReport(reportDate, OUT_DIR);
+      const cleanup = await cleanupOldSuvidhaReports();
+      durations.suvidhaDrive = Date.now() - t;
+      suvidhaDrive = { ...up, ...cleanup };
+    } catch (e) {
+      console.error("SUVIDHA drive upload failed (non-fatal):", e.stack || e.message || e);
+      suvidhaDrive = { error: String(e.message || e) };
+    }
+
+    // Product report — same pattern as Suvidha: rendered from the SAME rolled-up
+    // reporting.* data (product sections only), uploaded to its own rolling Drive
+    // folder, linked from the business report's closing-page button. Isolated so a
+    // Product/Drive failure never blocks or fails the delivered business report.
+    let productDrive = null;
+    try {
+      t = Date.now();
+      await renderPdf(reportDate, OUT_DIR, PRODUCT_CFG);
+      durations.productRender = Date.now() - t;
+      t = Date.now();
+      const up = await uploadProductReport(reportDate, OUT_DIR);
+      const cleanup = await cleanupOldProductReports();
+      durations.productDrive = Date.now() - t;
+      productDrive = { ...up, ...cleanup };
+    } catch (e) {
+      console.error("PRODUCT drive upload failed (non-fatal):", e.stack || e.message || e);
+      productDrive = { error: String(e.message || e) };
+    }
+
+    // GCP cloud cost -> Expenses sheet ("Tech exp" / "Google cloud"). Writes up to day-before-yesterday
+    // (yesterday's billing isn't settled). Skipped on dated backfills (dateArg) — it always syncs the
+    // latest real days, not the backfilled one. Isolated so a Sheets/billing failure never fails the report.
+    let gcpSheet = null;
+    if (!dateArg) {
+      try {
+        t = Date.now();
+        gcpSheet = await syncGcpCostToSheet();
+        durations.gcpSheet = Date.now() - t;
+      } catch (e) {
+        console.error("GCP sheet sync failed (non-fatal):", e.stack || e.message || e);
+        gcpSheet = { error: String(e.message || e) };
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       type,
@@ -73,6 +220,9 @@ functions.http("runDailyReport", async (req, res) => {
       totalMs: Date.now() - t0,
       durations,
       notify: r,
+      suvidhaDrive,
+      productDrive,
+      gcpSheet,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);

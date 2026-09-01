@@ -48,7 +48,7 @@ out/report-<date>.pdf
 `reports/lib.js` provides shared infra:
 - `query(sql, params)` — parameterised BQ query (location `US`, project `bwi-cabswalle`, service-account file `partnersdb-service-account.json` — gitignored).
 - `yesterdayIST()`, `addDays(dateStr, n)` — **all calendar arithmetic is `Asia/Kolkata`**, never UTC. `DATE(timestamp, 'Asia/Kolkata')` is the canonical bucketing call in views.
-- `priorMetricValue(reportName, metricKey, reportDate)` — for stock metrics (e.g. `premium_users`) whose prior-day baseline cannot be recomputed from source history. Only use it as a last resort: most "current state" tables have a sibling history table (e.g. `businessDataset.DriversMembershipHistory` for active membership) that lets you compute a true per-day count via period-overlap and skip the stored-prior-row workaround entirely.
+- `priorMetricValue(reportName, metricKey, reportDate)` — for stock metrics (e.g. `premium_users`) whose prior-day baseline cannot be recomputed from source history. Only use it as a last resort: most "current state" tables have a sibling history table that lets you compute a true per-day count via period-overlap and skip the stored-prior-row workaround entirely. **Caveat — history tables can LAG, and live tables can DRIFT:** `businessDataset.DriversMembershipHistory` mostly holds *archived/renewed* periods and does NOT reliably contain a driver's *current* membership, so on its own it badly undercounts recent days. But `production.drivers` holds only each driver's *current* membership, so reading it live to reconstruct a *past* day drifts as drivers renew/cancel — re-running an old date can give a different number. The fix for a per-day stock like active membership is a FROZEN daily snapshot: `businessDataset.DriverDailySnapshot` freezes `COUNT(production.drivers WHERE membershipActive)` (column `activeMemberships`) every midnight (same pattern as its premium/activity counts), so each day always reads the same value. `reports/sql/v_membership_daily.sql` reads that frozen record first and only reconstructs (history ∪ live period-overlap) for days before the snapshot began (pre-2026-05-28). Rule of thumb: for a per-day stock, prefer a frozen snapshot over recomputing from a live "current state" table.
 - `replaceScope(table, reportDate, reportName, rows)` — DELETE-then-load-job per (date, report) scope; idempotent under rapid re-runs and never streaming-buffered.
 
 ## Adding a new chart / series — full path
@@ -67,6 +67,10 @@ The four worked examples in git history: `wallet_topup`, `premium_onboarded_dail
 `service/render.js:36-62` — the `SECTIONS` array is the single source of truth for ordering, accent colour, and chart style. Each section gets its own page (`pageBreak: 'before'` on the heading). Inside a `multiCharts` section, every 3rd chart starts a new page so each page caps at 2 charts (`render.js:237`).
 
 Render contract: `render.js` ONLY reads `reporting.ReportMetrics` / `reporting.ReportTimeseries` — never source tables. If a metric or series doesn't show up in the PDF, check those tables first (it means the rollup didn't emit it), not the renderer.
+
+## Logic documentation — keep in sync (MANDATORY)
+
+`SUVIDHA_LOGIC.md` and `BUSINESS_REPORT_LOGIC.md` (repo root) document, for every number in the Suvidha and daily business reports: the source BigQuery table, the exact filter conditions, and the formula. **Whenever you change any metric's logic — a SQL view, a report module's query/filter/formula, a new metric, a removed metric, a renamed category — update the matching section of these .md files in the SAME change.** They are the human-readable source of truth for "where does this number come from"; a stale entry is worse than none.
 
 ## Domain model (do not confuse)
 

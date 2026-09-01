@@ -51,7 +51,6 @@ Two layers joined through BigQuery `reporting.*` — rollup and render never sha
 | `B2bCalls` | `createdAt`, `senderId` | value-drivers |
 | `SuvidhaChallanRequests` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaChallanCheck` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
-| `SuvidhaAitp` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha |
 | `SuvidhaBorderTax` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaPuc` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
 | `SuvidhaRcMobileUpdate` | `createdAt`, `driverId`, `amount`, `serviceCharge` | suvidha, value-drivers |
@@ -111,18 +110,18 @@ FROM businessDataset.TripsConfirmed GROUP BY 1
 
 ### `v_suvidha_daily`
 
-Unions all 8 Suvidha tables, tagged as `challan` (2 tables) or `non_challan` (6 tables). Exposes both `amount` (gross, GST-inclusive) and `serviceCharge` (pre-GST service fee).
+Unions all 7 Suvidha tables, tagged as `challan` (2 tables) or `non_challan` (5 tables). Exposes both `amount` (gross, GST-inclusive) and `serviceCharge` (pre-GST service fee).
 
 | grp | Tables |
 |-----|--------|
 | `challan` | `SuvidhaChallanRequests`, `SuvidhaChallanCheck` |
-| `non_challan` | `SuvidhaAitp`, `SuvidhaBorderTax`, `SuvidhaPuc`, `SuvidhaRcMobileUpdate`, `SuvidhaStateTax`, `SuvidhaStateTaxCheck` |
+| `non_challan` | `SuvidhaBorderTax`, `SuvidhaPuc`, `SuvidhaRcMobileUpdate`, `SuvidhaStateTax`, `SuvidhaStateTaxCheck` |
 
 ### `v_value_provided_daily`
 
 Three separate CTEs that are joined:
 - **B2B**: `COUNT(DISTINCT senderId)` from `B2bCalls`, filtered to `HAVING COUNT(senderId) > 3` (high-volume callers only). Single-call drivers are excluded as noise.
-- **Suvidha**: `COUNT(DISTINCT driverId)` across 7 of the 8 Suvidha tables (excludes SuvidhaAitp).
+- **Suvidha**: `COUNT(DISTINCT driverId)` across the 7 Suvidha tables.
 - **B2C**: `COUNT(DISTINCT partnerId)` from `TripsConfirmed` (unique drivers who paid a booking fee) + `COUNT(DISTINCT phoneNo)` (unique customers who had their phone exchanged).
 - **Total**: `COUNT(DISTINCT driverId)` over the global UNION of B2B + 7 Suvidha + B2C. The B2B HAVING filter does NOT apply here (every sender counts toward the total).
 
@@ -265,9 +264,9 @@ Note: `subscription_collection` and `subscription_revenue` (from revenue.js) are
 | `suvidha_total_gross` | Total (including GST) | breakdown | SUM(serviceCharge), all groups (no /1.18) |
 | `suvidha_taxes_gross` | Taxes (including GST) | breakdown | SUM(serviceCharge), non-challan only |
 | `suvidha_challan_gross` | Challan (including GST) | breakdown | SUM(serviceCharge), challan only |
-| `suvidha_total_collection` | Suvidha Total Collection | headline | SUM(amount) from `v_suvidha_daily` — gross full transaction amount (govt fees + service charge) |
+| `suvidha_total_collection` | Suvidha Total Collection | headline | SUM(amount) from `v_collection_daily` (suvidha) + SUM(amount) from `v_consumption_daily` (suvidha) — direct collection + wallet consumption |
 
-Revenue = `serviceCharge / 1.18` (18% GST removed). Gross = `serviceCharge` raw. The `amount` column from the source tables (govt fees + service charge combined) is used only for `suvidha_total_collection`.
+Revenue = `net_revenue` from the Suvidha views (where for challan requests, the GST is already handled and net equals gross serviceCharge; for all other services, `net_revenue` is `serviceCharge / 1.18`). Gross = `serviceCharge` raw. The `amount` columns from `v_collection_daily` and `v_consumption_daily` are used to calculate `suvidha_total_collection`.
 
 ### 7. `users.js` — Users
 **Section:** 2 metrics (1 headline + 1 breakdown), 2 trend series
@@ -549,7 +548,7 @@ HTTP entry point `runDailyReport` that chains the full pipeline:
 - Calls `runRollup()` → `renderPdf()` → `notify()`
 - Returns JSON `{ ok, reportDate, durations, notify }`
 
-Deployed as a Cloud Run function (gen 2) triggered by Cloud Scheduler at 07:00 IST daily. Uses Application Default Credentials (ADC) with a fallback to the JSON key file for local dev. See `cloudRunPlan.md` for deployment details.
+Deployed as a Cloud Run function (gen 2) triggered by Cloud Scheduler at 04:00 IST daily. Uses Application Default Credentials (ADC) with a fallback to the JSON key file for local dev. See `cloudRunPlan.md` for deployment details.
 
 ---
 

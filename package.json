@@ -16,7 +16,15 @@
     "report:weekly:pdf": "node service/render-weekly.js",
     "report:monthly:run": "node reports/run-monthly.js",
     "report:merged:pdf": "cross-env MERGED=true node service/render.js",
-    "deploy": "bash deploy.sh"
+  "report:product:pdf": "cross-env PRODUCT=true node service/render.js",
+    "report:suvidha:run": "node reports/run-suvidha.js",
+    "report:suvidha:weekly:run": "node reports/run-suvidha-weekly.js",
+    "report:suvidha:monthly:run": "node reports/run-suvidha-monthly.js",
+    "report:suvidha:pdf": "node service/render-suvidha.js",
+    "report:suvidha:notify": "cross-env REPORT_TYPE=suvidha node service/notify.js",
+    "report:suvidha:drive": "node service/drive.js",
+    "gcp:sheet": "node service/gcp-sheet.js",
+    "deploy": "node deploy.js"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",
@@ -24,6 +32,8 @@
     "@google-cloud/storage": "^7.14.0",
     "dotenv": "^17.4.2",
     "echarts": "^6.0.0",
+    "googleapis": "^144.0.0",
+    "pdf-parse": "^1.1.1",
     "pdfmake": "^0.3.8"
   },
   "devDependencies": {

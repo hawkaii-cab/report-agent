@@ -28,9 +28,23 @@ async function build(reportDate) {
     { start: windowStart, d: reportDate }
   );
 
-  const sumFor = (dateStr, m) => rows
-    .filter((r) => r.istDate === dateStr && (m.cat === null || r.category === m.cat))
-    .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  const taxRows = await query(
+    'SELECT CAST(istDate AS STRING) AS istDate, SUM(tax) AS tax ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d) ' +
+    'GROUP BY 1',
+    { start: windowStart, d: reportDate }
+  );
+
+  const sumFor = (dateStr, m) => {
+    if (m.key === 'suvidha_tax') {
+      const r = taxRows.find((x) => x.istDate === dateStr);
+      return r ? Number(r.tax || 0) : 0;
+    }
+    return rows
+      .filter((r) => r.istDate === dateStr && (m.cat === null || r.category === m.cat))
+      .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  };
 
   const metrics = METRICS.map((m) => {
     const value = sumFor(reportDate, m);

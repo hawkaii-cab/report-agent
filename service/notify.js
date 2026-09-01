@@ -7,7 +7,9 @@
 //   INTERAKT_API_KEY=…                     Interakt PublicAPI key (Developer Settings)
 //   WHATSAPP_RECIPIENTS=+91…,+91…          daily recipients (default: built-in list)
 //   WHATSAPP_RECIPIENTS_WEEKLY=+91…,+91…   weekly recipients (default: built-in list)
-//   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily template (default)
+//   WHATSAPP_RECIPIENTS_SUVIDHA=+91…,+91…  suvidha recipients (default: built-in list)
+//   WHATSAPP_TEMPLATE_NAME=daily_business_report   daily business template (default)
+//   WHATSAPP_TEMPLATE_NAME_SUVIDHA=daily_suvidha_report  suvidha template (default)
 //   WHATSAPP_TEMPLATE_NAME_WEEKLY=weekly_report    weekly template (default)
 //   WHATSAPP_TEMPLATE_LANG=en              (default)
 //   WHATSAPP_GCS_BUCKET=cabswale-reports   (default; bucket must pre-exist)
@@ -73,10 +75,25 @@ const DEFAULT_RECIPIENTS = [
   "+918882511472",
 ];
 
-function parseRecipients(csv) {
-  if (!csv) return DEFAULT_RECIPIENTS;
+// Suvidha report audience — its own list, distinct from the exec daily list above.
+// The last two (…8882511472, …9083346516) are also the post-deploy WHATSAPP_TEST_RECIPIENTS.
+const DEFAULT_SUVIDHA_RECIPIENTS = [
+  "+919971121413",
+  "+919582104311",
+  "+919414662672",
+  "+919911961979",
+  "+919064983473",
+  "+919997751340",
+  "+917086925798",
+  "+919368215106",
+  "+918882511472",
+  "+919083346516",
+];
+
+function parseRecipients(csv, fallback = DEFAULT_RECIPIENTS) {
+  if (!csv) return fallback;
   const list = csv.split(",").map((s) => s.trim()).filter(Boolean);
-  return list.length ? list : DEFAULT_RECIPIENTS;
+  return list.length ? list : fallback;
 }
 
 // Per-grain delivery config. `dateStr` is the report's IST date — the day for daily,
@@ -97,6 +114,20 @@ const GRAINS = {
     // {{1}} = "Week of 18–24 May 2026" (weekStart is the Monday of the week ending d).
     bodyValues: (d) => [formatWeekRange(weekStartMonday(d), d)],
     recipients: () => parseRecipients(process.env.WHATSAPP_RECIPIENTS_WEEKLY),
+  },
+  // Suvidha daily report — RETIRED from the automated path. The 04:00 run now publishes
+  // the Suvidha PDF to a rolling Google Drive folder instead (service/drive.js); nothing
+  // in function.js calls this grain anymore. Kept only for a manual/emergency send via
+  // `npm run report:suvidha:notify`. Its OWN Interakt template (body "Daily Suvidha
+  // Report for {{1}}") and its own recipient list, distinct from the daily grain.
+  suvidha: {
+    filePrefix: "suvidha-report",
+    templateName:
+      process.env.WHATSAPP_TEMPLATE_NAME_SUVIDHA || "daily_suvidha_report",
+    fileLabel: (d) => `cabswale-suvidha-report-${d}.pdf`,
+    bodyValues: (d) => [fmtDateForTemplate(d)],
+    recipients: () =>
+      parseRecipients(process.env.WHATSAPP_RECIPIENTS_SUVIDHA, DEFAULT_SUVIDHA_RECIPIENTS),
   },
 };
 
@@ -154,7 +185,10 @@ async function sendOne(recipient, pdfUrl, dateStr, grain) {
   return text;
 }
 
-async function notify(reportDate, outDir, type = "daily") {
+// `recipientsOverride` (used by the test-mode endpoint) is an explicit list that BYPASSES
+// parseRecipients — so the DEFAULT_RECIPIENTS (exec) fallback is unreachable from the test
+// path. A provided-but-empty override throws rather than silently degrading to the execs.
+async function notify(reportDate, outDir, type = "daily", recipientsOverride = null) {
   outDir = outDir || path.join(__dirname, "..", "out");
   const grain = GRAINS[type] || GRAINS.daily;
   if (process.env.WHATSAPP_NOTIFY !== "true") {
@@ -165,7 +199,9 @@ async function notify(reportDate, outDir, type = "daily") {
   }
   if (!process.env.INTERAKT_API_KEY)
     throw new Error("INTERAKT_API_KEY is not set");
-  const recipients = grain.recipients().map(splitPhone);
+  if (recipientsOverride !== null && recipientsOverride.length === 0)
+    throw new Error("recipientsOverride is empty — refusing to send");
+  const recipients = (recipientsOverride ?? grain.recipients()).map(splitPhone);
 
   const pdfPath = path.join(outDir, `${grain.filePrefix}-${reportDate}.pdf`);
   if (!fs.existsSync(pdfPath)) {
@@ -195,7 +231,8 @@ async function notify(reportDate, outDir, type = "daily") {
 }
 
 async function main() {
-  // REPORT_TYPE=weekly to test the weekly send (date snaps to the week-ending Sunday).
+  // REPORT_TYPE=weekly to test the weekly send (date snaps to the week-ending Sunday);
+  // REPORT_TYPE=suvidha to test the suvidha send (same daily date grain).
   const type = process.env.REPORT_TYPE || "daily";
   const base = process.env.REPORT_DATE || yesterdayIST();
   const reportDate = type === "weekly" ? lastCompleteWeekEnd(base) : base;

@@ -31,9 +31,23 @@ async function build(reportWeekEnd) {
     { start: weeks[0], end: cur }
   );
 
-  const sumFor = (ws, m) => rows
-    .filter((r) => r.weekStart === ws && (m.cat === null || r.category === m.cat))
-    .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  const taxRows = await query(
+    'SELECT CAST(weekStart AS STRING) AS weekStart, SUM(tax) AS tax ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_weekly` ' +
+    'WHERE weekStart BETWEEN DATE(@start) AND DATE(@end) ' +
+    'GROUP BY 1',
+    { start: weeks[0], end: cur }
+  );
+
+  const sumFor = (ws, m) => {
+    if (m.key === 'suvidha_tax') {
+      const r = taxRows.find((x) => x.weekStart === ws);
+      return r ? Number(r.tax || 0) : 0;
+    }
+    return rows
+      .filter((r) => r.weekStart === ws && (m.cat === null || r.category === m.cat))
+      .reduce((s, r) => s + Number(r[m.field] || 0), 0);
+  };
 
   const metrics = METRICS.map((m) => {
     const value = sumFor(cur, m);

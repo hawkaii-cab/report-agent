@@ -21,7 +21,23 @@ async function build(reportWeekEnd) {
     'WHERE weekStart BETWEEN DATE(@start) AND DATE(@end)',
     { start: weeks[0], end: cur }
   );
-  const rows = [...consumptionRows, ...topupRows];
+  const holdRows = await query(
+    'SELECT CAST(DATE_TRUNC(DATE(createdAt, \'Asia/Kolkata\'), WEEK(MONDAY)) AS STRING) AS weekStart, ' +
+    '  SUM(CASE ' +
+    '    WHEN status IN (\'driverAssigned\', \'driverAssigningManually\', \'tripLocked\', \'started\') THEN advanceAmount ' +
+    '    ELSE 0 ' +
+    '  END) AS amount ' +
+    'FROM `bwi-cabswalle.businessDataset.guaranteedTrips` ' +
+    'WHERE DATE(createdAt, \'Asia/Kolkata\') BETWEEN DATE(@start) AND DATE(@end) ' +
+    'GROUP BY weekStart',
+    { start: weeks[0], end: reportWeekEnd }
+  );
+  const formattedHoldRows = holdRows.map(hr => ({
+    weekStart: hr.weekStart,
+    category: 'guaranteed_hold',
+    amount: hr.amount
+  }));
+  const rows = [...consumptionRows, ...topupRows, ...formattedHoldRows];
   const DEBIT_CATS = ['booking', 'suvidha', 'others'];
   const sumFor = (ws, cat) => rows
     .filter((r) => r.weekStart === ws && (cat === null ? DEBIT_CATS.includes(r.category) : r.category === cat))
@@ -32,6 +48,7 @@ async function build(reportWeekEnd) {
     { section: 'headline',  key: 'wallet_topup',        label: 'Wallet Recharge',    cat: 'walletTopUp' },
     { section: 'breakdown', key: 'booking_consumption', label: 'Booking',            cat: 'booking' },
     { section: 'breakdown', key: 'suvidha_consumption', label: 'Suvidha',            cat: 'suvidha' },
+    { section: 'breakdown', key: 'guaranteed_hold_amount', label: 'Hold Amount (Guaranteed Trips)', cat: 'guaranteed_hold' },
     { section: 'breakdown', key: 'others_consumption',  label: 'Other',              cat: 'others' },
   ];
 

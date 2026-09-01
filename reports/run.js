@@ -11,6 +11,7 @@ const { query, yesterdayIST, writeReportMetrics, writeReportTimeseries } = requi
 const { generateInsight } = require('./insights');
 const { buildForecast } = require('./forecast');
 const { buildPartials } = require('./partials');
+const { syncGcpCostToTechExp } = require('../service/gcp-sheet');
 
 // Report modules — each exports { REPORT_NAME, build(reportDate) -> { metrics, series } }.
 // Add a module here to add a report section; nothing else changes.
@@ -21,17 +22,38 @@ const REPORTS = [
   require('./subscription'),
   require('./booking'),
   require('./suvidha'),
+  require('./suvidha-per-service'),
+  require('./suvidha-agents'),
+  require('./border-tax-requests'),
   require('./users'),
   require('./active-users'),
   require('./consumption'),
+  require('./driver-wallet-balance'),
   require('./driver-ltv'),
   require('./daily-arpu'),
+  require('./trips'),
+  require('./routes'),
   require('./expense'),
   require('./tech-expense'),
   require('./other-expense'),
   require('./profit'),
   require('./month-progress'),
   require('./year-progress'),
+  require('./payment-distribution'),
+  require('./state-wise-payment-distribution'),
+  require('./guaranteed-trips'),
+  require('./guaranteed-booking-routes'),
+  require('./club-analytics'),
+  require('./challan-analytics'),
+  require('./challan-funnel'),
+  require('./border-tax-funnel'),
+  require('./state-tax-funnel'),
+  require('./sos-funnel'),
+  require('./support-funnel'),
+  require('./stay-funnel'),
+  require('./app-usage'),
+  require('./feature-time'),
+  require('./support-tickets'),
 ];
 
 const AI_ON = process.env.AI_INSIGHTS === 'true';
@@ -42,7 +64,29 @@ async function applyViews() {
   const dir = path.join(__dirname, 'sql');
   if (!fs.existsSync(dir)) return;
   const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql'));
-  for (const f of files) await query(fs.readFileSync(path.join(dir, f), 'utf8'));
+  
+  const failed = [];
+  for (const f of files) {
+    const sql = fs.readFileSync(path.join(dir, f), 'utf8');
+    try {
+      await query(sql);
+    } catch (err) {
+      failed.push({ file: f, sql, err });
+    }
+  }
+
+  const stillFailed = [];
+  for (const item of failed) {
+    try {
+      await query(item.sql);
+    } catch (err) {
+      stillFailed.push({ file: item.file, err });
+    }
+  }
+
+  if (stillFailed.length > 0) {
+    throw new Error(`Failed to apply views:\n` + stillFailed.map(x => `  - ${x.file}: ${x.err.message || x.err}`).join('\n'));
+  }
   console.log(`  ${files.length} view(s) applied`);
 }
 
@@ -71,6 +115,72 @@ async function runRollup(reportDate) {
   console.log(`report-agent rollup — reportDate ${reportDate} (IST)${AI_ON ? '' : '  [AI off]'}\n`);
 
   await applyViews();
+
+  console.log("  syncing daily driver wallet balance...");
+  try {
+    await query(`
+      MERGE \`bwi-cabswalle.reporting.t_current_driver_balance_daily\` T
+      USING (
+        SELECT
+          DATE(@d) AS syncedAt,
+          SUM(balance) AS total_balance
+        FROM \`bwi-cabswalle.businessDataset.currentDriverBalance\`
+      ) S
+      ON T.syncedAt = S.syncedAt
+      WHEN MATCHED THEN
+        UPDATE SET total_balance = S.total_balance
+      WHEN NOT MATCHED THEN
+        INSERT (syncedAt, total_balance) VALUES (S.syncedAt, S.total_balance)
+    `, { d: reportDate });
+  } catch (err) {
+    console.warn("  WARNING: Could not sync driver wallet balance:", err.message);
+  }
+
+  // Backfill Google Cloud cost straight into expenses.techExp (the store the tech-expense report
+  // reads) from the billing export, BEFORE any report builds — so the report never lags behind the
+  // sheet or the once-a-day sheet->techExp rebuild. Fills settled days (up to day-before-yesterday)
+  // whose Google_cloud is still empty; never overwrites. Non-fatal — a billing/permission hiccup
+  // must not fail the rollup. See service/gcp-sheet.js.
+  console.log("  syncing Google Cloud cost into techExp...");
+  try {
+    const g = await syncGcpCostToTechExp();
+    console.log(`  Google Cloud filled into techExp through ${g.dayBeforeYesterday} (from ${g.floor})`);
+  } catch (err) {
+    console.warn("  WARNING: Could not sync Google Cloud cost into techExp:", err.message);
+  }
+
+  // techExp staleness guard. expenses.techExp is CREATE OR REPLACE'd from the "Tech exp" Google
+  // Sheet by a scheduled query at 04:06 IST. That job is all-or-nothing: ONE unparseable date cell
+  // (a date typed as text, e.g. '7/19/2026') aborts the whole rebuild and leaves techExp frozen at
+  // its last good day — it has happened twice (2026-07-14, 2026-07-22).
+  //
+  // Nothing downstream notices on its own, which is why this check exists. v_tech_expense_daily
+  // builds its own calendar and divides a running month total by day-of-month, so a frozen source
+  // does NOT leave a hole — it renders as a smooth ~5%/day DECLINE that reads as a genuine cost
+  // saving. The 2026-07-22 stall showed 19-22 Jul falling 26,251 -> 21,689 on data that stopped at
+  // the 18th. Warn loudly rather than fail: a stale sheet must not block the other 20 reports.
+  try {
+    const [t] = await query(
+      'SELECT CAST(MAX(Date_) AS STRING) AS lastDay FROM `bwi-cabswalle.expenses.techExp` ' +
+      'WHERE Google_cloud IS NOT NULL'
+    );
+    const lastDay = t && t.lastDay;
+    if (!lastDay || lastDay < reportDate) {
+      console.warn(
+        `  WARNING: expenses.techExp has no spend rows after ${lastDay || 'never'} but the report ` +
+        `date is ${reportDate}. Tech Expense figures for the missing days are NOT real — the view ` +
+        `dilutes the last known month total across the extra days, producing a fake downward trend. ` +
+        `Cause is almost always a date cell entered as TEXT in the "Tech exp" sheet, which fails the ` +
+        `04:06 IST rebuild. Fix the cell, then re-run: CREATE OR REPLACE TABLE ` +
+        `\`bwi-cabswalle.expenses.techExp\` AS SELECT * FROM \`bwi-cabswalle.expenses.ext_techExpRaw\` ` +
+        `WHERE Date_ IS NOT NULL`
+      );
+    } else {
+      console.log(`  techExp is current through ${lastDay}`);
+    }
+  } catch (err) {
+    console.warn("  WARNING: Could not check techExp freshness:", err.message);
+  }
 
   // AI.FORECAST projection + expected-range grounding for every headline series.
   let fc = { grounding: {}, forecast: {} };

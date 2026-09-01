@@ -5,6 +5,8 @@ SELECT
   DATE_TRUNC(istDate, MONTH) AS monthStart,
   grp,
   SUM(amount)        AS amount,
-  SUM(serviceCharge) AS serviceCharge
+  SUM(tax)           AS tax,
+  SUM(serviceCharge) AS serviceCharge,
+  SUM(net_revenue)   AS net_revenue
 FROM `bwi-cabswalle.reporting.v_suvidha_daily`
 GROUP BY 1, 2;

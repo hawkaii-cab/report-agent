@@ -37,11 +37,17 @@ async function build(reportDate) {
       pctDelta: pctDelta(cur30, prev30), unit: 'count', insightText: null },
   ];
 
-  // Series points for 7-day and 30-day active users trends
+  // Series points for daily, 7-day and 30-day active users trends
   const series = [];
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     const dayData = getRow(ds);
+    series.push({
+      reportName: REPORT_NAME,
+      seriesKey: 'active_users_daily',
+      pointDate: ds,
+      value: Number(dayData.activeToday || 0)
+    });
     series.push({
       reportName: REPORT_NAME,
       seriesKey: 'active_users_7d',
