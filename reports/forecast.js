@@ -44,6 +44,10 @@ const SERIES_UNION = `
       UNION ALL
       SELECT istDate, amount FROM \`bwi-cabswalle.reporting.v_consumption_daily\` WHERE category = 'suvidha'
     ) GROUP BY istDate
+  UNION ALL SELECT 'suvidha_refund_requests', istDate, SUM(refund_count) v
+    FROM \`bwi-cabswalle.reporting.v_suvidha_refund_daily\` GROUP BY istDate
+  UNION ALL SELECT 'suvidha_refund_amount', istDate, SUM(refund_amount) v
+    FROM \`bwi-cabswalle.reporting.v_suvidha_refund_daily\` GROUP BY istDate
   UNION ALL SELECT 'onboarded_users', istDate, onboarded_users
     FROM \`bwi-cabswalle.reporting.v_users_daily\`
   UNION ALL SELECT 'premium_users_daily', snapshotDate, premiumDrivers

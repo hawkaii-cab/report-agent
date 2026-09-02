@@ -5,6 +5,7 @@
 // Stored under reportName 'year_progress'; render lays it out on its own page.
 const { query } = require('./lib');
 const { DIRECT_SELECT, collectionSplit } = require('./suvidha');
+const { REFUND_SELECT } = require('./suvidha-refunds');
 const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('./lead-model');
 
 const REPORT_NAME = 'year_progress';
@@ -53,6 +54,16 @@ const LABELS = {
   suvidha_challan_payment_requests: 'Challan Payment Requests',
   suvidha_state_tax_payment_requests: 'State Tax Payment Requests',
   unique_suvidha_drivers: 'Unique Suvidha Drivers',
+  suvidha_refund_requests: 'Total Refund Requests',
+  suvidha_refund_amount: 'Total Refund Amount',
+  suvidha_border_tax_refund_requests: 'Border Tax Refund Requests',
+  suvidha_border_tax_refund_amount: 'Border Tax Refund Amount',
+  suvidha_challan_refund_requests: 'Challan Refund Requests',
+  suvidha_challan_refund_amount: 'Challan Refund Amount',
+  suvidha_state_tax_refund_requests: 'State Tax Refund Requests',
+  suvidha_state_tax_refund_amount: 'State Tax Refund Amount',
+  suvidha_puc_refund_requests: 'PUC Refund Requests',
+  suvidha_puc_refund_amount: 'PUC Refund Amount',
   driver_wallet_balance: 'Driver Wallet Balance',
   leads_sold_total: 'Leads Sold (paid)',
   lead_revenue: 'Lead Sales Revenue',
@@ -66,6 +77,9 @@ const COUNT_KEYS = new Set([
   'suvidha_total_requests', 'suvidha_taxes_requests', 'suvidha_challan_check_requests',
   'suvidha_state_tax_check_requests', 'suvidha_challan_payment_requests',
   'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers', 'lead_active_depositors',
+  'suvidha_refund_requests', 'suvidha_border_tax_refund_requests',
+  'suvidha_challan_refund_requests', 'suvidha_state_tax_refund_requests',
+  'suvidha_puc_refund_requests',
   'leads_sold_total', 'membership_wallet_purchases',
 ]);
 
@@ -253,6 +267,14 @@ async function build(reportDate) {
     lead_deposit_float: Number(dep.active_depositors || 0) * DEPOSIT_AMOUNT,
   };
 
+  // Suvidha refunds (YTD) — refund events and gross rupees returned, per service.
+  // Same three-rail union as the daily module; see v_suvidha_refund_daily.sql.
+  const [ref] = await query(
+    'SELECT ' + REFUND_SELECT + ' ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_refund_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    p);
+
   // Collection split (YTD) — Total Collection broken into govt-tax and service-charge portions.
   const split = await collectionSplit(yearStart, reportDate);
   const splitV = {
@@ -260,7 +282,7 @@ async function build(reportDate) {
     suvidha_revenue_collection: split.revenue,
   };
 
-  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, ...leadV, driver_wallet_balance };
+  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...ref, ...splitV, ...leadV, driver_wallet_balance };
   // Subscription Revenue = gateway payments + membership bought with WALLET balance, the
   // second term ÷ 1.18 like the first (division is linear, so adding the already-netted
   // halves is identical to netting the combined gross). `wal.membership_wallet_consumption`

@@ -346,9 +346,137 @@ Same definitions as the daily numbers above, **re-summed over the whole window**
 - **Month progress** (`mtd`): 1st of the report month → report day.
 - **Year progress** (`ytd`): Indian financial year — 1 April → report day (Jan–Mar belongs to the FY that started the previous April).
 
-Suvidha keys included: all §1 collection/revenue/split numbers, request counts, wallet keys (§3), and `unique_suvidha_drivers` — the latter recomputed as `COUNT(DISTINCT driverId)` over the raw 7 request tables for the whole window (**not** a sum of daily uniques — a driver active on 5 days counts once).
+Suvidha keys included: all §1 collection/revenue/split numbers, request counts, wallet keys (§3), the ten refund keys (§10), and `unique_suvidha_drivers` — the latter recomputed as `COUNT(DISTINCT driverId)` over the raw 7 request tables for the whole window (**not** a sum of daily uniques — a driver active on 5 days counts once).
 
-No prior values / % changes on progress numbers.
+No prior values / % changes on progress numbers — and **no AI.FORECAST expected-range band**. The bands are fitted to *daily* series, while `month_progress` / `year_progress` reuse the same `metricKey`s for *cumulative* window totals; grounding keyed on `metricKey` alone would compare an FY-to-date total against a one-day band and mark every progress metric "outside range" in the rollup log. `CUMULATIVE_REPORTS` in `reports/run.js` and `reports/run-suvidha.js` excludes both reports from grounding, so the flag now only ever fires on a real daily anomaly.
+
+---
+
+## 10. Refund Analytics (`reports/suvidha-refunds.js` -> report `suvidha_refunds`)
+
+Money returned to a driver after a Suvidha request failed or was cancelled. Rendered as the
+**Refunds** KPI group on the Prev Day / MTD / YTD pages, and as the **Refund Analytics** section
+(headline pair, bifurcation table, refund trend + per-service trend charts).
+
+Scope: the four **payable** Suvidha services only — Border Tax, Challan, State Tax, PUC. Challan
+Check, State Tax Check and RC Mobile Update are deliberately **out of scope**.
+
+### 10.1 The view: `reporting.v_suvidha_refund_daily`
+
+One row per IST day per service: `refund_count`, `refund_amount`. It unions **three refund rails**,
+because a Suvidha refund can travel three different ways and no single table holds all of them
+(verified 2026-09-01):
+
+| Rail | Source | Filter | Dated by | Amount |
+|---|---|---|---|---|
+| **Wallet** | `businessDataset.Wallet` | `category='suvidha' AND type='credit' AND refund=TRUE`, test drivers excluded | `createdAt` (an exact refund timestamp) | `amount` |
+| **Gateway** | `production.paymentsV2` | `referenceSource='suvidha' AND refundedAmount>0`, **`subType != 'challanRequestsV2'`** | its request's `updatedAt` (when status became `refunded`), falling back to the payment's `createdAt` | `refundedAmount / 100` (**stored in paise**) |
+| **Challan** | `businessDataset.SubChallanRequests` | `LOWER(subStatus)='refunded'` | `updatedAt` | `amountBreakdown_totalAmount` |
+
+The gateway rail is dated through a `req` CTE that unions the `refunded` rows of
+`production.borderTaxRequests`, `stateTaxRequests` and `pucRequests`, joined on
+`notes.driverUtilityDocId = docId` **and** `notes.subType = service`. `paymentsV2` carries no refund
+timestamp of its own, so without this join every gateway refund would land on its payment date.
+
+Service tags are normalised in the view: `borderTaxRequests -> border_tax`,
+`challanRequestsV2 -> challan`, `stateTaxRequests -> state_tax`, `pucRequests -> puc`.
+
+### 10.2 Numbers
+
+| Metric key | Label | Formula |
+|---|---|---|
+| `suvidha_refund_requests` | Total Refund Requests | `SUM(refund_count)` over all four services |
+| `suvidha_refund_amount` | Total Refund Amount | `SUM(refund_amount)` over all four services |
+| `suvidha_border_tax_refund_requests` / `_amount` | Border Tax Refund Requests / Amount | same, `service='border_tax'` |
+| `suvidha_challan_refund_requests` / `_amount` | Challan Refund Requests / Amount | same, `service='challan'` |
+| `suvidha_state_tax_refund_requests` / `_amount` | State Tax Refund Requests / Amount | same, `service='state_tax'` |
+| `suvidha_puc_refund_requests` / `_amount` | PUC Refund Requests / Amount | same, `service='puc'` |
+
+All ten are emitted as **`breakdown`** rows (counts `unit:'count'`, money `unit:'inr'`) so the merged
+daily report — which renders only Suvidha *headline* cards — ignores them. Prior value is the
+recomputed previous IST day; 7-day series for every key. The two totals are registered in
+`reports/forecast.js` (`SERIES_UNION`), so they get the dashed 1-day forecast tail.
+
+MTD / YTD reuse the exported `REFUND_SELECT` from `reports/suvidha-refunds.js`, so all three grains
+group refunds identically. See §9 for the window definitions.
+
+**What one "refund request" means.** One refund **event**: one wallet refund credit, one refunded
+gateway payment, or — for Challan — **one refunded sub-challan**. Challan is counted per sub-challan
+on purpose, so `refund_count` and `refund_amount` come from the same rows and always reconcile; a
+single parent challan request can refund several of its sub-challans independently.
+
+**What the amount is.** The **gross** sum returned to the driver — government fees and service charge
+together, i.e. money that actually left cabswale. It is deliberately **not** split into a revenue
+portion: the wallet and gateway rails do not both carry a reliable `suvidhaTax` / `suvidhaServiceCharge`
+breakdown on refund rows.
+
+### 10.2b The two invariants the view enforces
+
+**I1 — a COMPLETED request is not refunded.** A refund only happens out of a non-completed state
+(pending / processing / paymentInitiated / cancelled). This is what lets refunds and revenue be read
+on the same page even though they bucket on different dates (revenue by `completedAt`, a refund by
+its refund event): they can never describe the same request, so nothing is double-told.
+
+The source data agrees on 99.9% of rows and the view drops the rest. Of **19,291** refunded requests
+only **19** also carry a `completedAt` — 17 border tax, 1 PUC, 1 state tax — reaching the rails as
+**29 payment rows / ₹16,329**. They are excluded via the `completed_and_refunded` anti-join on both
+the wallet and the gateway rail. (10 of the 19 completed on a different day from the refund and 2
+crossed a month boundary, which is exactly the case this invariant removes.)
+
+Challan needs no filter: `SubChallanRequests.subStatus` is a **single current state**, so `completed`
+and `refunded` are mutually exclusive per row by construction.
+
+**I2 — each refund is counted exactly once.** Two ways it could otherwise be counted twice:
+
+| # | Duplicate | Size | Fix |
+|---|---|---|---|
+| I2a | The same wallet refund credit written twice against one original debit (e.g. a ₹24 debit refunded as ₹24 + ₹24 on 2026-05-05) | 6 referenceIds, ₹294 | dedupe by `referenceId` in `wallet_dedup` |
+| I2b | One request refunded on **both** the wallet and the gateway rail | 5 requests, ₹6,700 | the wallet chain proves it was wallet-paid, so the gateway copy is dropped |
+
+Combined, I1 + I2 remove **42 refund events / ₹23,475** — 0.35% of events and 0.84% of rupees. All of
+it is data anomaly, not business case.
+
+⚠ **DO NOT dedupe the NULL-`referenceId` wallet credits by (driver, subcategory, amount, day).**
+2,271 of 6,504 refund credits carry no `referenceId`, and identical same-day amounts there are
+**genuine separate refunds**: the PUC fee is a flat ₹24, so a driver with three refunded PUC requests
+on one day legitimately receives ₹24 three times. That key would collapse 216 pairs, 67 triples and
+22 quadruples of real refunds. The dedup partition falls back to `walletTxId` (unique per row)
+precisely so those rows keep their identity.
+
+The gateway join is **safe from fan-out**: docIds are unique among refunded rows in all three
+production tables (16,205 / 1,597 / 1,489 rows, same number of distinct docIds — verified 2026-09-02),
+so the `LEFT JOIN req` cannot multiply a payment.
+
+### 10.3 Why challan must NOT come from `paymentsV2`
+
+A challan request pays for **many** sub-challans in one transaction, and `refundedAmount` was written
+as the **full payment amount, once per refunded sub-challan**. Worked example — 2026-08-18, vehicle
+`HR55AC0985`: one ₹34,028 payment covering 18 challans, of which 13 completed, 1 stayed processing and
+4 were refunded. The driver got back **₹8,926**, but `paymentsV2` recorded **₹1,36,112** = exactly
+4 × ₹34,028. Over that month, reading `paymentsV2` gives ₹1,75,767 raw (₹69,757 even after capping
+each row at the amount paid) against **₹38,599** from the sub-challan rows. The payment's `amount`
+column *is* trustworthy — it equals the sum of its sub-challans' `amountBreakdown_totalAmount` on all
+15 refunded requests, which is how the bug was proved. Hence the `subType != 'challanRequestsV2'`
+exclusion on the gateway rail.
+
+The other three services are **safe** on `paymentsV2`: zero rows there refund more than was paid.
+
+### 10.4 Why the rails do not double-count (original survey)
+
+Every driver+day+service+amount collision between the wallet and gateway rails (55 of them) was a
+driver with **2+ refunded requests that day**, never the same refund counted twice. PUC reconciles
+exactly: **162 refunded requests = 86 wallet + 76 gateway**.
+
+That survey found the rails broadly disjoint; the exact residue it could not see — 5 requests that
+do appear on both — is removed by invariant **I2b** (§10.2b).
+
+### 10.5 Why `businessDataset.Suvidha*` cannot be used here
+
+Those tables hold **completed rows only** — no refund, status or cancellation column, and every row
+has a non-NULL `completedAt` (see the boxed note under "How to read this file"). Refunds therefore
+come from the production request tables and the sub-challan ledger, never from the `Suvidha*` mirrors.
+`SuvidhaChallanRequests` / `SuvidhaChallanCheck` are dead for this purpose besides: the former stops
+at 2026-07-17, the latter has `completedAt` NULL on all 7,123 rows.
 
 ---
 
@@ -362,6 +490,7 @@ No prior values / % changes on progress numbers.
 | `> ₹99` | agent challan cancelled | drops sub-₹100 rows |
 | `('borderTaxRequests','stateTaxRequests','pucRequests','rcMobileUpdateRequests')` | Direct Taxes | pinned Payments subcategory list |
 | Virtual / Physical / Online | Challan type distribution | pinned display order 1/2/3; `Other` hidden |
+| `/ 100` | gateway refund rail (§10.1) | `paymentsV2.refundedAmount` is stored in **paise** |
 | `plan_duration 12 / 24 hours` | Club plan bifurcation | pinned plan tiers |
 
 ## Appendix B — Gotchas
@@ -371,3 +500,5 @@ No prior values / % changes on progress numbers.
 3. **Funnels reflect current status** — re-running an old date re-reads today's status of those requests, so funnel history can shift as requests progress.
 4. **Test-driver exclusion applies only to Wallet-side numbers** — direct Payments and the request tables include everyone.
 5. **`suvidha_agents` counters** come from a nightly-synced cumulative table (`cwPartners`), not from the request tables — they can lag until the sync runs.
+6. **Refunds have three rails and challan uses only one of them** — never add challan to the `paymentsV2` refund rail (§10.3), and never date a gateway refund by its payment date when the request carries an `updatedAt` (§10.1).
+7. **Refund counts and revenue counts are on different bases**: revenue/request counts bucket by `completedAt`, refunds by the refund event (wallet `createdAt`, request `updatedAt`, sub-challan `updatedAt`). A request completed in one month and refunded the next appears in both months.
