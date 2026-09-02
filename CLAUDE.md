@@ -46,6 +46,11 @@ LEADS_DRY=true npm run sheet:leads                 # print counts + the reconcil
 npm run sheet:refunds                    # Suvidha refunds + completions, last 30 IST days -> CSV in out/ + a Google Sheet
 REFUND_DRY=true npm run sheet:refunds              # write the CSV only, create no Sheet
 REFUND_FROM=2026-08-02 REFUND_TO=2026-08-31 npm run sheet:refunds   # an explicit window
+npm run suvidha:drive                    # Suvidha per-service Google Sheets -> Drive Suvidha/FY <y> - <y+1>/<Month>/
+                                         # refreshes the current month (+ previous on days 1-3); runs in the 04:00 job
+npm run suvidha:drive -- 2026-07         # one specific month
+npm run suvidha:drive:fy -- 2026         # every month of FY 2026-27
+SUVIDHA_DRIVE_DRY=true npm run suvidha:drive       # print the plan, write nothing
 npm run sheet:weekly                     # refresh ALL five bulk exports (what the Monday cron runs)
 WEEKLY_SHEETS_DRY=true npm run sheet:weekly        # dry-run every child export
 WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly   # retry a subset after a failure
@@ -119,6 +124,47 @@ These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unl
 ⚠ `WEEKLY_SHEETS_DRY` must be read **before** the child `require()`s, and is: each child export freezes its own `*_DRY` flag into a module-level const at load time, so setting them afterwards would be too late and a "dry" run would write to five live spreadsheets.
 
 ⚠ Every export is isolated in its own try/catch, so the route returns **200 with a non-empty `failed` array** on a partial failure — alert on that array, not on the status code. `driver_routes` is the slow one (391k rows, ~200s of query alone, ~79 chunked Sheets writes); if it ever threatens the timeout, split it onto its own trigger rather than shrinking the other four.
+
+## Suvidha Drive export (`service/suvidha-drive-export.js`)
+
+`suvidha:drive` is the Suvidha counterpart of the Finance FY export, pointed at the **Suvidha**
+Drive folder. Same month structure as Finance — `Suvidha / FY 2026 - 2027 / August / Border_Tax` —
+but the files are **native Google Sheets, not CSVs**, and there is one per **service** rather than
+per metric, with every metric as a column:
+
+| Date | Month | Requests | Collection | Govt_Tax | Service_Charge | Revenue |
+|---|---|---|---|---|---|---|
+| 2026-08-01 | August 2026 | 230 | 86,909.00 | 79,653.00 | 7,256.00 | 6,149.15 |
+| | August 2026 TOTAL | 7,345 | 1,672,897.00 | 1,489,068.00 | 183,829.00 | 155,787.29 |
+
+Refunds are deliberately not here — they live in the report's Refund Analytics section and in
+`npm run sheet:refunds`.
+
+Six sheets per month: Border_Tax, Challan_Requests, State_Tax, PUC, State_Tax_Check, Challan_Check.
+The tab is named for the month ("August 2026"); header and TOTAL rows are bold, the header frozen.
+
+⚠ **Cells are written typed, with `valueInputOption: RAW`** — the date as a Sheets date serial and
+every figure as a real number, each column carrying its own number format. `USER_ENTERED` looks
+easier but silently mangles this data: the Month column reads "August 2026", which Sheets parses
+into a DATE. A rewrite clears the tab first, so a shorter month cannot leave a stale tail.
+It **runs inside the 04:00 IST job** (`function.js`, non-fatal, next to the finance refresh) with the
+same rolling scope — the current IST month plus the previous one for its first 3 days — so a new
+month's folder appears on the 1st and the FY folder each 1 April with no human involved.
+
+⚠ **The two "check" services are counted by `status`, not completion.** `SuvidhaStateTaxCheck` and
+`SuvidhaChallanCheck` have `completedAt` NULL on every row, so counting them by completion hid 100%
+of both. Only `status = 'amountAdded'` counts (the check found an amount, the fee is earned),
+bucketed on `createdAt`; `amountMissing` is only a request created. See SUVIDHA_LOGIC.md §2.1 — and
+note this feeds `v_suvidha_daily` too, so it moves Total Suvidha Revenue.
+
+⚠ **Completions of the other four services only exist from 2026-05-13** — even `production.*` holds
+rows from 2026-02-06 but populates `completedAt` only from May. The check services reach back to
+February 2026, so April 2026 is NOT an empty month. Challan Check stops on 2026-07-14 (challan moved
+to `SubChallanRequests`), so its zero from August on is correct. The run prints per-service coverage
+and names any month that holds nothing, so a zero is never silent.
+
+⚠ Data goes up to **yesterday IST, never today** — today is still accumulating. Later days in the
+month are written as 0.00 so each file still spans the full calendar month.
 
 ## Campaign sheet tracker (`service/campaign-sheet.js`)
 
