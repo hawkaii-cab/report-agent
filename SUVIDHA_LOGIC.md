@@ -127,7 +127,8 @@ All from `reporting.v_suvidha_per_service_daily` (see §2) — counts of **compl
 
 ### 2.1 The view: `reporting.v_suvidha_per_service_daily`
 
-Same 6 source tables and `completedAt IS NOT NULL` filter as §1.1, but tagged per service:
+Same 6 source tables as §1.1, tagged per service. Four of them use the `completedAt IS NOT NULL`
+filter; the two **check** services do not — see the boxed rule below the table.
 
 | Service tag | Source table | Wallet-paid column |
 |---|---|---|
@@ -137,6 +138,40 @@ Same 6 source tables and `completedAt IS NOT NULL` filter as §1.1, but tagged p
 | `state_tax_check` | `businessDataset.SuvidhaStateTaxCheck` | — |
 | `challan_requests` | `businessDataset.SubChallanRequests` (current app) **+** `businessDataset.SuvidhaChallanRequests` (legacy app) — both under this one tag; see §1.1 | — |
 | `challan_check` | `businessDataset.SuvidhaChallanCheck` | `amount` where `checkingPaymentSource='wallet'` |
+
+⚠ **THE TWO CHECK SERVICES ARE COUNTED BY `status`, NOT `completedAt`** (corrected 2026-09-02).
+
+`SuvidhaStateTaxCheck` (7,194 rows) and `SuvidhaChallanCheck` (7,123 rows) have `completedAt` **NULL
+on every row** — the column exists but is never written — so the `completedAt IS NOT NULL` filter
+silently dropped 100% of both services and they read a permanent zero everywhere they appeared. They
+were not dead: State Tax Check took 1,246 checks / ₹29,904 in August 2026 and had rows arriving on
+2026-09-02.
+
+A check is a **lookup**, not a request with a fulfilment step, so it has no `completed` state. Its
+`status` carries the outcome, and the rule is:
+
+| `status` | Meaning | Counted? |
+|---|---|---|
+| `amountAdded` | the check found a tax / challan amount — the fee is **earned, ours** | **yes** |
+| `amountMissing` | the check found nothing — only a request was created | no |
+| `checkSettlement` | ChallanCheck only, 159 rows; meaning unconfirmed | no |
+
+Only `amountAdded` rows are taken, bucketed on **`createdAt`** (aliased to the view's `completedAt`
+column so the outer filter passes — the same aliasing `SubChallanRequests` already uses for
+`updatedAt`). Both tables carry `SuvidhaTax = 0` on every row — a check fee is pure service charge
+with no government pass-through — so `tax` is 0 and `amount` equals `serviceCharge`. StateTaxCheck's
+`payment_source` is NULL on every row, so its wallet split is 0; ChallanCheck keeps its
+`checkingPaymentSource` split. Fees are flat: **₹24** per state-tax check, **₹121** per challan check.
+
+⚠ **This moved Total Suvidha Revenue.** Both check services also feed `v_suvidha_daily` (§1.1) —
+state_tax_check into `non_challan`, challan_check into `challan` — where they likewise contributed
+nothing. Both views were fixed together; fixing only one would stop the per-service numbers
+reconciling with the headline total. Revenue added per month: Apr ₹2,77,807 · May ₹93,402 ·
+Jun ₹46,393 · Jul ₹80,257 · Aug ₹21,844.
+
+⚠ **Challan Check legitimately reads 0 from August 2026 on** — its table stopped receiving rows on
+2026-07-14, when challan moved to `SubChallanRequests`. A zero there is real; a zero before that date
+would be the bug above.
 
 ### 2.2 Numbers per service (Border Tax, PUC, State Tax, State Tax Check, Challan Requests, Challan Check)
 
@@ -489,44 +524,40 @@ export (current IST month + the previous one for its first 3 days).
 
 | Column | Source | Definition |
 |---|---|---|
-| `Requests` | `v_suvidha_per_service_daily.request_count` | completed requests that day (§2.1) |
+| `Requests` | `v_suvidha_per_service_daily.request_count` | completed requests that day — for the two check services, `amountAdded` checks (§2.1) |
 | `Collection` | `.amount` | full transaction amount incl. govt fees |
-| `Govt_Tax` | `.tax` | the government portion passed through |
+| `Govt_Tax` | `.tax` | the government portion passed through (0 for the check services) |
 | `Service_Charge` | `.serviceCharge` | gross service charge, GST included |
 | `Revenue` | `.net_revenue` | service charge ÷ 1.18 (challan uses its own formula, §1.1) |
-| `Refund_Requests` | `v_suvidha_refund_daily.refund_count` | refund events (§10) |
-| `Refund_Amount` | `.refund_amount` | gross rupees returned to the driver (§10) |
 
-The two views are **joined, not unioned**: a completion buckets by `completedAt`, a refund by its
-refund event. They are different bases on purpose and cannot describe the same request, because
-invariant I1 (§10.2b) drops any refund whose request also completed. `challan_requests` maps to the
-refund view's `challan` tag; the two check services have no refund rail, so their refund columns are
-always 0.
+**Refunds are deliberately not in this folder.** They live in the Suvidha PDF's Refund Analytics
+section (§10) and in `npm run sheet:refunds`; these sheets are the per-service completion + money
+ledger. Keeping them apart also avoids putting two different date bases in one row — a completion
+buckets by `completedAt`, a refund by its refund event.
 
 Every column is a **flow**, so the closing row is always `<Month> TOTAL` — unlike the Finance export,
 which carries stock metrics needing a `MONTH-END` row instead.
 
 ### 11.1 Coverage — when a zero is not a zero
 
-| Service | First completion | First refund |
-|---|---|---|
-| Border Tax | 2026-05-13 | 2026-02-10 |
-| State Tax | 2026-05-14 | 2026-02-14 |
-| PUC | 2026-05-14 | 2026-02-13 |
-| Challan Requests | 2026-05-14 | 2026-07-11 |
-| State Tax Check | **never** | n/a |
-| Challan Check | **never** | n/a |
+| Service | Data from | Data to | Counted by |
+|---|---|---|---|
+| Border Tax | 2026-05-13 | live | `completedAt` |
+| State Tax | 2026-05-14 | live | `completedAt` |
+| PUC | 2026-05-14 | live | `completedAt` |
+| Challan Requests | 2026-05-14 | live | `updatedAt`, `subStatus='completed'` |
+| State Tax Check | 2026-02-06 | live | `createdAt`, `status='amountAdded'` |
+| Challan Check | 2026-02-25 | **2026-07-14** | `createdAt`, `status='amountAdded'` |
 
-- **The two check services have no completions at all.** `SuvidhaStateTaxCheck` (7,194 rows) and
-  `SuvidhaChallanCheck` (7,123 rows) carry `completedAt` NULL on every row, so `§2.1`'s
-  `completedAt IS NOT NULL` filter excludes all of them. Their files are written all-zero on purpose
-  so the folder keeps a stable set of six names. Their revenue is not lost — it appears in
-  `suvidha_direct_challan_check` (§1), which reads `businessDataset.Payments`.
-- **No completion of any service predates 2026-05-13**, not even in `production.*`: those tables hold
-  rows from 2026-02-06 but `completedAt` is populated only from 2026-05-13.
-- **Refunds predate completions** by three months, because they read `Wallet` and `paymentsV2`. April
-  2026 therefore has refund rows and no completion rows, and FY 2025-26 holds nothing before
-  February 2026.
+- **The two check services reach back furthest** — to February 2026 — because they count by
+  `createdAt` / `status`, not by a completion timestamp that was never written (§2.1). April 2026 is
+  therefore NOT an empty month: it holds 2,660 challan checks (₹3,21,860) and 248 state-tax checks.
+- **No completion of the other four services predates 2026-05-13**, not even in `production.*`: those
+  tables hold rows from 2026-02-06 but `completedAt` is populated only from 2026-05-13. So April 2026
+  shows zero for Border Tax, State Tax, PUC and Challan Requests, and that is real.
+- **Challan Check stops on 2026-07-14**, when challan moved to `SubChallanRequests`. Its zero from
+  August on is correct.
+- **FY 2025-26 holds nothing before February 2026.**
 
 The run prints per-service totals per month and names any month holding no data at all, so this is
 never silent.
@@ -539,7 +570,7 @@ never silent.
 |---|---|---|
 | `÷ 1.18` | all net-revenue formulas | 18% GST removal |
 | `amount × 2% + serviceCharge × 18%` | `SuvidhaChallanRequests` revenue | challan payment revenue formula (rounded to ₹) |
-| `₹121, ₹24` | Direct Challan vs Challan Check split; agent cancelled counts | the known challan-check fee amounts |
+| `₹121, ₹24` | Direct Challan vs Challan Check split; agent cancelled counts; the flat per-check fee (§2.1) | ₹121 per challan check, ₹24 per state-tax check |
 | `> ₹99` | agent challan cancelled | drops sub-₹100 rows |
 | `('borderTaxRequests','stateTaxRequests','pucRequests','rcMobileUpdateRequests')` | Direct Taxes | pinned Payments subcategory list |
 | Virtual / Physical / Online | Challan type distribution | pinned display order 1/2/3; `Other` hidden |
@@ -554,4 +585,5 @@ never silent.
 4. **Test-driver exclusion applies only to Wallet-side numbers** — direct Payments and the request tables include everyone.
 5. **`suvidha_agents` counters** come from a nightly-synced cumulative table (`cwPartners`), not from the request tables — they can lag until the sync runs.
 6. **Refunds have three rails and challan uses only one of them** — never add challan to the `paymentsV2` refund rail (§10.3), and never date a gateway refund by its payment date when the request carries an `updatedAt` (§10.1).
+8. **A NULL `completedAt` is not the same as "nothing happened"** — the two check services never write it, and counting them by `completedAt` hid every one of their rows (§2.1). Before trusting a permanent zero, check whether the table's completion column is populated at all.
 7. **Refund counts and revenue counts are on different bases**: revenue/request counts bucket by `completedAt`, refunds by the refund event (wallet `createdAt`, request `updatedAt`, sub-challan `updatedAt`). A request completed in one month and refunded the next appears in both months.

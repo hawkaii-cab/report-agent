@@ -132,10 +132,13 @@ Drive folder. Same month structure as Finance — `Suvidha / FY 2026 - 2027 / Au
 but the files are **native Google Sheets, not CSVs**, and there is one per **service** rather than
 per metric, with every metric as a column:
 
-| Date | Month | Requests | Collection | Govt_Tax | Service_Charge | Revenue | Refund_Requests | Refund_Amount |
-|---|---|---|---|---|---|---|---|---|
-| 2026-08-01 | August 2026 | 230 | 86,909.00 | 79,653.00 | 7,256.00 | 6,149.15 | 99 | 51,224.00 |
-| | August 2026 TOTAL | 7,345 | 1,672,897.00 | 1,489,068.00 | 183,829.00 | 155,787.29 | 3,506 | 749,423.00 |
+| Date | Month | Requests | Collection | Govt_Tax | Service_Charge | Revenue |
+|---|---|---|---|---|---|---|
+| 2026-08-01 | August 2026 | 230 | 86,909.00 | 79,653.00 | 7,256.00 | 6,149.15 |
+| | August 2026 TOTAL | 7,345 | 1,672,897.00 | 1,489,068.00 | 183,829.00 | 155,787.29 |
+
+Refunds are deliberately not here — they live in the report's Refund Analytics section and in
+`npm run sheet:refunds`.
 
 Six sheets per month: Border_Tax, Challan_Requests, State_Tax, PUC, State_Tax_Check, Challan_Check.
 The tab is named for the month ("August 2026"); header and TOTAL rows are bold, the header frozen.
@@ -148,17 +151,17 @@ It **runs inside the 04:00 IST job** (`function.js`, non-fatal, next to the fina
 same rolling scope — the current IST month plus the previous one for its first 3 days — so a new
 month's folder appears on the 1st and the FY folder each 1 April with no human involved.
 
-⚠ **Two of the six services can never carry data, and their all-zero files are written anyway** so
-the folder always holds the same six names. `SuvidhaStateTaxCheck` (7,194 rows) and
-`SuvidhaChallanCheck` (7,123 rows) have `completedAt` NULL on **every** row, and the per-service view
-filters on `completedAt IS NOT NULL`. A zero there means "this service records no completions", not
-"nothing happened" — their revenue is still visible in the report's Direct Challan Check bucket,
-which reads `businessDataset.Payments` instead.
+⚠ **The two "check" services are counted by `status`, not completion.** `SuvidhaStateTaxCheck` and
+`SuvidhaChallanCheck` have `completedAt` NULL on every row, so counting them by completion hid 100%
+of both. Only `status = 'amountAdded'` counts (the check found an amount, the fee is earned),
+bucketed on `createdAt`; `amountMissing` is only a request created. See SUVIDHA_LOGIC.md §2.1 — and
+note this feeds `v_suvidha_daily` too, so it moves Total Suvidha Revenue.
 
-⚠ **Completions only exist from 2026-05-13**; refunds go back to 2026-02-10 because they read
-`Wallet` / `paymentsV2` rather than the `businessDataset.Suvidha*` mirrors. So April 2026 has refund
-rows but no completion rows, and all of FY 2025-26 before February 2026 is genuinely empty. The run
-prints per-service coverage and names any month that holds nothing, so a zero is never silent.
+⚠ **Completions of the other four services only exist from 2026-05-13** — even `production.*` holds
+rows from 2026-02-06 but populates `completedAt` only from May. The check services reach back to
+February 2026, so April 2026 is NOT an empty month. Challan Check stops on 2026-07-14 (challan moved
+to `SubChallanRequests`), so its zero from August on is correct. The run prints per-service coverage
+and names any month that holds nothing, so a zero is never silent.
 
 ⚠ Data goes up to **yesterday IST, never today** — today is still accumulating. Later days in the
 month are written as 0.00 so each file still spans the full calendar month.

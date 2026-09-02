@@ -12,9 +12,12 @@
 //   Suvidha / FY 2026 - 2027 / April / Border_Tax
 //
 // One NATIVE GOOGLE SHEET per SERVICE (not a CSV), with every metric as a column:
-//   Date        Month       Requests  Collection  Govt_Tax  Service_Charge  Revenue  Refund_Requests  Refund_Amount
-//   2026-06-01  June 2026        412   285340.00  241900.00       43440.00 36813.56               18        4210.00
-//   (blank)     June 2026 TOTAL 11840  8134500.00 6892000.00    1242400.00 1052881.36            540      128300.00
+//   Date        Month            Requests  Collection  Govt_Tax  Service_Charge     Revenue
+//   2026-06-01  June 2026             412   285340.00  241900.00      43440.00    36813.56
+//   (blank)     June 2026 TOTAL     11840  8134500.00 6892000.00    1242400.00  1052881.36
+//
+// Refunds are deliberately NOT here. They live in the Suvidha PDF's Refund Analytics section and
+// in `npm run sheet:refunds`; this folder is the per-service completion + money ledger.
 // Full calendar months, zero-filled, ascending within the month, TOTAL row bold.
 //
 // ⚠ CELLS ARE WRITTEN TYPED, NOT AS TEXT. Dates go in as Sheets date serials and every figure as a
@@ -29,18 +32,16 @@
 // make figures fall as often as they rise. Days after yesterday are written as 0.00 so each file
 // still spans the full calendar month.
 //
-// ⚠ TWO OF THE SIX SERVICES CANNOT CARRY DATA, and their files are written as all-zero on purpose
-// rather than omitted, so the folder always holds the same six names. Verified 2026-09-02:
-// businessDataset.SuvidhaStateTaxCheck (7,194 rows) and SuvidhaChallanCheck (7,123 rows) have
-// `completedAt` NULL on EVERY row, and v_suvidha_per_service_daily filters on
-// `completedAt IS NOT NULL`, so neither service has ever produced a single day of data. A zero in
-// the State_Tax_Check or Challan_Check sheet therefore means "this service records no completions",
-// NOT "nothing happened". Their revenue is still visible in the Suvidha report's Direct Challan
-// Check bucket, which reads businessDataset.Payments instead.
+// ⚠ THE TWO "CHECK" SERVICES ARE COUNTED BY `status`, NOT completion. A check is a lookup with no
+// fulfilment step, so `completedAt` is NULL on every row of SuvidhaStateTaxCheck and
+// SuvidhaChallanCheck. Only `status = 'amountAdded'` rows count — the check found an amount and the
+// fee is earned — bucketed on createdAt. `amountMissing` means only a request was created and is
+// NOT counted; ChallanCheck's `checkSettlement` (159 rows) is not counted either. See
+// v_suvidha_per_service_daily.sql and SUVIDHA_LOGIC.md §2.1.
 //
-// ⚠ REFUND COLUMNS ARE BLANK-ZERO FOR THE TWO CHECK SERVICES for the same class of reason:
-// v_suvidha_refund_daily covers the four PAYABLE services only (Border Tax, Challan, State Tax,
-// PUC). See SUVIDHA_LOGIC.md §10.
+// ⚠ Challan_Check reads 0 from August 2026 on, and that is correct: the table stopped receiving
+// rows on 2026-07-14 when challan moved to SubChallanRequests. Its April 2026 sheet is not empty
+// (2,660 checks, Rs 3,21,860).
 //
 // ⚠ COMPLETIONS ONLY EXIST FROM 2026-05-13. Every Suvidha completion source starts then — even
 // production.borderTaxRequests, whose rows go back to 2026-02-06, has completedAt populated only
@@ -61,18 +62,17 @@ const MONTH_NAMES = ["January","February","March","April","May","June","July","A
 // so a hand-made folder spelt "FY 2026 -2027" is reused rather than duplicated.
 const FY_FOLDERS = {};
 
-// The six services, in file order. `refundTag` maps to v_suvidha_refund_daily's own service tag
-// (it calls challan_requests "challan"); null means the service has no refund rail.
+// The six services, in file order.
 // `file` is the spreadsheet name — Google Sheets carry no extension. `legacyCsv` is the name this
 // export used while it wrote CSVs; a leftover file under that name is trashed on the next run so a
 // month folder never shows the same service twice in two formats.
 const SERVICES = [
-  { tag: "border_tax",       file: "Border_Tax",       legacyCsv: "Border_Tax.csv",       label: "Border Tax",       refundTag: "border_tax" },
-  { tag: "challan_requests", file: "Challan_Requests", legacyCsv: "Challan_Requests.csv", label: "Challan Requests", refundTag: "challan" },
-  { tag: "state_tax",        file: "State_Tax",        legacyCsv: "State_Tax.csv",        label: "State Tax",        refundTag: "state_tax" },
-  { tag: "puc",              file: "PUC",              legacyCsv: "PUC.csv",              label: "PUC",              refundTag: "puc" },
-  { tag: "state_tax_check",  file: "State_Tax_Check",  legacyCsv: "State_Tax_Check.csv",  label: "State Tax Check",  refundTag: null },
-  { tag: "challan_check",    file: "Challan_Check",    legacyCsv: "Challan_Check.csv",    label: "Challan Check",    refundTag: null },
+  { tag: "border_tax",       file: "Border_Tax",       legacyCsv: "Border_Tax.csv",       label: "Border Tax" },
+  { tag: "challan_requests", file: "Challan_Requests", legacyCsv: "Challan_Requests.csv", label: "Challan Requests" },
+  { tag: "state_tax",        file: "State_Tax",        legacyCsv: "State_Tax.csv",        label: "State Tax" },
+  { tag: "puc",              file: "PUC",              legacyCsv: "PUC.csv",              label: "PUC" },
+  { tag: "state_tax_check",  file: "State_Tax_Check",  legacyCsv: "State_Tax_Check.csv",  label: "State Tax Check" },
+  { tag: "challan_check",    file: "Challan_Check",    legacyCsv: "Challan_Check.csv",    label: "Challan Check" },
 ];
 
 // Column order inside each service sheet. `int` columns are whole counts, the rest money to 2dp;
@@ -85,41 +85,24 @@ const COLUMNS = [
   { key: "govt_tax",        header: "Govt_Tax",        fmt: MONEY_FMT },
   { key: "service_charge",  header: "Service_Charge",  fmt: MONEY_FMT },
   { key: "revenue",         header: "Revenue",         fmt: MONEY_FMT },
-  { key: "refund_requests", header: "Refund_Requests", int: true, fmt: INT_FMT },
-  { key: "refund_amount",   header: "Refund_Amount",   fmt: MONEY_FMT },
 ];
 const DATE_FMT = { type: "DATE", pattern: "yyyy-mm-dd" };
 
 // One row per IST day per service for the whole month, zero-filled from a day x service grid so a
 // service with no activity still gets a full set of dated rows.
-//
-// The two views are joined, never unioned: v_suvidha_per_service_daily buckets a COMPLETION by
-// completedAt, v_suvidha_refund_daily buckets a REFUND by its refund event. They are different
-// bases on purpose (SUVIDHA_LOGIC.md §10.2b) and cannot describe the same request, because the
-// refund view drops any refund whose request also completed.
 const SQL = `
 WITH days AS (
   SELECT d AS istDate FROM UNNEST(GENERATE_DATE_ARRAY(DATE(@from), DATE(@to))) d
 ),
 svc AS (
-  SELECT s AS service, r AS refund_service FROM UNNEST([
-    STRUCT('border_tax' AS s, 'border_tax' AS r),
-    STRUCT('challan_requests', 'challan'),
-    STRUCT('state_tax', 'state_tax'),
-    STRUCT('puc', 'puc'),
-    STRUCT('state_tax_check', CAST(NULL AS STRING)),
-    STRUCT('challan_check', CAST(NULL AS STRING))
-  ])
+  SELECT s AS service FROM UNNEST([
+    'border_tax', 'challan_requests', 'state_tax', 'puc', 'state_tax_check', 'challan_check'
+  ]) s
 ),
-grid AS (SELECT d.istDate, s.service, s.refund_service FROM days d CROSS JOIN svc s),
+grid AS (SELECT d.istDate, s.service FROM days d CROSS JOIN svc s),
 ps AS (
   SELECT istDate, service, request_count, amount, tax, serviceCharge, net_revenue
   FROM \`bwi-cabswalle.reporting.v_suvidha_per_service_daily\`
-  WHERE istDate BETWEEN DATE(@from) AND DATE(@to)
-),
-rf AS (
-  SELECT istDate, service, refund_count, refund_amount
-  FROM \`bwi-cabswalle.reporting.v_suvidha_refund_daily\`
   WHERE istDate BETWEEN DATE(@from) AND DATE(@to)
 )
 SELECT
@@ -129,12 +112,9 @@ SELECT
   IFNULL(ps.amount, 0)                  AS collection,
   IFNULL(ps.tax, 0)                     AS govt_tax,
   IFNULL(ps.serviceCharge, 0)           AS service_charge,
-  IFNULL(ps.net_revenue, 0)             AS revenue,
-  IFNULL(rf.refund_count, 0)            AS refund_requests,
-  IFNULL(rf.refund_amount, 0)           AS refund_amount
+  IFNULL(ps.net_revenue, 0)             AS revenue
 FROM grid g
 LEFT JOIN ps ON ps.istDate = g.istDate AND ps.service = g.service
-LEFT JOIN rf ON rf.istDate = g.istDate AND rf.service = g.refund_service
 ORDER BY g.istDate, g.service`;
 
 const num = (v) => (v == null || Number.isNaN(Number(v)) ? 0 : Number(v));
@@ -362,8 +342,7 @@ async function refreshMonth(month, drive, sheets) {
   for (const s of SERVICES) {
     const { values, totals } = gridFor(byService.get(s.tag), month);
     summary.push({ service: s.label, requests: Math.round(totals.requests),
-      collection: totals.collection, revenue: totals.revenue,
-      refunds: Math.round(totals.refund_requests), refunded: totals.refund_amount });
+      collection: totals.collection, revenue: totals.revenue });
     if (DRY) continue;
     ((await upsertSheet(drive, sheets, monthFolder, s.file, monthLabel(month), values)) === "created"
       ? created++ : updated++);
@@ -373,9 +352,8 @@ async function refreshMonth(month, drive, sheets) {
   console.log(`\n  ${monthLabel(month)}  (${from} .. ${cutoff >= from ? cutoff : "no complete day yet"})`);
   for (const r of summary) {
     console.log(`    ${r.service.padEnd(18)} req ${String(r.requests).padStart(6)}` +
-      `  collection ${r.collection.toFixed(0).padStart(10)}` +
-      `  revenue ${r.revenue.toFixed(0).padStart(9)}` +
-      `  refunds ${String(r.refunds).padStart(5)} / ${r.refunded.toFixed(0).padStart(8)}`);
+      `  collection ${r.collection.toFixed(0).padStart(12)}` +
+      `  revenue ${r.revenue.toFixed(0).padStart(11)}`);
   }
   if (!DRY) console.log(`    -> ${created} created, ${updated} updated`);
   return { month, created, updated, summary };
@@ -414,11 +392,11 @@ async function backfillFY(fy) {
   const out = [];
   for (const m of months) out.push(await refreshMonth(m, drive, sheets));
 
-  const empty = out.filter((r) => r.summary.every((s) => !s.requests && !s.refunds)).map((r) => r.month);
+  const empty = out.filter((r) => r.summary.every((s) => !s.requests)).map((r) => r.month);
   console.log(`\ndone — ${out.length} month(s).`);
   if (empty.length) {
     console.log(`⚠ ${empty.length} month(s) hold no data at all: ${empty.join(", ")}`);
-    console.log('  Suvidha completions only exist from 2026-05-13 and refunds from 2026-02-10.');
+    console.log('  Suvidha completions only exist from 2026-05-13 (check services from 2026-02-06).');
   }
   return out;
 }
