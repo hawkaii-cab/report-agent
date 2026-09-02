@@ -45,7 +45,9 @@
     "sheet:weekly": "node service/weekly-sheets.js",
     "deploy": "node deploy.js",
     "finance:backfill": "node service/finance-sheet-backfill.js",
-    "sheet:refunds": "node service/suvidha-refund-sheet.js"
+    "sheet:refunds": "node service/suvidha-refund-sheet.js",
+    "suvidha:drive": "node service/suvidha-drive-export.js",
+    "suvidha:drive:fy": "node service/suvidha-drive-export.js"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",

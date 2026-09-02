@@ -480,6 +480,59 @@ at 2026-07-17, the latter has `completedAt` NULL on all 7,123 rows.
 
 ---
 
+## 11. Drive per-service export (`service/suvidha-drive-export.js`)
+
+Writes the per-service Suvidha numbers into Drive as CSVs, one folder per month:
+`Suvidha / FY <y> - <y+1> / <Month> / <Service>.csv`. Six files per month, one per service, every
+metric a column. Refreshed inside the 04:00 IST job with the same rolling scope as the finance
+export (current IST month + the previous one for its first 3 days).
+
+| Column | Source | Definition |
+|---|---|---|
+| `Requests` | `v_suvidha_per_service_daily.request_count` | completed requests that day (§2.1) |
+| `Collection` | `.amount` | full transaction amount incl. govt fees |
+| `Govt_Tax` | `.tax` | the government portion passed through |
+| `Service_Charge` | `.serviceCharge` | gross service charge, GST included |
+| `Revenue` | `.net_revenue` | service charge ÷ 1.18 (challan uses its own formula, §1.1) |
+| `Refund_Requests` | `v_suvidha_refund_daily.refund_count` | refund events (§10) |
+| `Refund_Amount` | `.refund_amount` | gross rupees returned to the driver (§10) |
+
+The two views are **joined, not unioned**: a completion buckets by `completedAt`, a refund by its
+refund event. They are different bases on purpose and cannot describe the same request, because
+invariant I1 (§10.2b) drops any refund whose request also completed. `challan_requests` maps to the
+refund view's `challan` tag; the two check services have no refund rail, so their refund columns are
+always 0.
+
+Every column is a **flow**, so the closing row is always `<Month> TOTAL` — unlike the Finance export,
+which carries stock metrics needing a `MONTH-END` row instead.
+
+### 11.1 Coverage — when a zero is not a zero
+
+| Service | First completion | First refund |
+|---|---|---|
+| Border Tax | 2026-05-13 | 2026-02-10 |
+| State Tax | 2026-05-14 | 2026-02-14 |
+| PUC | 2026-05-14 | 2026-02-13 |
+| Challan Requests | 2026-05-14 | 2026-07-11 |
+| State Tax Check | **never** | n/a |
+| Challan Check | **never** | n/a |
+
+- **The two check services have no completions at all.** `SuvidhaStateTaxCheck` (7,194 rows) and
+  `SuvidhaChallanCheck` (7,123 rows) carry `completedAt` NULL on every row, so `§2.1`'s
+  `completedAt IS NOT NULL` filter excludes all of them. Their files are written all-zero on purpose
+  so the folder keeps a stable set of six names. Their revenue is not lost — it appears in
+  `suvidha_direct_challan_check` (§1), which reads `businessDataset.Payments`.
+- **No completion of any service predates 2026-05-13**, not even in `production.*`: those tables hold
+  rows from 2026-02-06 but `completedAt` is populated only from 2026-05-13.
+- **Refunds predate completions** by three months, because they read `Wallet` and `paymentsV2`. April
+  2026 therefore has refund rows and no completion rows, and FY 2025-26 holds nothing before
+  February 2026.
+
+The run prints per-service totals per month and names any month holding no data at all, so this is
+never silent.
+
+---
+
 ## Appendix A — All hardcoded values in Suvidha logic
 
 | Value | Where | Meaning |
