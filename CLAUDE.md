@@ -43,6 +43,9 @@ CAMPAIGN_DRY=true npm run sheet:campaign           # print per-tab counts, write
 CAMPAIGN_TABS="450-549(26 aug)" npm run sheet:campaign   # limit to named tabs
 npm run sheet:leads                      # lead panel -> "Lead Purchases" + "Lead Vendors" Sheets in Drive
 LEADS_DRY=true npm run sheet:leads                 # print counts + the reconciliation check, write nothing
+npm run sheet:refunds                    # Suvidha refunds + completions, last 30 IST days -> CSV in out/ + a Google Sheet
+REFUND_DRY=true npm run sheet:refunds              # write the CSV only, create no Sheet
+REFUND_FROM=2026-08-02 REFUND_TO=2026-08-31 npm run sheet:refunds   # an explicit window
 npm run sheet:weekly                     # refresh ALL five bulk exports (what the Monday cron runs)
 WEEKLY_SHEETS_DRY=true npm run sheet:weekly        # dry-run every child export
 WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly   # retry a subset after a failure

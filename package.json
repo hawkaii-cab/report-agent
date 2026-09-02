@@ -44,7 +44,8 @@
     "sheet:leads": "node service/lead-purchase-sheet.js",
     "sheet:weekly": "node service/weekly-sheets.js",
     "deploy": "node deploy.js",
-    "finance:backfill": "node service/finance-sheet-backfill.js"
+    "finance:backfill": "node service/finance-sheet-backfill.js",
+    "sheet:refunds": "node service/suvidha-refund-sheet.js"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",
