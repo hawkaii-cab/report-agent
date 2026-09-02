@@ -46,7 +46,7 @@ LEADS_DRY=true npm run sheet:leads                 # print counts + the reconcil
 npm run sheet:refunds                    # Suvidha refunds + completions, last 30 IST days -> CSV in out/ + a Google Sheet
 REFUND_DRY=true npm run sheet:refunds              # write the CSV only, create no Sheet
 REFUND_FROM=2026-08-02 REFUND_TO=2026-08-31 npm run sheet:refunds   # an explicit window
-npm run suvidha:drive                    # Suvidha per-service CSVs -> Drive Suvidha/FY <y> - <y+1>/<Month>/
+npm run suvidha:drive                    # Suvidha per-service Google Sheets -> Drive Suvidha/FY <y> - <y+1>/<Month>/
                                          # refreshes the current month (+ previous on days 1-3); runs in the 04:00 job
 npm run suvidha:drive -- 2026-07         # one specific month
 npm run suvidha:drive:fy -- 2026         # every month of FY 2026-27
@@ -128,16 +128,22 @@ These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unl
 ## Suvidha Drive export (`service/suvidha-drive-export.js`)
 
 `suvidha:drive` is the Suvidha counterpart of the Finance FY export, pointed at the **Suvidha**
-Drive folder. Same shape as Finance — `Suvidha / FY 2026 - 2027 / August / <file>.csv` — but one CSV
-per **service** rather than per metric, with every metric as a column:
+Drive folder. Same month structure as Finance — `Suvidha / FY 2026 - 2027 / August / Border_Tax` —
+but the files are **native Google Sheets, not CSVs**, and there is one per **service** rather than
+per metric, with every metric as a column:
 
-```
-Date,Month,Requests,Collection,Govt_Tax,Service_Charge,Revenue,Refund_Requests,Refund_Amount
-2026-08-01,August 2026,230,86909.00,79653.00,7256.00,6149.15,99,51224.00
-,August 2026 TOTAL,7345,1672897.00,1489068.00,183829.00,155787.29,3506,749423.00
-```
+| Date | Month | Requests | Collection | Govt_Tax | Service_Charge | Revenue | Refund_Requests | Refund_Amount |
+|---|---|---|---|---|---|---|---|---|
+| 2026-08-01 | August 2026 | 230 | 86,909.00 | 79,653.00 | 7,256.00 | 6,149.15 | 99 | 51,224.00 |
+| | August 2026 TOTAL | 7,345 | 1,672,897.00 | 1,489,068.00 | 183,829.00 | 155,787.29 | 3,506 | 749,423.00 |
 
-Six files per month: Border_Tax, Challan_Requests, State_Tax, PUC, State_Tax_Check, Challan_Check.
+Six sheets per month: Border_Tax, Challan_Requests, State_Tax, PUC, State_Tax_Check, Challan_Check.
+The tab is named for the month ("August 2026"); header and TOTAL rows are bold, the header frozen.
+
+⚠ **Cells are written typed, with `valueInputOption: RAW`** — the date as a Sheets date serial and
+every figure as a real number, each column carrying its own number format. `USER_ENTERED` looks
+easier but silently mangles this data: the Month column reads "August 2026", which Sheets parses
+into a DATE. A rewrite clears the tab first, so a shorter month cannot leave a stale tail.
 It **runs inside the 04:00 IST job** (`function.js`, non-fatal, next to the finance refresh) with the
 same rolling scope — the current IST month plus the previous one for its first 3 days — so a new
 month's folder appears on the 1st and the FY folder each 1 April with no human involved.

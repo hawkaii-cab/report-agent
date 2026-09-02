@@ -8,14 +8,19 @@
 //   SUVIDHA_DRIVE_DRY=true npm run suvidha:drive       print the plan, write nothing
 //   SUVIDHA_DRIVE_FOLDER_ID=<id>              retarget the parent folder
 //
-// Layout, mirroring Finance exactly:
-//   Suvidha / FY 2026 - 2027 / April / Border_Tax.csv
+// Layout, mirroring the Finance folder's month structure:
+//   Suvidha / FY 2026 - 2027 / April / Border_Tax
 //
-// One CSV per SERVICE, with every metric as a column:
-//   Date,Month,Requests,Collection,Govt_Tax,Service_Charge,Revenue,Refund_Requests,Refund_Amount
-//   2026-06-01,June 2026,412,285340.00,241900.00,43440.00,36813.56,18,4210.00
-//   ,June 2026 TOTAL,11840,8134500.00,6892000.00,1242400.00,1052881.36,540,128300.00
-// Full calendar months, zero-filled, ascending within the month.
+// One NATIVE GOOGLE SHEET per SERVICE (not a CSV), with every metric as a column:
+//   Date        Month       Requests  Collection  Govt_Tax  Service_Charge  Revenue  Refund_Requests  Refund_Amount
+//   2026-06-01  June 2026        412   285340.00  241900.00       43440.00 36813.56               18        4210.00
+//   (blank)     June 2026 TOTAL 11840  8134500.00 6892000.00    1242400.00 1052881.36            540      128300.00
+// Full calendar months, zero-filled, ascending within the month, TOTAL row bold.
+//
+// ⚠ CELLS ARE WRITTEN TYPED, NOT AS TEXT. Dates go in as Sheets date serials and every figure as a
+// real number, written with valueInputOption RAW. USER_ENTERED would look easier but silently
+// mangles this data: the Month column reads "August 2026", which Sheets would helpfully parse into
+// a DATE. RAW + explicit serials is the only way both columns survive intact.
 //
 // ⚠ A NEW MONTH NEEDS NO HUMAN, exactly as in finance-daily: the month folder is created on the
 // 1st, and the FY folder each 1 April (see fyFolderFor). Runs inside the 04:00 IST job.
@@ -29,7 +34,7 @@
 // businessDataset.SuvidhaStateTaxCheck (7,194 rows) and SuvidhaChallanCheck (7,123 rows) have
 // `completedAt` NULL on EVERY row, and v_suvidha_per_service_daily filters on
 // `completedAt IS NOT NULL`, so neither service has ever produced a single day of data. A zero in
-// State_Tax_Check.csv or Challan_Check.csv therefore means "this service records no completions",
+// the State_Tax_Check or Challan_Check sheet therefore means "this service records no completions",
 // NOT "nothing happened". Their revenue is still visible in the Suvidha report's Direct Challan
 // Check bucket, which reads businessDataset.Payments instead.
 //
@@ -44,7 +49,7 @@
 // from refunds; the run prints per-service coverage so this is never silent.
 require("dotenv").config({ path: require("path").join(__dirname, "..", ".env"), quiet: true });
 const { query } = require("../reports/lib");
-const { clients } = require("./sheet-export");
+const { clients, dateSerial } = require("./sheet-export");
 
 const DRY = process.env.SUVIDHA_DRIVE_DRY === "true";
 const SUVIDHA_FOLDER = process.env.SUVIDHA_DRIVE_FOLDER_ID || "1QOtTHUwlRPAh0E2IVVWATlHSEMc9tURL";
@@ -58,25 +63,32 @@ const FY_FOLDERS = {};
 
 // The six services, in file order. `refundTag` maps to v_suvidha_refund_daily's own service tag
 // (it calls challan_requests "challan"); null means the service has no refund rail.
+// `file` is the spreadsheet name — Google Sheets carry no extension. `legacyCsv` is the name this
+// export used while it wrote CSVs; a leftover file under that name is trashed on the next run so a
+// month folder never shows the same service twice in two formats.
 const SERVICES = [
-  { tag: "border_tax",       file: "Border_Tax.csv",       label: "Border Tax",       refundTag: "border_tax" },
-  { tag: "challan_requests", file: "Challan_Requests.csv", label: "Challan Requests", refundTag: "challan" },
-  { tag: "state_tax",        file: "State_Tax.csv",        label: "State Tax",        refundTag: "state_tax" },
-  { tag: "puc",              file: "PUC.csv",              label: "PUC",              refundTag: "puc" },
-  { tag: "state_tax_check",  file: "State_Tax_Check.csv",  label: "State Tax Check",  refundTag: null },
-  { tag: "challan_check",    file: "Challan_Check.csv",    label: "Challan Check",    refundTag: null },
+  { tag: "border_tax",       file: "Border_Tax",       legacyCsv: "Border_Tax.csv",       label: "Border Tax",       refundTag: "border_tax" },
+  { tag: "challan_requests", file: "Challan_Requests", legacyCsv: "Challan_Requests.csv", label: "Challan Requests", refundTag: "challan" },
+  { tag: "state_tax",        file: "State_Tax",        legacyCsv: "State_Tax.csv",        label: "State Tax",        refundTag: "state_tax" },
+  { tag: "puc",              file: "PUC",              legacyCsv: "PUC.csv",              label: "PUC",              refundTag: "puc" },
+  { tag: "state_tax_check",  file: "State_Tax_Check",  legacyCsv: "State_Tax_Check.csv",  label: "State Tax Check",  refundTag: null },
+  { tag: "challan_check",    file: "Challan_Check",    legacyCsv: "Challan_Check.csv",    label: "Challan Check",    refundTag: null },
 ];
 
-// Column order inside each service CSV. `int` columns are whole counts, the rest money to 2dp.
+// Column order inside each service sheet. `int` columns are whole counts, the rest money to 2dp;
+// `fmt` is the Sheets number format applied to the whole column after the write.
+const INT_FMT = { type: "NUMBER", pattern: "#,##0" };
+const MONEY_FMT = { type: "NUMBER", pattern: "#,##0.00" };
 const COLUMNS = [
-  { key: "requests",        header: "Requests",        int: true },
-  { key: "collection",      header: "Collection" },
-  { key: "govt_tax",        header: "Govt_Tax" },
-  { key: "service_charge",  header: "Service_Charge" },
-  { key: "revenue",         header: "Revenue" },
-  { key: "refund_requests", header: "Refund_Requests", int: true },
-  { key: "refund_amount",   header: "Refund_Amount" },
+  { key: "requests",        header: "Requests",        int: true, fmt: INT_FMT },
+  { key: "collection",      header: "Collection",      fmt: MONEY_FMT },
+  { key: "govt_tax",        header: "Govt_Tax",        fmt: MONEY_FMT },
+  { key: "service_charge",  header: "Service_Charge",  fmt: MONEY_FMT },
+  { key: "revenue",         header: "Revenue",         fmt: MONEY_FMT },
+  { key: "refund_requests", header: "Refund_Requests", int: true, fmt: INT_FMT },
+  { key: "refund_amount",   header: "Refund_Amount",   fmt: MONEY_FMT },
 ];
+const DATE_FMT = { type: "DATE", pattern: "yyyy-mm-dd" };
 
 // One row per IST day per service for the whole month, zero-filled from a day x service grid so a
 // service with no activity still gets a full set of dated rows.
@@ -149,24 +161,27 @@ const prevMonth = (month) => {
   return d.toISOString().slice(0, 7);
 };
 
-// One service's CSV for a single month: daily rows then the closing TOTAL row.
-// Every column is a FLOW (a per-day count or amount), so the closing row is always a sum —
-// unlike the Finance export, which carries stock metrics needing a MONTH-END row instead.
-function csvFor(rows, month) {
+// One service's grid for a single month: a header row, one row per day, then the closing TOTAL row.
+// Every column is a FLOW (a per-day count or amount), so the closing row is always a sum — unlike
+// the Finance export, which carries stock metrics needing a MONTH-END row instead.
+//
+// Cells are typed for Sheets: the date as a serial number, the month as text, figures as numbers.
+// The TOTAL row's Date cell is left empty, matching the Finance convention.
+function gridFor(rows, month) {
   const label = monthLabel(month);
-  const out = [["Date", "Month", ...COLUMNS.map((c) => c.header)].join(",")];
+  const values = [["Date", "Month", ...COLUMNS.map((c) => c.header)]];
   const totals = Object.fromEntries(COLUMNS.map((c) => [c.key, 0]));
   for (const r of rows) {
     const cells = COLUMNS.map((c) => {
       const v = num(r[c.key]);
       totals[c.key] += v;
-      return c.int ? String(Math.round(v)) : v.toFixed(2);
+      return c.int ? Math.round(v) : Number(v.toFixed(2));
     });
-    out.push([r.istDate, label, ...cells].join(","));
+    values.push([dateSerial(r.istDate), label, ...cells]);
   }
-  out.push(["", `${label} TOTAL`,
-    ...COLUMNS.map((c) => (c.int ? String(Math.round(totals[c.key])) : totals[c.key].toFixed(2)))].join(","));
-  return { text: out.join("\n") + "\n", totals };
+  values.push(["", `${label} TOTAL`,
+    ...COLUMNS.map((c) => (c.int ? Math.round(totals[c.key]) : Number(totals[c.key].toFixed(2))))]);
+  return { values, totals };
 }
 
 async function findFolder(drive, parentId, name) {
@@ -216,28 +231,102 @@ async function fyFolderFor(drive, month) {
   return c.data.id;
 }
 
-// Create the file or overwrite it in place. Overwriting keeps the file id, so a link someone
-// saved to Border_Tax.csv keeps working across every refresh.
-async function upsertCsv(drive, folderId, name, text) {
+// Trash a leftover file from the CSV era so a month folder never carries the same service twice.
+async function trashLegacyCsv(drive, folderId, name) {
   const r = await drive.files.list({
     q: `'${folderId}' in parents and name = '${name}' and trashed = false`,
     fields: "files(id)", pageSize: 5, supportsAllDrives: true, includeItemsFromAllDrives: true,
   });
-  const id = (r.data.files || [])[0]?.id;
-  const media = { mimeType: "text/csv", body: text };
-  if (id) {
-    await drive.files.update({ fileId: id, media, supportsAllDrives: true });
-    return "updated";
+  for (const f of r.data.files || []) {
+    await drive.files.update({ fileId: f.id, requestBody: { trashed: true }, supportsAllDrives: true });
+    console.log(`    trashed legacy ${name}`);
   }
-  await drive.files.create({
-    requestBody: { name, parents: [folderId], mimeType: "text/csv" },
-    media, fields: "id", supportsAllDrives: true,
+}
+
+// Create the spreadsheet or rewrite it in place. Rewriting keeps the file id, so a link someone
+// saved to Border_Tax keeps working across every refresh.
+//
+// The tab is named for the month, so an open file says which month it belongs to without reading
+// a cell. The grid is sized BEFORE the write — a new sheet defaults to 1000x26 and any write past
+// that is rejected — and cleared first, so a shorter month can never leave a stale tail behind.
+async function upsertSheet(drive, sheets, folderId, title, tabName, values) {
+  const found = await drive.files.list({
+    q: `'${folderId}' in parents and name = '${title.replace(/'/g, "\\'")}' ` +
+       `and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+    fields: "files(id)", pageSize: 5, supportsAllDrives: true, includeItemsFromAllDrives: true,
   });
-  return "created";
+  let id = (found.data.files || [])[0]?.id;
+  const created = !id;
+  if (!id) {
+    const c = await drive.files.create({
+      requestBody: { name: title, mimeType: "application/vnd.google-apps.spreadsheet", parents: [folderId] },
+      fields: "id", supportsAllDrives: true,
+    });
+    id = c.data.id;
+  }
+
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId: id, fields: "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))",
+  });
+  const first = meta.data.sheets[0].properties;
+  const sheetId = first.sheetId;
+  const nRows = values.length, nCols = values[0].length;
+
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId: id,
+    requestBody: {
+      requests: [{
+        updateSheetProperties: {
+          properties: {
+            sheetId, title: tabName,
+            gridProperties: {
+              rowCount: Math.max(nRows, first.gridProperties.rowCount),
+              columnCount: Math.max(nCols, first.gridProperties.columnCount),
+              frozenRowCount: 1,
+            },
+          },
+          fields: "title,gridProperties(rowCount,columnCount,frozenRowCount)",
+        },
+      }],
+    },
+  });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: id, range: `'${tabName}'` });
+  // RAW, never USER_ENTERED — see the header note on the Month column.
+  await sheets.spreadsheets.values.update({
+    spreadsheetId: id, range: `'${tabName}'!A1`,
+    valueInputOption: "RAW", requestBody: { values },
+  });
+
+  const fmtReqs = [
+    { repeatCell: {
+        range: { sheetId, startRowIndex: 0, endRowIndex: 1 },
+        cell: { userEnteredFormat: { textFormat: { bold: true } } },
+        fields: "userEnteredFormat.textFormat.bold" } },
+    // the closing TOTAL row
+    { repeatCell: {
+        range: { sheetId, startRowIndex: nRows - 1, endRowIndex: nRows },
+        cell: { userEnteredFormat: { textFormat: { bold: true } } },
+        fields: "userEnteredFormat.textFormat.bold" } },
+    { repeatCell: {
+        range: { sheetId, startRowIndex: 1, endRowIndex: nRows, startColumnIndex: 0, endColumnIndex: 1 },
+        cell: { userEnteredFormat: { numberFormat: DATE_FMT } },
+        fields: "userEnteredFormat.numberFormat" } },
+  ];
+  COLUMNS.forEach((c, i) => {
+    fmtReqs.push({ repeatCell: {
+      range: { sheetId, startRowIndex: 1, endRowIndex: nRows, startColumnIndex: i + 2, endColumnIndex: i + 3 },
+      cell: { userEnteredFormat: { numberFormat: c.fmt } },
+      fields: "userEnteredFormat.numberFormat" } });
+  });
+  fmtReqs.push({ autoResizeDimensions: {
+    dimensions: { sheetId, dimension: "COLUMNS", startIndex: 0, endIndex: nCols } } });
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: fmtReqs } });
+
+  return created ? "created" : "updated";
 }
 
 // Refresh one month: 6 CSVs into Suvidha/FY <y> - <y+1>/<Month>/.
-async function refreshMonth(month, drive) {
+async function refreshMonth(month, drive, sheets) {
   const { from, to } = monthSpan(month);
   const yesterday = istYesterday();
   // Never write today or later — those days are still accumulating.
@@ -271,12 +360,14 @@ async function refreshMonth(month, drive) {
   let created = 0, updated = 0;
   const summary = [];
   for (const s of SERVICES) {
-    const { text, totals } = csvFor(byService.get(s.tag), month);
+    const { values, totals } = gridFor(byService.get(s.tag), month);
     summary.push({ service: s.label, requests: Math.round(totals.requests),
       collection: totals.collection, revenue: totals.revenue,
       refunds: Math.round(totals.refund_requests), refunded: totals.refund_amount });
     if (DRY) continue;
-    ((await upsertCsv(drive, monthFolder, s.file, text)) === "created" ? created++ : updated++);
+    ((await upsertSheet(drive, sheets, monthFolder, s.file, monthLabel(month), values)) === "created"
+      ? created++ : updated++);
+    await trashLegacyCsv(drive, monthFolder, s.legacyCsv);
   }
 
   console.log(`\n  ${monthLabel(month)}  (${from} .. ${cutoff >= from ? cutoff : "no complete day yet"})`);
@@ -303,9 +394,9 @@ function monthsInScope(today = istToday()) {
 async function refreshSuvidhaDrive(monthArg) {
   const months = monthArg ? [monthArg] : monthsInScope();
   console.log(`suvidha drive export — ${months.join(", ")}${DRY ? "  [DRY]" : ""}`);
-  const { drive } = DRY ? { drive: null } : clients();
+  const { drive, sheets } = DRY ? {} : clients();
   const out = [];
-  for (const m of months) out.push(await refreshMonth(m, drive));
+  for (const m of months) out.push(await refreshMonth(m, drive, sheets));
   console.log(`\ndone — ${out.length} month(s).`);
   return out;
 }
@@ -319,9 +410,9 @@ async function backfillFY(fy) {
     if (m <= today.slice(0, 7)) months.push(m);
   }
   console.log(`suvidha drive backfill — FY ${fy}-${Number(fy) + 1}, ${months.length} month(s)${DRY ? "  [DRY]" : ""}`);
-  const { drive } = DRY ? { drive: null } : clients();
+  const { drive, sheets } = DRY ? {} : clients();
   const out = [];
-  for (const m of months) out.push(await refreshMonth(m, drive));
+  for (const m of months) out.push(await refreshMonth(m, drive, sheets));
 
   const empty = out.filter((r) => r.summary.every((s) => !s.requests && !s.refunds)).map((r) => r.month);
   console.log(`\ndone — ${out.length} month(s).`);
@@ -339,4 +430,4 @@ if (require.main === module) {
   run.catch((e) => { console.error("FATAL:", e.stack || e.message || e); process.exit(1); });
 }
 
-module.exports = { refreshSuvidhaDrive, backfillFY, SQL, SERVICES, COLUMNS, csvFor, monthsInScope };
+module.exports = { refreshSuvidhaDrive, backfillFY, SQL, SERVICES, COLUMNS, gridFor, monthsInScope };

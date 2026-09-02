@@ -482,9 +482,9 @@ at 2026-07-17, the latter has `completedAt` NULL on all 7,123 rows.
 
 ## 11. Drive per-service export (`service/suvidha-drive-export.js`)
 
-Writes the per-service Suvidha numbers into Drive as CSVs, one folder per month:
-`Suvidha / FY <y> - <y+1> / <Month> / <Service>.csv`. Six files per month, one per service, every
-metric a column. Refreshed inside the 04:00 IST job with the same rolling scope as the finance
+Writes the per-service Suvidha numbers into Drive as **native Google Sheets**, one folder per month:
+`Suvidha / FY <y> - <y+1> / <Month> / <Service>`. Six sheets per month, one per service, every
+metric a column, the tab named for the month. Refreshed inside the 04:00 IST job with the same rolling scope as the finance
 export (current IST month + the previous one for its first 3 days).
 
 | Column | Source | Definition |
