@@ -254,6 +254,19 @@ const REQUEST_COUNT_ITEMS = [
   { key: "suvidha_state_tax_payment_requests", label: "State Tax Payment" },
 ];
 
+// Refund metrics (suvidha_refunds) — refund events and gross rupees returned, per service.
+// Same list drives the Prev Day, MTD and YTD pages, so a card reads identically on all three.
+// "Refund requests" counts refund EVENTS: one wallet refund credit, one refunded gateway payment,
+// or — for challan — one refunded sub-challan (a parent request can refund several independently).
+const REFUND_ITEMS = [
+  { key: "suvidha_refund_requests", label: "Total Refund Requests" },
+  { key: "suvidha_border_tax_refund_requests", label: "Border Tax Refund Requests" },
+  { key: "suvidha_challan_refund_requests", label: "Challan Refund Requests" },
+  { key: "suvidha_state_tax_refund_requests", label: "State Tax Refund Requests" },
+  { key: "suvidha_puc_refund_requests", label: "PUC Refund Requests" },
+  { key: "suvidha_refund_amount", label: "Total Refund Amount" },
+];
+
 // Prev Day subsections — items carry their own reportName (metrics span several modules).
 const SUVIDHA_KPIS = [
   {
@@ -286,6 +299,10 @@ const SUVIDHA_KPIS = [
   {
     title: "Suvidha Request Count",
     items: REQUEST_COUNT_ITEMS.map((it) => ({ reportName: "suvidha", ...it })),
+  },
+  {
+    title: "Refunds",
+    items: REFUND_ITEMS.map((it) => ({ reportName: "suvidha_refunds", ...it })),
   },
   {
     title: "Unique Drivers", items: [
@@ -328,6 +345,7 @@ const PROGRESS_SECTIONS = [
     ],
   },
   { title: "Suvidha Request Count", items: REQUEST_COUNT_ITEMS },
+  { title: "Refunds", items: REFUND_ITEMS },
   {
     title: "Unique Drivers", items: [
       { key: "unique_suvidha_drivers", label: "Unique Suvidha Drivers" },
@@ -362,7 +380,7 @@ const CHART_SECTIONS = [
 
 async function fetchSuvidhaData(reportDate) {
   // All daily metrics for Suvidha-related reports
-  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "border_tax_requests", "challan_analytics", "consumption", "value_drivers", "month_progress", "year_progress"];
+  const relevantReports = ["suvidha", "suvidha_per_service", "suvidha_agents", "suvidha_refunds", "border_tax_requests", "challan_analytics", "consumption", "value_drivers", "month_progress", "year_progress"];
   const reportFilter = relevantReports.map((r) => `'${r}'`).join(",");
 
   const metrics = await query(
@@ -908,6 +926,179 @@ function buildDoc(data, reportDate) {
         { svg: miniTrendChart(consumptionDaily, { width: 515, height: 150, color: "#4f46e5", labelColor: INK, gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18 }), width: 515 },
       ],
       margin: [12, 2, 0, 0],
+      unbreakable: true,
+    });
+  }
+
+  // --- Refund Analytics ---
+  // Refund events and the gross rupees returned to drivers, across the four payable Suvidha
+  // services. Reads reporting.* only; the three-rail definition (wallet credit / payment gateway /
+  // sub-challan ledger) and the reason challan must NOT come from paymentsV2 live in
+  // reports/sql/v_suvidha_refund_daily.sql. Border Tax carries the large majority of refunds.
+  const REFUND_ACCENT = "#b91c1c";
+  const refundMetrics = metrics.filter((m) => m.reportName === "suvidha_refunds");
+
+  if (refundMetrics.length) {
+    const rfMetric = (key) => refundMetrics.find((x) => x.metricKey === key);
+    const rfVal = (key) => Number(rfMetric(key) ? rfMetric(key).value : 0) || 0;
+    const rfSeries = (key) => series
+      .filter((x) => x.reportName === "suvidha_refunds" && x.seriesKey === key && (x.kind == null || x.kind === "actual"))
+      .map((x) => ({ pointDate: x.pointDate, value: Number(x.value) || 0 }))
+      .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+
+    const totalRefunds = rfVal("suvidha_refund_requests");
+    const totalAmount = rfVal("suvidha_refund_amount");
+
+    content.push({
+      table: {
+        widths: ["*"], body: [[{
+          id: "pb-sec-refund-analytics",
+          text: "REFUND ANALYTICS", color: "#FFFFFF", bold: true, fontSize: 13,
+          fillColor: REFUND_ACCENT, margin: [10, 6, 10, 6], characterSpacing: 0.5,
+        }]],
+      },
+      layout: "noBorders",
+      id: "pb-band-refund-analytics",
+      margin: [0, 0, 0, 8],
+    });
+
+    // Headline pair — refund events, and the money that actually went back out.
+    const rfHeadline = (label, key, unit) => {
+      const m = rfMetric(key);
+      const d = deltaText(m ? m.pctDelta : null);
+      return {
+        stack: [
+          { text: label, fontSize: 10, bold: true, color: INK },
+          { text: unit === "inr" ? fmtValue(rfVal(key), "inr") : num(rfVal(key)), fontSize: 22, bold: true, color: INK, margin: [0, 2, 0, 1] },
+          { text: d.text + " vs prev day", fontSize: 9, color: d.color },
+        ],
+      };
+    };
+    content.push({
+      columns: [
+        rfHeadline("Total Refund Requests", "suvidha_refund_requests", "count"),
+        rfHeadline("Total Refund Amount", "suvidha_refund_amount", "inr"),
+      ],
+      columnGap: 24,
+      margin: [12, 0, 0, 10],
+    });
+
+    // Bifurcation table — one row per service, ranked by amount refunded.
+    content.push(
+      blockHeader("Refund Bifurcation", "Refund requests and gross amount returned, by service", REFUND_ACCENT)
+    );
+
+    const rfHdr = (t, al) => ({ text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3, alignment: al, border: [false, false, false, true] });
+    const rfBody = [[
+      rfHdr("SERVICE"), rfHdr("REFUND REQUESTS", "right"), rfHdr("AMOUNT REFUNDED", "right"),
+      rfHdr("SHARE OF AMOUNT", "right"), rfHdr("AVG PER REFUND", "right"),
+    ]];
+
+    const rfRows = [
+      { label: "Border Tax", key: "border_tax" },
+      { label: "Challan", key: "challan" },
+      { label: "State Tax", key: "state_tax" },
+      { label: "PUC", key: "puc" },
+    ].map((r) => ({
+      label: r.label,
+      n: rfVal("suvidha_" + r.key + "_refund_requests"),
+      amt: rfVal("suvidha_" + r.key + "_refund_amount"),
+    })).sort((a, b) => b.amt - a.amt);
+
+    const txt = (t, al, bold) => ({ text: t, fontSize: 9, bold: !!bold, color: INK, alignment: al, margin: [0, 3, 0, 3] });
+    for (const r of rfRows) {
+      rfBody.push([
+        txt(r.label), txt(num(r.n), "right"), txt(fmtValue(r.amt, "inr"), "right"),
+        txt(totalAmount ? ((100 * r.amt) / totalAmount).toFixed(1) + "%" : "-", "right"),
+        txt(r.n ? fmtValue(r.amt / r.n, "inr") : "-", "right"),
+      ]);
+    }
+    rfBody.push([
+      txt("TOTAL", null, true), txt(num(totalRefunds), "right", true), txt(fmtValue(totalAmount, "inr"), "right", true),
+      txt(totalAmount ? "100.0%" : "-", "right", true),
+      txt(totalRefunds ? fmtValue(totalAmount / totalRefunds, "inr") : "-", "right", true),
+    ]);
+
+    content.push({
+      table: { widths: ["*", "auto", "auto", "auto", "auto"], body: rfBody },
+      layout: {
+        // heavy rule under the header and above the TOTAL row, light rules between services
+        hLineWidth: (i, node) => (i === 1 || i === node.table.body.length - 1 ? 1.2 : i > 1 ? 0.5 : 0),
+        vLineWidth: () => 0,
+        hLineColor: (i, node) => (i === 1 || i === node.table.body.length - 1 ? REFUND_ACCENT : "#e5e7eb"),
+        paddingLeft: (i) => (i === 0 ? 0 : 8),
+        paddingRight: () => 0,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+      },
+      margin: [12, 8, 0, 12],
+    });
+
+    content.push({
+      text: [
+        { text: "How a refund is counted.  ", bold: true, color: INK },
+        "One refund request = one refund event: a wallet refund credit, a refunded payment-gateway " +
+        "transaction, or - for Challan - one refunded sub-challan, since a single challan request pays " +
+        "for many challans and each can be refunded on its own. Amount refunded is the ",
+        { text: "gross", bold: true, color: INK },
+        " sum returned to the driver (government fees and service charge together), not cabswale's " +
+        "revenue portion alone.",
+      ],
+      fontSize: 7.5, color: MUTED, lineHeight: 1.25, margin: [12, 0, 0, 12],
+    });
+
+    // Daily trends - refund count and refunded rupees over the last 7 days, side by side.
+    const refundCountDaily = rfSeries("suvidha_refund_requests");
+    const refundAmountDaily = rfSeries("suvidha_refund_amount");
+    if (refundCountDaily.length || refundAmountDaily.length) {
+      content.push({
+        stack: [
+          blockHeader("Refund Trend", "Refund requests and amount refunded - last 7 days", REFUND_ACCENT),
+          {
+            columns: [
+              { width: 247, stack: [
+                lab("REFUND REQUESTS · last 7 days"),
+                { svg: miniTrendChart(refundCountDaily, { width: 247, height: 140, color: REFUND_ACCENT, labelColor: INK, gridRight: 30, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 },
+              ] },
+              { width: 247, stack: [
+                lab("AMOUNT REFUNDED · last 7 days"),
+                { svg: miniTrendChart(refundAmountDaily, { width: 247, height: 140, color: CORAL, labelColor: INK, gridRight: 30, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 },
+              ] },
+            ],
+            columnGap: 12, margin: [0, 4, 0, 0],
+          },
+        ],
+        margin: [12, 2, 0, 10],
+        unbreakable: true,
+      });
+    }
+
+    // Per-service refund-request trends. Border Tax dominates the total by an order of magnitude,
+    // so the four are charted separately rather than stacked - matching the repeat-driver grid.
+    const svcCharts = [
+      { key: "suvidha_border_tax_refund_requests", label: "BORDER TAX · REFUND REQUESTS", color: REFUND_ACCENT },
+      { key: "suvidha_challan_refund_requests", label: "CHALLAN · REFUND REQUESTS", color: INDIGO },
+      { key: "suvidha_state_tax_refund_requests", label: "STATE TAX · REFUND REQUESTS", color: "#0d9488" },
+      { key: "suvidha_puc_refund_requests", label: "PUC · REFUND REQUESTS", color: PLUM },
+    ];
+    const svcRows = [];
+    for (let i = 0; i < svcCharts.length; i += 2) {
+      svcRows.push({
+        columns: svcCharts.slice(i, i + 2).map((sc) => ({
+          width: "*", stack: [
+            lab(sc.label),
+            { svg: miniTrendChart(rfSeries(sc.key), { width: 247, height: 140, color: sc.color, labelColor: INK, gridRight: 30, gridLeft: 2, gridTop: 14, gridBottom: 16 }), width: 247 },
+          ],
+        })),
+        columnGap: 12, margin: [0, 4, 0, 0],
+      });
+    }
+    content.push({
+      stack: [
+        blockHeader("Refunds by Service", "Refund requests per service - last 7 days", REFUND_ACCENT),
+        ...svcRows,
+      ],
+      margin: [12, 6, 0, 10],
       unbreakable: true,
     });
   }

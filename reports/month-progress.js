@@ -7,6 +7,7 @@
 // Stored under reportName 'month_progress'; render lays it out on the closing page.
 const { query } = require('./lib');
 const { DIRECT_SELECT, collectionSplit } = require('./suvidha');
+const { REFUND_SELECT } = require('./suvidha-refunds');
 const { DEPOSIT_AMOUNT, ACTIVE_DEPOSITORS_ASOF } = require('./lead-model');
 
 const REPORT_NAME = 'month_progress';
@@ -36,6 +37,8 @@ const LABELS = {
   suvidha_challan_check_wallet: 'Challan Check Wallet',
   guaranteed_hold_amount: 'Hold Amount (Guaranteed Trips)',
   lead_wallet_consumption: 'Lead Panel Wallet Spend',
+  membership_wallet_consumption: 'Wallet Membership Consumption',
+  membership_wallet_purchases: 'Membership Purchases (Wallet)',
   suvidha_tax: 'Suvidha Govt Amount Paid',
   suvidha_govt_amount_collection: 'Suvidha Govt Amount Collection',
   suvidha_revenue_collection: 'Suvidha Revenue Collection',
@@ -53,6 +56,16 @@ const LABELS = {
   suvidha_challan_payment_requests: 'Challan Payment Requests',
   suvidha_state_tax_payment_requests: 'State Tax Payment Requests',
   unique_suvidha_drivers: 'Unique Suvidha Drivers',
+  suvidha_refund_requests: 'Total Refund Requests',
+  suvidha_refund_amount: 'Total Refund Amount',
+  suvidha_border_tax_refund_requests: 'Border Tax Refund Requests',
+  suvidha_border_tax_refund_amount: 'Border Tax Refund Amount',
+  suvidha_challan_refund_requests: 'Challan Refund Requests',
+  suvidha_challan_refund_amount: 'Challan Refund Amount',
+  suvidha_state_tax_refund_requests: 'State Tax Refund Requests',
+  suvidha_state_tax_refund_amount: 'State Tax Refund Amount',
+  suvidha_puc_refund_requests: 'PUC Refund Requests',
+  suvidha_puc_refund_amount: 'PUC Refund Amount',
   leads_sold_total: 'Leads Sold (paid)',
   lead_revenue: 'Lead Sales Revenue',
   lead_deposit_collected: 'Deposit Collected',
@@ -65,7 +78,10 @@ const COUNT_KEYS = new Set([
   'suvidha_total_requests', 'suvidha_taxes_requests', 'suvidha_challan_check_requests',
   'suvidha_state_tax_check_requests', 'suvidha_challan_payment_requests',
   'suvidha_state_tax_payment_requests', 'unique_suvidha_drivers', 'lead_active_depositors',
-  'leads_sold_total',
+  'suvidha_refund_requests', 'suvidha_border_tax_refund_requests',
+  'suvidha_challan_refund_requests', 'suvidha_state_tax_refund_requests',
+  'suvidha_puc_refund_requests',
+  'leads_sold_total', 'membership_wallet_purchases',
 ]);
 
 async function build(reportDate) {
@@ -144,7 +160,12 @@ async function build(reportDate) {
     "    WHEN status IN ('driverAssigned', 'driverAssigningManually', 'tripLocked', 'started') THEN advanceAmount " +
     "    ELSE 0 " +
     "  END) FROM `bwi-cabswalle.businessDataset.guaranteedTrips` " +
-    "  WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)) AS guaranteed_hold_amount",
+    "  WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN DATE(@start) AND DATE(@d)) AS guaranteed_hold_amount, " +
+    // Membership bought from the wallet — a NAMED SUB-PART of `others_consumption`, already
+    // inside wallet_consumption above. Reads production.driverWalletTransactions via
+    // v_membership_wallet_daily because Wallet carries nothing that names a membership debit.
+    "(SELECT IFNULL(SUM(amount), 0) FROM `bwi-cabswalle.reporting.v_membership_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)) AS membership_wallet_consumption, " +
+    "(SELECT IFNULL(SUM(purchases), 0) FROM `bwi-cabswalle.reporting.v_membership_wallet_daily` WHERE istDate BETWEEN DATE(@start) AND DATE(@d)) AS membership_wallet_purchases",
     p);
 
   // Suvidha Total Collection = direct collection + wallet suvidha consumption
@@ -232,6 +253,14 @@ async function build(reportDate) {
     lead_deposit_float: Number(dep.active_depositors || 0) * DEPOSIT_AMOUNT,
   };
 
+  // Suvidha refunds (MTD) — refund events and gross rupees returned, per service.
+  // Same three-rail union as the daily module; see v_suvidha_refund_daily.sql.
+  const [ref] = await query(
+    'SELECT ' + REFUND_SELECT + ' ' +
+    'FROM `bwi-cabswalle.reporting.v_suvidha_refund_daily` ' +
+    'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
+    p);
+
   // Collection split (MTD) — Total Collection broken into govt-tax and service-charge portions.
   const split = await collectionSplit(monthStart, reportDate);
   const splitV = {
@@ -239,10 +268,23 @@ async function build(reportDate) {
     suvidha_revenue_collection: split.revenue,
   };
 
-  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...splitV, ...leadV };
+  const v = { ...col, ...rev, ...ven, ...suv, ...pe, ...wal, ...stc, ...req, ...ud, ...payV, ...wsvc, ...ref, ...splitV, ...leadV };
+  // Subscription Revenue = gateway payments + membership bought with WALLET balance, the
+  // second term ÷ 1.18 like the first (division is linear, so adding the already-netted
+  // halves is identical to netting the combined gross). `wal.membership_wallet_consumption`
+  // is the same window's gross, already queried above for the Wallet KPI cards — reused here
+  // so the two cards can never be computed from different numbers.
+  //
+  // ⚠ Mirrors reports/revenue.js and v_profit_daily, which carry the same extra term. It is
+  // deliberately NOT folded into v_subscription_daily, so the Subscription section, Driver LTV
+  // and Daily ARPU stay gateway-only. See BUSINESS_REPORT_LOGIC §3.
+  v.rev_subscription_revenue = Number(rev.rev_subscription_revenue || 0)
+    + Number(wal.membership_wallet_consumption || 0) / 1.18;
+
   // Total = the five streams, summed here rather than in SQL so the vendor term comes from
   // its own query and cannot be lost to a missing subscription row (see `ven` above).
-  v.total_revenue = Number(rev.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)
+  // Reads v.rev_subscription_revenue, NOT rev.*, so the membership term above is included.
+  v.total_revenue = Number(v.rev_subscription_revenue || 0) + Number(rev.rev_booking_revenue || 0)
     + Number(rev.rev_suvidha_net || 0) + Number(rev.rev_guaranteed_trips_revenue || 0)
     + Number(ven.rev_vendor_revenue || 0);
 

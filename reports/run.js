@@ -23,6 +23,7 @@ const REPORTS = [
   require('./booking'),
   require('./suvidha'),
   require('./suvidha-per-service'),
+  require('./suvidha-refunds'),
   require('./suvidha-agents'),
   require('./border-tax-requests'),
   require('./users'),
@@ -111,6 +112,14 @@ function projectionNote(label, points) {
   const hi = Math.round(Math.max(...vals)).toLocaleString('en-IN');
   return `${points.length}-day projection for ${label}: ${lo}–${hi}`;
 }
+
+// AI.FORECAST bands are fitted to DAILY series. month_progress / year_progress reuse the SAME
+// metricKeys for CUMULATIVE window totals (MTD / FY-to-date), so a band lookup keyed on metricKey
+// alone compares an FY-to-date total against a one-day band and marks every one of them
+// "outside range". Those reports are excluded from grounding entirely — a cumulative total has no
+// meaningful daily band. Their metrics carry no expectedLow/High and no inRange, which is correct:
+// they show no % change either (see SUVIDHA_LOGIC.md §9).
+const CUMULATIVE_REPORTS = new Set(['month_progress', 'year_progress']);
 
 async function runRollup(reportDate) {
   console.log(`report-agent rollup — reportDate ${reportDate} (IST)${AI_ON ? '' : '  [AI off]'}\n`);
@@ -240,7 +249,7 @@ async function runRollup(reportDate) {
       // whose metricKey matches a forecast series (6 of 7; active_users windows skip).
       for (const m of metrics) {
         const forecastKey = m.metricKey === 'premium_users' ? 'premium_users_daily' : m.metricKey;
-        const g = fc.grounding[forecastKey];
+        const g = CUMULATIVE_REPORTS.has(mod.REPORT_NAME) ? null : fc.grounding[forecastKey];
         if (g) {
           m.expectedLow = g.low;
           m.expectedHigh = g.high;

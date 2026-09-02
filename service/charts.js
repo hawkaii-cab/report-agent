@@ -264,22 +264,56 @@ function areaBasicChart(actual, forecast, opts = {}) {
 function miniTrendChart(points, opts = {}) {
   const { width = 250, height = 120, color = '#2563eb', partialColor = '#FF653F',
     xLabelFormatter = (d) => d.slice(8), partial = null, denseX = false, labelColor = null,
-    gridRight = 46, gridLeft = 6, gridTop = 12, gridBottom = 18 } = opts;
+    gridRight = 46, gridLeft = 6, gridTop = 12, gridBottom = 18,
+    // yScale: fit the y-axis to the DATA RANGE instead of anchoring it at 0.
+    // Off by default — for a FLOW (revenue, spend, counts) a 0-based axis is correct, because
+    // the bar's height is the magnitude and zooming in would exaggerate noise.
+    // Turn it on for a STOCK (a balance, a liability), where the level is huge, never near 0,
+    // and the only thing worth reading is the movement: on a 0-based axis a wallet liability
+    // that moved 0.05% week-on-week is a flat line pinned to the top of the chart.
+    yScale = false,
+    // valueFormatter: overrides fmtShort for BOTH the y-axis ticks and the point labels.
+    // Needed whenever yScale zooms into a narrow band: fmtShort keeps one decimal, so a
+    // liability axis spanning Rs.1,10,12,000-Rs.1,10,19,000 renders as seven identical
+    // "1.1Cr" ticks. Pass a finer formatter there. Keep the two in step — axis and labels
+    // reading different precisions is worse than either alone.
+    valueFormatter = null,
+    // estimatedHead: the first N points are RECONSTRUCTED, not measured. They are drawn as
+    // their own dashed, muted segment that joins the solid line at index N, so an estimate can
+    // never be mistaken for a reading. Mirror image of `partial`, which does the same for the
+    // in-progress tail.
+    estimatedHead = 0, estimatedColor = '#94a3b8' } = opts;
+  const fmtVal = valueFormatter || fmtShort;
   const lblColor = labelColor || color; // point-number colour (kept readable, e.g. navy)
   const N = points.length;
   const labels = points.map((p) => xLabelFormatter(p.pointDate));
   const allLabels = partial ? [...labels, partial.label] : labels;
-  const solid = partial
-    ? [...points.map((p) => Number(p.value) || 0), null]
-    : points.map((p) => Number(p.value) || 0);
+  const E = Math.max(0, Math.min(estimatedHead, N));
+  const vals = points.map((p) => Number(p.value) || 0);
+  // The solid line starts at index E — the first MEASURED point. Everything before it is null
+  // so the estimated segment below owns that stretch of the axis.
+  const solidVals = vals.map((v, i) => (i < E ? null : v));
+  const solid = partial ? [...solidVals, null] : solidVals;
   const series = [{
     type: 'line', data: solid, smooth: true, symbol: 'circle', symbolSize: 3,
     lineStyle: { color, width: 2.5 }, itemStyle: { color },
     areaStyle: { color: vGrad([{ offset: 0, color: rgba(color, 0.34) }, { offset: 1, color: rgba(color, 0.02) }]) },
     // Label every complete point (like the daily chart), not just the last.
     label: { show: true, position: 'top', fontSize: 7, fontWeight: 'bold', color: lblColor, distance: 3,
-      formatter: (o) => (o.dataIndex < N ? fmtShort(o.value) : '') },
+      formatter: (o) => (o.dataIndex >= E && o.dataIndex < N ? fmtVal(o.value) : '') },
   }];
+  if (E) {
+    // Estimated head: indices 0..E, the last of which is the first measured point, so the two
+    // segments meet rather than leaving a visual gap.
+    const estData = vals.map((v, i) => (i <= E ? v : null));
+    series.push({
+      type: 'line', data: estData, smooth: true, symbol: 'emptyCircle', symbolSize: 4,
+      lineStyle: { color: estimatedColor, width: 2, type: 'dashed' },
+      itemStyle: { color: estimatedColor },
+      label: { show: true, position: 'top', fontSize: 7, color: estimatedColor, distance: 3,
+        formatter: (o) => (o.dataIndex < E ? fmtVal(o.value) : '') },
+    });
+  }
   if (partial && N) {
     const dashed = [...Array(N - 1).fill(null), Number(points[N - 1].value) || 0, Number(partial.value) || 0];
     // In-progress slope: thin dashed line + small hollow marker, in the partial colour.
@@ -288,7 +322,7 @@ function miniTrendChart(points, opts = {}) {
       lineStyle: { color: partialColor, width: 1.5, type: 'dashed' },
       itemStyle: { color: partialColor },
       label: { show: true, position: 'top', fontSize: 7, color: lblColor,
-        formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtShort(o.value) : '') },
+        formatter: (o) => (o.dataIndex === allLabels.length - 1 ? fmtVal(o.value) : '') },
     });
   }
   return render(width, height, {
@@ -298,8 +332,8 @@ function miniTrendChart(points, opts = {}) {
       // denseX (uniform short labels, e.g. months): show every label evenly. Otherwise
       // (wider date labels, e.g. weeks): let ECharts hide overlapping ones.
       axisLabel: { color: '#888', fontSize: denseX ? 7 : 8, interval: 0, hideOverlap: !denseX } },
-    yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eee' } },
-      axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtShort } },
+    yAxis: { type: 'value', scale: yScale, splitLine: { lineStyle: { color: '#eee' } },
+      axisLabel: { color: '#aaa', fontSize: 8, formatter: fmtVal } },
     series,
   });
 }
