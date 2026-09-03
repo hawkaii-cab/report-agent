@@ -784,18 +784,26 @@ Source: **`businessDataset.DriverDailySnapshot`** — the only sanctioned per-da
 
 View: `reporting.v_trips_daily` ← **`businessDataset.Trips`** (deduped by `tripId`; a trip belongs to the IST day of its **earliest** row) + **`businessDataset.TripsConfirmed`** (deduped by `tripId`, day of first confirmation).
 
+The weekly/monthly wrappers (`v_trips_weekly` / `v_trips_monthly`) carry the same columns; the merged report's THIS WEEK / THIS MONTH columns read them directly in `service/render.js`.
+
 | Number | Condition |
 |---|---|
 | **Trips Created** (`trips_created`) | `COUNT(DISTINCT tripId)` per day |
 | **Connected Trips** (`connected_trips`) | max `Connected_Call_Count` > 0 |
 | **Tried Trips** (`tried_trips`) | connected = 0 AND customer-triggered call count > 0 |
 | **Missed Trips** (`missed_trips`) | connected = 0 AND triggered = 0 |
+| **Google Ads Trips** (`google_ads_trips`) | earliest non-null `attribution_trafficSource` ∈ (`google_ads`, `googleads_ads`) — the second is a typo variant the tracker emits for the same source |
+| **Organic Trips** (`organic_trips`) | `created_trips - google_ads_trips` — a **residual**, so any trip with no attribution recorded counts as organic |
 | **One-Way / Round Trips** (`one_way_trips` / `round_trips`) | earliest non-null `tripType` = 'one-way' / 'round-trip' (NULL type trips counted in Created but neither split) |
 | **Trips Confirmed** (`trips_confirmed`) | distinct confirmed tripIds that day |
 | **Lead Cost** (`lead_cost`) | MTD-averaged Google Ads (§12) ÷ Trips Created (0 if no trips) |
 | **Trip Cost** (`trip_cost`) | MTD-averaged Google Ads ÷ Trips Confirmed (0 if none) |
 
-**Check:** Connected + Tried + Missed = Created.
+**Check:** Connected + Tried + Missed = Created. Google Ads + Organic = Created (organic is defined as the residual).
+
+⚠ **Attribution capture began 2026-09-01.** Every trip created before that day has `attribution` / `attribution_trafficSource` NULL in `businessDataset.Trips` (507,826 rows), so **Google Ads Trips reads 0 and Organic Trips reads 100% of Created for every pre-September day** — that is a tracking gap, not an organic surge. Coverage is also still partial on the days that do have it (2026-09-01: 340 of 942 trips tagged; 2026-09-02: 576 of 806), and because Organic is the residual, those untagged trips inflate Organic rather than showing as unknown. Read the split as a floor on Google Ads share until tagging reaches ~100%.
+
+The `attribution` column itself is a raw JSON string (`{"trafficSource":"google_ads","utm_source":"googleads","utm_medium":"cpc","utm_campaign":…,"gclid":…}`); the view reads the flattened sibling column `attribution_trafficSource`, never the JSON.
 
 ---
 

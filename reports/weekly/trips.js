@@ -8,7 +8,7 @@ async function build(reportWeekEnd) {
   const prior = weeks[weeks.length - 2];
 
   const rows = await query(
-    'SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips ' +
+    'SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
     'FROM `bwi-cabswalle.reporting.v_trips_weekly` ' +
     'WHERE week_start_date BETWEEN DATE(@start) AND DATE(@end) ' +
     'ORDER BY week_start_date',
@@ -31,6 +31,9 @@ async function build(reportWeekEnd) {
   const roundTrip = (ws) => Number(tripsWeek(ws).round_trips || 0);
   const missedTrips = (ws) => Number(tripsWeek(ws).missed_trips || 0);
   const triedTrips = (ws) => Number(tripsWeek(ws).tried_trips || 0);
+  // Attribution split of trips created — organic is the residual (created - Google Ads).
+  const googleAdsTrips = (ws) => Number(tripsWeek(ws).google_ads_trips || 0);
+  const organicTrips = (ws) => Number(tripsWeek(ws).organic_trips || 0);
 
   const googleAds = (ws) => Number(expWeek(ws).google_ads || 0);
   const leadCost = (ws) => tripsCreated(ws) ? googleAds(ws) / tripsCreated(ws) : 0;
@@ -46,6 +49,8 @@ async function build(reportWeekEnd) {
     mk('headline',  'trips_confirmed', 'Trips Confirmed', tripsConfirmed(cur), tripsConfirmed(prior), 'count'),
     mk('headline',  'lead_cost',       'Lead Cost',       leadCost(cur),       leadCost(prior),       'inr'),
     mk('headline',  'trip_cost',       'Trip Cost',       tripCost(cur),       tripCost(prior),       'inr'),
+    mk('breakdown', 'google_ads_trips','Google Ads Trips',googleAdsTrips(cur), googleAdsTrips(prior), 'count'),
+    mk('breakdown', 'organic_trips',   'Organic Trips',   organicTrips(cur),   organicTrips(prior),   'count'),
     mk('breakdown', 'one_way_trips',   'One-Way Trips',   oneWay(cur),         oneWay(prior),         'count'),
     mk('breakdown', 'round_trips',     'Round Trips',     roundTrip(cur),      roundTrip(prior),      'count'),
     mk('breakdown', 'missed_trips',    'Missed Trips',    missedTrips(cur),    missedTrips(prior),    'count'),
