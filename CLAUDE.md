@@ -47,7 +47,7 @@ npm run sheet:refunds                    # Suvidha refunds + completions, last 3
 REFUND_DRY=true npm run sheet:refunds              # write the CSV only, create no Sheet
 REFUND_FROM=2026-08-02 REFUND_TO=2026-08-31 npm run sheet:refunds   # an explicit window
 npm run suvidha:drive                    # Suvidha per-service Google Sheets -> Drive Suvidha/FY <y> - <y+1>/<Month>/
-                                         # refreshes the current month (+ previous on days 1-3); runs in the 04:00 job
+                                         # current + previous IST month; runs in the MONDAY weekly job, not the 04:00 one
 npm run suvidha:drive -- 2026-07         # one specific month
 npm run suvidha:drive:fy -- 2026         # every month of FY 2026-27
 SUVIDHA_DRIVE_DRY=true npm run suvidha:drive       # print the plan, write nothing
@@ -115,11 +115,11 @@ These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unl
 
 ## Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`sheet:weekly` refreshes all five bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
+`sheet:weekly` refreshes all six bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, the Suvidha per-service month sheets, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
 
 **Its own scheduler job, deliberately not folded into the 04:00 daily run.** It takes ~10 minutes, shares nothing with the report (no rollup, no PDF, no WhatsApp; it reads source tables, not `reporting.*`), so neither job can delay the other.
 
-**The two per-month exports refresh the CURRENT and PREVIOUS IST month only** — a March trip is settled and cannot change, while all of history is ~500k trip rows + ~390k call rows and would blow the 1500s timeout. The previous month is in scope because its last days are still collecting late-settling columns (a lead sold weeks after the trip). Crossing a month boundary auto-creates the new month's spreadsheet. Rebuild an older month by hand: `B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips`. The month pair comes from `istDateString()`, not UTC — between 18:30 and 24:00 UTC on the last of a month the two disagree.
+**The three per-month exports (B2C trips, B2C calls, Suvidha per-service) refresh the CURRENT and PREVIOUS IST month only** — a March trip is settled and cannot change, while all of history is ~500k trip rows + ~390k call rows and would blow the 1500s timeout. The previous month is in scope because its last days are still collecting late-settling columns (a lead sold weeks after the trip). Crossing a month boundary auto-creates the new month's spreadsheet. Rebuild an older month by hand: `B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips`. The month pair comes from `istDateString()`, not UTC — between 18:30 and 24:00 UTC on the last of a month the two disagree.
 
 ⚠ `WEEKLY_SHEETS_DRY` must be read **before** the child `require()`s, and is: each child export freezes its own `*_DRY` flag into a module-level const at load time, so setting them afterwards would be too late and a "dry" run would write to five live spreadsheets.
 
@@ -147,9 +147,17 @@ The tab is named for the month ("August 2026"); header and TOTAL rows are bold, 
 every figure as a real number, each column carrying its own number format. `USER_ENTERED` looks
 easier but silently mangles this data: the Month column reads "August 2026", which Sheets parses
 into a DATE. A rewrite clears the tab first, so a shorter month cannot leave a stale tail.
-It **runs inside the 04:00 IST job** (`function.js`, non-fatal, next to the finance refresh) with the
-same rolling scope — the current IST month plus the previous one for its first 3 days — so a new
-month's folder appears on the 1st and the FY folder each 1 April with no human involved.
+It **runs in the MONDAY 05:30 IST weekly job** (`service/weekly-sheets.js`, key `suvidha_drive`),
+which hands it **[previous month, current month]** on every run — so a month is always closed out on
+the first Monday after it ends, the new month's folder appears on the first Monday inside it, and the
+FY folder on the first Monday on or after 1 April, with no human involved.
+
+⚠ **Moved off the 04:00 daily job on 2026-09-07.** These are aggregate per-month files with no
+same-day consumer, and the daily run had reached 1341s of its 1500s budget with this export sitting
+near the END of the chain — where a timeout stops it silently rather than failing loudly. The
+deliberate trade: **these sheets are now up to 7 days behind, not 1.** Its own `CARRY_DAYS` window is
+now only the fallback for a bare `npm run suvidha:drive`; a 3-day window can fall entirely between
+two Mondays, which is why the weekly job passes the month pair explicitly instead.
 
 ⚠ **The two "check" services are counted by `status`, not completion.** `SuvidhaStateTaxCheck` and
 `SuvidhaChallanCheck` have `completedAt` NULL on every row, so counting them by completion hid 100%

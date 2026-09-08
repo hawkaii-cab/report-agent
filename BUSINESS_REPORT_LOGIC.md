@@ -2492,14 +2492,15 @@ The two sheets are cut from the same population, so their totals **must** tie:
 
 ## 35. Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`npm run sheet:weekly` refreshes **all five bulk exports in one pass**: §33+§34 (lead purchases and
-vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route) and §30 (driver routes).
+`npm run sheet:weekly` refreshes **all six bulk exports in one pass**: §33+§34 (lead purchases and
+vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route), the Suvidha per-service month
+sheets (SUVIDHA_LOGIC.md §11) and §30 (driver routes).
 In production it is fired by the **`weekly-sheets-trigger`** Cloud Scheduler job — **Mondays 05:30
 IST** — against `POST /?type=sheets-weekly` on the `daily-report` function.
 
 `WEEKLY_SHEETS_DRY=true` propagates a dry run into every child export (the queries still run and the
 plan still prints; nothing is written). `WEEKLY_SHEETS_ONLY=leads,b2b_routes` runs a subset, which
-is how a single failed export is retried without redoing the other four. The same two knobs exist
+is how a single failed export is retried without redoing the other five. The same two knobs exist
 on the HTTP route as `?months=` and `?only=`.
 
 ### ⚠ A separate Cloud Scheduler job, not part of the 04:00 daily run
@@ -2517,6 +2518,7 @@ sheets.
 | B2C trips (§28) | current + previous month | all history is ~500k rows |
 | B2C calls (§32) | current + previous month | all history is ~390k rows **with transcripts** |
 | B2B calls by route (§29) | full rewrite | 57k route rows, a snapshot of current state |
+| Suvidha per-service (SUVIDHA_LOGIC.md §11) | current + previous month | one Sheet per service per month; moved here from the 04:00 job 2026-09-07 |
 | Driver routes (§30) | full rewrite | 391k driver rows, a snapshot of current state |
 
 Refreshing every month of trips and calls weekly would blow the function's timeout and burn the

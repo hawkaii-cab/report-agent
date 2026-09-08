@@ -23,7 +23,6 @@ const {
 const { syncGcpCostToSheet } = require("./service/gcp-sheet");
 const { syncB2cSheet } = require("./service/b2c-sheet");
 const { refreshFinanceDailyRolling } = require("./service/finance-daily");
-const { refreshSuvidhaDrive } = require("./service/suvidha-drive-export");
 const { syncCampaignSheet } = require("./service/campaign-sheet");
 const { runWeeklySheets } = require("./service/weekly-sheets");
 
@@ -55,8 +54,9 @@ const SUMMARY_WHATSAPP = process.env.SUMMARY_WHATSAPP === "true";
 //   POST /?type=suvidha-weekly   → Suvidha-only weekly rollup
 //   POST /?type=suvidha-monthly  → Suvidha-only monthly rollup
 //   POST /?type=sheets-weekly    → the weekly bulk Google Sheet refresh: lead purchases +
-//                             vendors, B2C trips, B2C calls, B2B calls by route, driver
-//                             routes (cron: `weekly-sheets-trigger`, Mon 05:30 IST). No
+//                             vendors, B2C trips, B2C calls, B2B calls by route, the Suvidha
+//                             per-service month sheets, and driver routes (cron:
+//                             `weekly-sheets-trigger`, Mon 05:30 IST). No
 //                             rollup, no PDF, no WhatsApp — it only rewrites Drive sheets.
 //                             Kept OFF the daily path on purpose: it takes minutes and shares
 //                             nothing with the report, so neither can delay the other.
@@ -372,24 +372,11 @@ functions.http("runDailyReport", async (req, res) => {
       financeDaily = { error: String(e.message || e) };
     }
 
-    // Suvidha per-service CSVs in Drive — Suvidha/FY <y> - <y+1>/<Month>/<Service>.csv, six files
-    // per month (Border Tax, Challan Requests, State Tax, PUC, State Tax Check, Challan Check).
-    // Same rolling scope as the finance refresh: the current IST month, plus the previous one for
-    // its first 3 days, so a month's late-settling tail is still picked up. The month folder is
-    // created on the 1st and the FY folder each 1 April, so a new month needs no human.
-    //
-    // Deliberately NOT tied to `reportDate` — like the finance refresh it rebuilds whole calendar
-    // months from source, so a dated backfill of an old report must not narrow it to one day.
-    // Isolated so a Drive failure never fails the delivered business report.
-    let suvidhaMetricsDrive = null;
-    try {
-      t = Date.now();
-      suvidhaMetricsDrive = await refreshSuvidhaDrive();
-      durations.suvidhaMetricsDrive = Date.now() - t;
-    } catch (e) {
-      console.error("Suvidha Drive export failed (non-fatal):", e.stack || e.message || e);
-      suvidhaMetricsDrive = { error: String(e.message || e) };
-    }
+    // NOTE — the Suvidha per-service Drive sheets (Suvidha/FY <y> - <y+1>/<Month>/<Service>) used to
+    // be refreshed HERE. Moved to the Monday weekly job on 2026-09-07 (?type=sheets-weekly, key
+    // `suvidha_drive`). They are aggregate per-month files with no same-day consumer, and this daily
+    // run had reached 1341s of its 1500s budget with that export sitting near the end of the chain —
+    // where a timeout stops it silently rather than failing loudly. See service/weekly-sheets.js.
 
     // Wallet-reactivation campaign sheet — refreshes driverName / membership_bought /
     // app_active on every tab of the campaign spreadsheet. Each tab is measured from ITS OWN
@@ -422,7 +409,6 @@ functions.http("runDailyReport", async (req, res) => {
       b2cSheet,
       campaignSheet,
       financeDaily,
-      suvidhaMetricsDrive,
     });
   } catch (e) {
     console.error("FATAL:", e.stack || e.message || e);

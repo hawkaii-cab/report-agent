@@ -25,8 +25,15 @@
 // mangles this data: the Month column reads "August 2026", which Sheets would helpfully parse into
 // a DATE. RAW + explicit serials is the only way both columns survive intact.
 //
-// ⚠ A NEW MONTH NEEDS NO HUMAN, exactly as in finance-daily: the month folder is created on the
-// 1st, and the FY folder each 1 April (see fyFolderFor). Runs inside the 04:00 IST job.
+// ⚠ A NEW MONTH NEEDS NO HUMAN: the month folder is created by the first run that falls inside the
+// month, and the FY folder by the first run on or after 1 April (see fyFolderFor).
+//
+// ⚠ RUNS IN THE MONDAY 05:30 IST WEEKLY JOB (service/weekly-sheets.js), NOT the 04:00 daily one —
+// moved 2026-09-07. These are aggregate per-month files with no same-day consumer, while the daily
+// run had reached 1341s of its 1500s budget with this export near the end of the chain, where a
+// timeout would have stopped it silently. The weekly job hands it [previous month, current month]
+// explicitly on every run, so a month is always closed out on the first Monday after it ends.
+// Consequence, by design: these sheets are up to 7 days behind, not 1.
 //
 // ⚠ DATA GOES UP TO YESTERDAY IST, NEVER TODAY. Today is still accumulating, so including it would
 // make figures fall as often as they rise. Days after yesterday are written as 0.00 so each file
@@ -359,8 +366,14 @@ async function refreshMonth(month, drive, sheets) {
   return { month, created, updated, summary };
 }
 
-// Months the daily job refreshes: the current IST month, plus the previous one for its first
-// CARRY_DAYS days (a month's last days can still settle just after it ends).
+// Fallback scope for a bare `npm run suvidha:drive`: the current IST month, plus the previous one
+// for its first CARRY_DAYS days (a month's last days can still settle just after it ends).
+//
+// ⚠ NOT what production uses any more. The weekly job passes [prev, current] explicitly on EVERY
+// run, so the previous month is closed out on the first Monday after it ends. A CARRY_DAYS window
+// is the wrong tool for a weekly cadence — a 3-day window can fall entirely between two Mondays,
+// and the month would then be frozen a few days short, permanently and silently (the exact bug
+// finance-daily documents at its own CARRY_DAYS).
 const CARRY_DAYS = 3;
 function monthsInScope(today = istToday()) {
   const month = today.slice(0, 7);
@@ -369,8 +382,11 @@ function monthsInScope(today = istToday()) {
   return months;
 }
 
+// `monthArg` is an ARRAY of months (what weekly-sheets.js passes), a single 'YYYY-MM' string (the
+// CLI), or absent (fall back to monthsInScope). The array form is what keeps the production scope
+// identical to the other per-month exports and makes `?months=` on the HTTP route reach this one too.
 async function refreshSuvidhaDrive(monthArg) {
-  const months = monthArg ? [monthArg] : monthsInScope();
+  const months = Array.isArray(monthArg) ? monthArg : monthArg ? [monthArg] : monthsInScope();
   console.log(`suvidha drive export — ${months.join(", ")}${DRY ? "  [DRY]" : ""}`);
   const { drive, sheets } = DRY ? {} : clients();
   const out = [];
