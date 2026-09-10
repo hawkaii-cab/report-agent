@@ -21,6 +21,23 @@
 //   Repeat % for Leads       share of THAT DAY'S leads bought by drivers who took 2+ leads that day
 //   Depositors count         active panel depositors AS OF that day (deposit paid, refund not released)
 //   Total Deposit Amount     that count x Rs 5,000 = the deposit float held on that day
+//   Refund Count             deposits REFUNDED OUT that day    LeadAdvanceDepositPayment
+//   Refund Amount            that money returned               refundMetaData_amountReleased
+//
+// The two Refund columns are auto-appended to the header row if the sheet does not carry them
+// yet (see ensureHeaders) — nobody has to add them by hand.
+//
+// >> Refund = money that actually LEFT, not a refund a driver merely asked for. `status =
+// 'refunded'` in the deposit-payment ledger, bucketed on `updatedAt`. This is the pair that
+// reconciles with the two Deposit columns above: a depositor leaves the float on the day the
+// refund is RELEASED, so Depositors count falls on exactly the days Refund Count rises.
+// Requests are a different and much larger series (23 requested vs 10 paid as of 2026-09-09) and
+// are deliberately NOT what these columns show — v_lead_model_daily.refund_requests holds those.
+//
+// >> Bucketed on the ledger row's `updatedAt`, matching reports/lead-model.js. If a refunded row
+// is ever touched again its updatedAt moves forward and the refund re-dates to the later day.
+// Because filled cells are never overwritten, the original day keeps its figure and the new day
+// would count it too. Not observed so far; watch for it if the ledger gains a post-refund edit.
 //
 // ⚠ Profit subtracts the "Cost without GST" COLUMN, whatever value that cell holds — it does
 // NOT compute a GST-stripped cost of its own. The sheet used to carry both a raw "Cost" and a
@@ -94,6 +111,16 @@ repeat_stats AS (
   FROM day_buys
   GROUP BY istDate
 ),
+-- Deposits REFUNDED OUT on the day, from the deposit-payment ledger. Amount is the ledger's own
+-- released figure, never count x 5,000 — a partial release would otherwise be reported as whole.
+refunds AS (
+  SELECT DATE(updatedAt, 'Asia/Kolkata')              AS istDate,
+         COUNT(*)                                     AS refund_count,
+         IFNULL(SUM(refundMetaData_amountReleased), 0) AS refund_amount
+  FROM \`bwi-cabswalle.businessDataset.LeadAdvanceDepositPayment\`
+  WHERE status = 'refunded' AND updatedAt IS NOT NULL
+  GROUP BY istDate
+),
 dep AS (
   SELECT day.istDate,
     (SELECT COUNT(DISTINCT x.driverDetails_id)
@@ -117,13 +144,16 @@ SELECT
   IFNULL(l.lead_revenue, 0) / ${GST}                  AS lead_revenue,
   IFNULL(dp.active_depositors, 0)                     AS depositors,
   IFNULL(dp.active_depositors, 0) * ${DEPOSIT_AMOUNT} AS deposit_amount,
-  IFNULL(SAFE_DIVIDE(rs.leads_by_repeat, rs.leads_total) * 100, 0) AS repeat_pct
+  IFNULL(SAFE_DIVIDE(rs.leads_by_repeat, rs.leads_total) * 100, 0) AS repeat_pct,
+  IFNULL(rf.refund_count, 0)                          AS refund_count,
+  IFNULL(rf.refund_amount, 0)                         AS refund_amount
 FROM days d
 LEFT JOIN \`bwi-cabswalle.reporting.v_trips_daily\`      t  ON t.istDate = d.istDate
 LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\`    b  ON b.istDate = d.istDate
 LEFT JOIN \`bwi-cabswalle.reporting.v_lead_model_daily\` l  ON l.istDate = d.istDate
 LEFT JOIN dep dp ON dp.istDate = d.istDate
-LEFT JOIN repeat_stats rs ON rs.istDate = d.istDate`;
+LEFT JOIN repeat_stats rs ON rs.istDate = d.istDate
+LEFT JOIN refunds rf ON rf.istDate = d.istDate`;
 
 const round2 = (v) => Math.round(Number(v || 0) * 100) / 100;
 
@@ -178,7 +208,24 @@ const COLUMNS = [
   { header: "Repeat % for Leads", fmt: PCT_FMT, value: (m) => round2(m.repeat_pct) },
   { header: "Depositors count", fmt: COUNT_FMT, value: (m) => Number(m.depositors) },
   { header: "Total Deposit Amount", fmt: MONEY_FMT, value: (m) => Number(m.deposit_amount) },
+  // Guarded on the header existing so a DRY run against a sheet that predates these columns
+  // reports a plan instead of throwing; a live run creates them first (ensureHeaders).
+  {
+    header: "Refund Count",
+    fmt: COUNT_FMT,
+    onlyIf: (idx) => "Refund Count" in idx,
+    value: (m) => Number(m.refund_count),
+  },
+  {
+    header: "Refund Amount",
+    fmt: MONEY_FMT,
+    onlyIf: (idx) => "Refund Amount" in idx,
+    value: (m) => round2(m.refund_amount),
+  },
 ];
+
+// Headers this script will create if the sheet does not already carry them, in this order.
+const ADDABLE = ["Refund Count", "Refund Amount"];
 
 const colLetter = (i) => {
   if (i > 25) throw new Error(`column index ${i} beyond Z is not supported`);
@@ -191,6 +238,80 @@ function sheetsClient() {
   const opts = { scopes: ["https://www.googleapis.com/auth/spreadsheets"] };
   if (fs.existsSync(KEY_FILE)) opts.keyFile = KEY_FILE;
   return google.sheets({ version: "v4", auth: new google.auth.GoogleAuth(opts) });
+}
+
+// Create any owned header the sheet does not carry yet, immediately right of the last used header
+// cell, and copy the neighbouring header's formatting so it looks like it was always there.
+// Idempotent — an existing header is left alone. Must run BEFORE readSheet, whose strict
+// column check would otherwise throw on a sheet that predates these columns.
+async function ensureHeaders(sheets) {
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: `'${TAB}'!A${HEADER_ROW}:Z${HEADER_ROW}`,
+  });
+  const header = (res.data.values || [[]])[0] || [];
+  const have = new Set(header.map((h) => String(h).trim()).filter(Boolean));
+  const missing = ADDABLE.filter((h) => !have.has(h));
+  if (!missing.length) return [];
+
+  // Anchor on the last NON-EMPTY cell, not header.length — a trailing blank would otherwise
+  // leave an unnamed gap column between the existing data and the new ones.
+  let last = -1;
+  header.forEach((h, i) => {
+    if (String(h).trim()) last = i;
+  });
+  const startCol = last + 1;
+  if (startCol + missing.length > 26) {
+    throw new Error(`no room for ${missing.join(", ")} before column Z`);
+  }
+  const at = missing.map((h, i) => `${colLetter(startCol + i)}${HEADER_ROW}`).join(", ");
+
+  if (DRY) {
+    console.log(`DRY RUN — would add header(s) ${missing.join(", ")} at ${at}`);
+    return []; // the COLUMNS entries are onlyIf-guarded, so the fill pass just skips them
+  }
+
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId: SPREADSHEET_ID,
+    fields: "sheets(properties(title,sheetId))",
+  });
+  const sh = (meta.data.sheets || []).find((x) => x.properties.title === TAB);
+  if (!sh) throw new Error(`tab "${TAB}" not found in ${SPREADSHEET_ID}`);
+
+  await sheets.spreadsheets.values.update({
+    spreadsheetId: SPREADSHEET_ID,
+    range: `'${TAB}'!${colLetter(startCol)}${HEADER_ROW}:${colLetter(startCol + missing.length - 1)}${HEADER_ROW}`,
+    valueInputOption: "RAW", // a label, never a formula
+    requestBody: { values: [missing] },
+  });
+
+  // Formatting only, and only after the text is in place, so the labels survive the paste.
+  if (last >= 0) {
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: SPREADSHEET_ID,
+      requestBody: {
+        requests: [
+          {
+            copyPaste: {
+              source: {
+                sheetId: sh.properties.sheetId,
+                startRowIndex: HEADER_ROW - 1, endRowIndex: HEADER_ROW,
+                startColumnIndex: last, endColumnIndex: last + 1,
+              },
+              destination: {
+                sheetId: sh.properties.sheetId,
+                startRowIndex: HEADER_ROW - 1, endRowIndex: HEADER_ROW,
+                startColumnIndex: startCol, endColumnIndex: startCol + missing.length,
+              },
+              pasteType: "PASTE_FORMAT",
+            },
+          },
+        ],
+      },
+    });
+  }
+  console.log(`added header(s) ${missing.join(", ")} at ${at}`);
+  return missing;
 }
 
 // The Day column renders as yyyy-mm-dd here, but accept M/D/YYYY too so a re-formatted sheet
@@ -259,6 +380,7 @@ async function readSheet(sheets) {
 
 async function syncB2cSheet(reportDate) {
   const sheets = sheetsClient();
+  await ensureHeaders(sheets); // create Refund Count / Refund Amount if this sheet predates them
   const cutoff = yesterdayIST();
   const target = reportDate || process.env.REPORT_DATE || cutoff;
 

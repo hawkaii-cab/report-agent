@@ -1480,6 +1480,8 @@ Each run **inserts a fresh row directly under the header** for the report day an
 | Repeat % for Leads | `businessDataset.LeadPayments` | of the leads sold **that day**, the share bought by drivers who took **2+ leads that same day**: group the day's purchases by driver, then `SUM(n WHERE n ≥ 2) / SUM(n) × 100`. Lead-weighted, not driver-weighted — both of a repeat buyer's leads count |
 | Depositors count | `businessDataset.LeadAdvanceDeposit` | active depositors **as of** that day: deposit paid on/before it, refund not released on/before it. Same reconstruction as `ACTIVE_DEPOSITORS_ASOF` in `reports/lead-model.js` — never the live `active` flag |
 | Total Deposit Amount | derived | depositors × ₹5,000 = the float **held** that day, not the day's intake |
+| Refund Count | `businessDataset.LeadAdvanceDepositPayment` | deposits **refunded out** that day: `status = 'refunded'`, bucketed on `DATE(updatedAt, IST)` |
+| Refund Amount | `businessDataset.LeadAdvanceDepositPayment` | `SUM(refundMetaData_amountReleased)` for those rows — the ledger's own released figure, never count × ₹5,000 |
 
 **Profit is deliberately not like-for-like.** Revenue is pre-GST, the cost it subtracts is GST-inclusive (column `Cost`, not `Cost without GST`) — set that way on the sheet owner's instruction on 2026-08-20. It understates profit by the GST on the ad spend (~15% of it). Point the formula at `Cost without GST` to make both sides pre-GST. The `IF` guard blanks the cell while `Cost` is empty, so a day whose ad spend hasn't been entered shows blank instead of reporting the whole day's earnings as profit.
 
@@ -1490,6 +1492,14 @@ Each run **inserts a fresh row directly under the header** for the report day an
 Its denominator is the day's total lead purchases, which is exactly the `Leads Sold Count` column, so the two always tie out. Days with no lead purchases at all (1–11 Aug, before the product had buyers) store `0`. Stored as the percentage itself (84.21, not 0.8421) with a `#,##0.0"%"` pattern.
 
 **`Leads Sold Count` ≠ the report's funnel "Sold (number unlocked)".** This column buckets by the day the driver paid; `flow_sold_*` buckets by the trip-creation cohort, so they legitimately differ on any given day. Since 2026-08-21 both are payment-backed, so the only difference left is the date basis — and the sheet's figure now equals the report's `leads_sold_total` KPI exactly (42 on 2026-08-20).
+
+**The two Refund columns are money that LEFT, not refunds requested (added 2026-09-10).** A driver asking for their ₹5,000 back does not move these columns; the payout does. That is what makes them reconcile with the two Deposit columns above — a depositor leaves the float on the day the refund is **released**, so `Depositors count` falls on exactly the days `Refund Count` rises. The request-side series is much larger and lives in `v_lead_model_daily.refund_requests` (§24): **23 requested against 10 paid as of 2026-09-09, ₹115,000 vs ₹50,000** — do not read one as the other.
+
+⚠ **Bucketed on the ledger row's `updatedAt`**, matching `reports/lead-model.js`'s `refund_released_mtd`. If a refunded row is ever touched again its `updatedAt` moves forward and the refund re-dates to the later day; because filled cells are never overwritten, the original day would keep its figure and the new day would count it too. Not observed so far — watch for it if the ledger ever gains a post-refund edit.
+
+⚠ **The header row is self-creating.** `ensureHeaders()` appends any column in `ADDABLE` that the sheet does not carry yet, immediately right of the last non-empty header cell, and copies the neighbouring header's formatting. That is how `Refund Count` / `Refund Amount` arrived at **N3 / O3** on 2026-09-10 with 40 days backfilled (80 cells) and every pre-existing cell untouched. A `B2C_SHEET_DRY=true` run prints the headers it *would* add and skips those columns in the fill pass, because their `COLUMNS` entries are `onlyIf`-guarded on the header existing.
+
+⚠ The sheet's hand-maintained **`Total` row does not sum the new columns** — the script owns dated rows only and never writes it.
 
 **Write rules.** Never overwrites a filled cell — a cell counts as filled if it has either a value or a formula, so the blank-rendering `Profit` formula is not rewritten each run. Only rows dated ≤ yesterday IST are written (today is incomplete). Self-healing: each run refills whatever is still blank, so a missed run costs nothing. Row 2's `"1 August 2026 - 19 August 2026"` caption has its end date kept in step with the newest row. `B2C_SHEET_DRY=true` prints the plan and writes nothing; `B2C_SHEET_ID` / `B2C_SHEET_TAB` retarget it.
 
