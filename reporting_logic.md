@@ -421,8 +421,8 @@ Metrics tracked:
 ## 26. Support Tickets
 * **PDF Section Title:** Support Tickets
 * **Module:** `reports/support-tickets.js`
-* **Domain Meaning:** Displays a complete all-time snapshot of help desk support tickets, showing tickets grouped by category and their current workflow states.
-* **Logic:** Aggregates support tickets from `production.supportTickets` to compute overall counts of tickets and status groups (open, inProgress, hold, resolved) as `headline` metrics, and category-level status splits as `breakdown` metrics.
-* **Layout:** Configured as a standalone page with no trend charts, displaying 5 neobrutalist KPI cards for totals and a detailed category table.
+* **Domain Meaning:** Displays a month-to-date snapshot of help desk support tickets — tickets raised from the 1st of the report month through the report day — grouped by category, at their current workflow states.
+* **Logic:** Reduces `production.supportTickets` (one row per ticket update) to each ticket's latest row, then counts tickets raised (IST) in the month-to-date window and their status groups (open, inProgress, hold, resolved) as `headline` metrics, category-level status splits as `breakdown` metrics, and per-agent counts for three fixed agents (`Raahi Auto`, `himani (A)`, `tanisha (B)`) as `agent_data` metrics. Full detail in BUSINESS_REPORT_LOGIC.md §26.
+* **Layout:** Configured as a standalone page with no trend charts, displaying 5 neobrutalist KPI cards for totals, a detailed category table, and a three-row agent performance table.
 
 

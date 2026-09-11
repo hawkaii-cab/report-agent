@@ -2273,7 +2273,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       sectionContent.push(featureTimeSection(metrics.filter(m => m.reportName === "feature_time"), sec.color));
     }
     if (sec.name === "support_tickets") {
-      sectionContent.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color));
+      sectionContent.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color, reportDate));
     }
   }
 
@@ -4143,7 +4143,12 @@ function featureTimeSection(metrics, color) {
   };
 }
 
-function supportTicketsSection(metrics, color) {
+function supportTicketsSection(metrics, color, reportDate) {
+  // Month-to-date window the rollup counted: tickets raised 1st of the month → report day.
+  const d = new Date(reportDate + "T00:00:00Z");
+  const monthName = d.toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
+  const windowLabel = `1–${d.getUTCDate()} ${monthName} ${d.getUTCFullYear()}`;
+
   const byCategory = {};
   const byAgent = {};
   const totals = { total: 0, open: 0, inProgress: 0, hold: 0, resolved: 0 };
@@ -4198,9 +4203,9 @@ function supportTicketsSection(metrics, color) {
         body: [[
           {
             stack: [
-              { text: "TOTAL TICKETS", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
+              { text: "TICKETS RAISED", fontSize: 6.5, bold: true, color: color || BRAND, characterSpacing: 0.4 },
               { text: num(totals.total), fontSize: 13, bold: true, color: INK, margin: [0, 3, 0, 1] },
-              { text: "all-time", fontSize: 7, color: MUTED, italics: true }
+              { text: windowLabel, fontSize: 7, color: MUTED, italics: true }
             ],
             fillColor: "#FFFFFF"
           }
@@ -4285,7 +4290,7 @@ function supportTicketsSection(metrics, color) {
   const tableBody = [
     [
       { text: "CATEGORY", ...headerStyle, alignment: "left" },
-      { text: "TOTAL TICKETS", ...headerStyle, alignment: "right" },
+      { text: "RAISED", ...headerStyle, alignment: "right" },
       { text: "OPEN", ...headerStyle, alignment: "right" },
       { text: "IN PROGRESS", ...headerStyle, alignment: "right" },
       { text: "HOLD", ...headerStyle, alignment: "right" },
@@ -4304,8 +4309,8 @@ function supportTicketsSection(metrics, color) {
     ]);
   });
 
-  // Per-agent performance table — every agent with assigned tickets, ordered by most resolved
-  // (rank set in the module). Columns mirror the category table's statuses.
+  // Per-agent performance table — the module's fixed three agents (Raahi Auto, himani (A),
+  // tanisha (B)) in its order. Columns mirror the category table's statuses.
   const agentData = Object.values(byAgent).sort((a, b) => a.rank - b.rank);
   const agentBody = [
     [
@@ -4331,6 +4336,10 @@ function supportTicketsSection(metrics, color) {
   return {
     stack: [
       {
+        text: `Tickets raised ${windowLabel} (month to date), each counted once at its current status`,
+        fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
+      },
+      {
         columns: kpiColumns,
         columnGap: 9,
         margin: [12, 0, 0, 16]
@@ -4352,10 +4361,10 @@ function supportTicketsSection(metrics, color) {
         },
         margin: [12, 0, 0, 3],
       },
-      // ── Agent performance (ordered by most resolved) ──
+      // ── Agent performance (Raahi Auto, himani (A), tanisha (B)) ──
       ...(agentData.length ? [
         { text: "AGENT PERFORMANCE", fontSize: 10, bold: true, color: INK, characterSpacing: 0.4, margin: [12, 16, 0, 2] },
-        { text: "By agent the ticket is assigned to · all-time · ordered by most resolved", fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 6] },
+        { text: `By agent the ticket is assigned to · tickets raised ${windowLabel} · unassigned tickets not shown`, fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 6] },
         {
           table: {
             headerRows: 1,
