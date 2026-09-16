@@ -14,18 +14,19 @@
 //                                      / Suvidha Wallet Daily
 //                                      / Suvidha Direct Daily
 //                                      / Wallet Subscription Daily
+//                                      / Lead Daily
 //                                      / Suvidha by Service
 //
 // The summary is the filing figure; Calculations is the working, so every cell in the summary can
 // be walked back to a day and a source table without opening this repo.
 //
-// SUMMARY SHAPE (set by the owner 2026-09-16): five streams x (revenue, GST), then three closing
+// SUMMARY SHAPE (set by the owner 2026-09-16): six streams x (revenue, GST), then three closing
 // totals —
 //   Month | Subscription Rev/GST | Booking Rev/GST | Suvidha Wallet Rev/GST |
-//   Suvidha Direct Rev/GST | Wallet Subscription Rev/GST |
+//   Suvidha Direct Rev/GST | Wallet Subscription Rev/GST | Lead Rev/GST |
 //   Total Gross Revenue | Total Revenue | Total GST
 //
-// THE RULE, on all five streams (18%, confirmed 2026-09-16):
+// THE RULE, on all six streams (18%, confirmed 2026-09-16):
 //     revenue (net) = base / 1.18        GST = base - revenue (net)
 // Identical to the `base / 1.18 * 0.18` the Financials sheet and service/finance-fy-export.js use.
 // GST is therefore exactly 15.25% of the revenue beside it on every row — a one-glance check.
@@ -38,12 +39,24 @@
 // (BUSINESS_REPORT_LOGIC §3 and §31, the Financials sheet): "Subscription Revenue" here is 1.18x the
 // one there. The two are meant to differ — do not "fix" either to match the other.
 //
-// ⚠ THE FIVE STREAMS:
+// ⚠ THE SIX STREAMS:
 //   Subscription        Payments category='subscription'
 //   Booking             Wallet debit category='booking'   (NOT TripsConfirmed — see gst_daily.sql)
 //   Suvidha Wallet      Wallet debit category='suvidha'   — paid out of wallet balance
 //   Suvidha Direct      Payments category='suvidha'       — paid by gateway (razorpay / upi)
 //   Wallet Subscription reporting.v_membership_wallet_daily — a membership bought with wallet balance
+//   Lead                businessDataset.LeadPayments      — a driver unlocking a customer's number
+//
+// Lead purchases are 100% WALLET-funded (1,283 of 1,283), so unlike suvidha there is no rail split to
+// make. They cannot double-count: a lead debit lands in Wallet category='others' with a NULL
+// subcategory, which no other stream reads, and LeadPayments.paymentDetails_ledgerId matches neither
+// Wallet.walletTxId nor Wallet.referenceId — nor any driverWalletTransactions row (0 shared ids), so
+// it does not collide with Wallet Subscription either.
+//
+// ⚠ THE Rs 5,000 LEAD PANEL ADVANCE DEPOSITS ARE EXCLUDED (owner, 2026-09-16). A refundable security
+// deposit is not consideration for a supply; GST would arise only when one is forfeited or adjusted
+// against a purchase. 108 deposits worth Rs 5,40,000 across Aug + Sep 2026, ~Rs 82,373 of GST, so
+// this is a decision to revisit with the CA if the panel's deposit terms change — not a rounding.
 //
 // The two suvidha rails DO NOT OVERLAP: 0 of 36,659 Payments suvidha rows link to a suvidha wallet
 // debit, and the wallet top-up funding the other rail is booked separately under category='wallet'.
@@ -76,7 +89,8 @@
 // at the ratio the rest of April ran at. The DIRECT rail has no such hole.
 //
 // ⚠ WALLET SUBSCRIPTION IS ZERO BEFORE AUGUST 2026 and that is correct — the in-app "pay for
-// membership from wallet" flow went live 2026-08-25.
+// membership from wallet" flow went live 2026-08-25. LEAD IS ZERO BEFORE AUGUST 2026 for the same
+// kind of reason — the lead panel launched 2026-08-11.
 require("dotenv").config({ path: require("path").join(__dirname, "..", ".env"), quiet: true });
 const fs = require("fs");
 const path = require("path");
@@ -156,7 +170,7 @@ const TITLE_SUMMARY = process.env.GST_SUMMARY_TITLE || `GST Summary ${FY_LABEL}`
 // Column order is the sheet's column order. `kind` drives the value conversion under the RAW write
 // (see toCell in sheet-export.js — a date handed over as a string stays TEXT forever); `fmt` is the
 // number format painted on afterwards.
-// Five streams x (revenue, GST), then the three closing month totals. Shape and naming set by the
+// Six streams x (revenue, GST), then the three closing month totals. Shape and naming set by the
 // owner 2026-09-16: "there is no collection, there is only the revenue".
 //
 // ⚠ THE PER-STREAM "Revenue" COLUMNS ARE GROSS — GST-INCLUSIVE — WHILE "Total Revenue" IS NET.
@@ -174,7 +188,7 @@ const TITLE_SUMMARY = process.env.GST_SUMMARY_TITLE || `GST Summary ${FY_LABEL}`
 // The government tax bundled into a suvidha payment is passed straight through and is not ours to be
 // taxed on — including it would put ~Rs 17 lakh a month of other people's money into a GST sheet and
 // make the GST read ~2% of it. Because every stream is on the same footing, GST is exactly 15.25%
-// (0.18/1.18) of the revenue beside it in all five — a one-glance check on any row.
+// (0.18/1.18) of the revenue beside it in all six — a one-glance check on any row.
 const SUMMARY_COLUMNS = [
   { key: "month", header: "Month", kind: "text" },
   { key: "sub_base", header: "Subscription Revenue", kind: "num", fmt: MONEY_FMT },
@@ -187,6 +201,8 @@ const SUMMARY_COLUMNS = [
   { key: "sdir_gst", header: "Suvidha Direct GST", kind: "num", fmt: MONEY_FMT },
   { key: "memb_base", header: "Wallet Subscription Revenue", kind: "num", fmt: MONEY_FMT },
   { key: "memb_gst", header: "Wallet Subscription GST", kind: "num", fmt: MONEY_FMT },
+  { key: "lead_base", header: "Lead Revenue", kind: "num", fmt: MONEY_FMT },
+  { key: "lead_gst", header: "Lead GST", kind: "num", fmt: MONEY_FMT },
   { key: "total_base", header: "Total Gross Revenue", kind: "num", fmt: MONEY_FMT },
   { key: "total_revenue", header: "Total Revenue", kind: "num", fmt: MONEY_FMT },
   { key: "total_gst", header: "Total GST", kind: "num", fmt: MONEY_FMT },
@@ -205,6 +221,13 @@ const SUMMARY_BANNER = () =>
   "'Subscription Revenue' here is 1.18x the one there. The two are meant to differ; do not 'fix' either to match the other. " +
   "Subscription = businessDataset.Payments category='subscription'. " +
   "Booking = businessDataset.Wallet debit category='booking'. " +
+  "Lead = a driver paying to unlock a customer's number on the lead panel (businessDataset.LeadPayments, " +
+  "paymentDetails_status=TRUE, bucketed on paymentDetails_at). Every lead purchase to date is WALLET-funded " +
+  "(1,283 of 1,283), so there is no rail split. The panel launched 2026-08-11, so months before August 2026 are " +
+  "legitimately zero. " +
+  "\u26a0 THE Rs 5,000 PANEL ADVANCE DEPOSITS ARE NOT INCLUDED - a refundable security deposit is not consideration for a " +
+  "supply, so GST would arise only when one is forfeited or adjusted against a purchase. 108 deposits worth Rs 5,40,000 " +
+  "across Aug + Sep 2026 sit outside this sheet by decision, not by oversight. " +
   "Wallet Subscription = a membership bought with WALLET BALANCE rather than a card " +
   "(reporting.v_membership_wallet_daily <- production.driverWalletTransactions, msg='Membership purchase'). It never touches " +
   "Payments, so the Subscription column above misses it entirely. The flow went live 2026-08-25, so every month before " +
@@ -307,6 +330,34 @@ const MEMB_DAILY_BANNER =
   "refund or referenceId column, so a refunded membership would stay counted. There are none to date; if the flow starts " +
   "issuing refunds this has to move to a source that carries the link. That is why this sheet has no deduction columns.";
 
+// Lead purchases. Test drivers are the only deduction — LeadPayments has no refund column, and the
+// Rs 5,000 panel deposits live in a different table that this export does not read at all.
+const LEAD_DAILY_COLUMNS = [
+  { key: "date", header: "Date (IST)", kind: "date", fmt: DATE_FMT },
+  { key: "month", header: "Month", kind: "text" },
+  { key: "purchases", header: "Leads Bought", kind: "num", fmt: COUNT_FMT },
+  { key: "gross", header: "Gross Collected", kind: "num", fmt: MONEY_FMT },
+  { key: "test", header: "less: Test Drivers", kind: "num", fmt: MONEY_FMT },
+  { key: "base", header: "= Taxable Revenue", kind: "num", fmt: MONEY_FMT },
+  { key: "taxable", header: "Revenue (/1.18)", kind: "num", fmt: MONEY_FMT },
+  { key: "gst", header: "GST Payable", kind: "num", fmt: MONEY_FMT },
+];
+
+const LEAD_DAILY_BANNER =
+  "Lead purchases, one row per IST day - a driver paying to unlock a customer's number on the lead panel. " +
+  "Source: businessDataset.LeadPayments where paymentDetails_status=TRUE, bucketed on paymentDetails_at (the day the payment " +
+  "went through). " +
+  "\u26a0 EVERY LEAD PURCHASE IS WALLET-FUNDED - 1,283 of 1,283 rows carry paymentDetails_source='wallet' - so unlike suvidha " +
+  "there is no wallet-vs-gateway split to make here. " +
+  "\u26a0 THE Rs 5,000 PANEL ADVANCE DEPOSITS ARE NOT IN THIS SHEET. They live in businessDataset.LeadAdvanceDeposit, which this " +
+  "export does not read: a refundable security deposit is not consideration for a supply, so GST would arise only when one is " +
+  "forfeited or adjusted against a purchase. 108 deposits worth Rs 5,40,000 across Aug + Sep 2026 are excluded by decision " +
+  "(owner, 2026-09-16), not by oversight. Revisit with the CA if the panel's deposit terms change. " +
+  "\u26a0 Read from LeadPayments directly rather than reporting.v_lead_model_daily, which does not exclude test drivers (2 rows, " +
+  "Rs 90) while every other stream in this folder does. " +
+  "\u26a0 NO refund netting is possible - LeadPayments carries no refund column. THE PANEL LAUNCHED 2026-08-11, so April to " +
+  "July are legitimately zero, not missing data.";
+
 const SWAL_DAILY_COLUMNS = suvDailyColumns("Wallet Debits (gross)", "Debits With No Split Recorded");
 const SDIR_DAILY_COLUMNS = suvDailyColumns("Gateway Payments (gross)", "Payments With No Split Recorded");
 
@@ -390,6 +441,7 @@ function buildGrids(dailyRows, serviceRows) {
   const swalDaily = [];
   const sdirDaily = [];
   const membDaily = [];
+  const leadDaily = [];
   const months = new Map();
 
   // Every key here is SUMMED across the month, so only additive quantities belong in it. The four
@@ -403,6 +455,7 @@ function buildGrids(dailyRows, serviceRows) {
     sdir_gross: 0, sdir_refunded: 0, sdir_test: 0,
     sdir_kept: 0, sdir_govt_tax: 0, sdir_unallocated: 0, sdir_base: 0, sdir_unsplit_rows: 0,
     memb_base: 0, memb_purchases: 0,
+    lead_gross: 0, lead_test: 0, lead_base: 0, lead_purchases: 0,
   });
 
   // The two suvidha rails have identical shapes, so one row builder serves both Daily sheets.
@@ -449,6 +502,14 @@ function buildGrids(dailyRows, serviceRows) {
       purchases: num(row.memb_purchases),
       base: r2(membBase), taxable: r2(taxableOf(membBase)), gst: r2(gstOf(membBase)),
     });
+
+    const leadBase = num(row.lead_base);
+    leadDaily.push({
+      date, month: label,
+      purchases: num(row.lead_purchases),
+      gross: r2(num(row.lead_gross)), test: r2(num(row.lead_test)),
+      base: r2(leadBase), taxable: r2(taxableOf(leadBase)), gst: r2(gstOf(leadBase)),
+    });
   }
 
   const ordered = [...months.keys()].sort();
@@ -481,17 +542,17 @@ function buildGrids(dailyRows, serviceRows) {
     };
   });
 
-  return { summary, subDaily, bookDaily, swalDaily, sdirDaily, membDaily, serviceGrid, totals, months: ordered };
+  return { summary, subDaily, bookDaily, swalDaily, sdirDaily, membDaily, leadDaily, serviceGrid, totals, months: ordered };
 }
 
 // One month (or the grand TOTAL) as a summary row.
 //
-// ⚠ TOTAL GROSS REVENUE IS THE SUM OF THE FIVE TAXABLE BASES, NOT OF ALL MONEY RECEIVED. The
+// ⚠ TOTAL GROSS REVENUE IS THE SUM OF THE SIX TAXABLE BASES, NOT OF ALL MONEY RECEIVED. The
 // suvidha government tax that passed through us — roughly Rs 17 lakh a month — is deliberately NOT
 // in it, because it is not ours and carries no GST liability for us. That is what makes the three
 // closing columns reconcile exactly: Total Gross Revenue = Total Revenue + Total GST.
 function summaryRow(label, a) {
-  const total = a.sub_base + a.booking_base + a.swal_base + a.sdir_base + a.memb_base;
+  const total = a.sub_base + a.booking_base + a.swal_base + a.sdir_base + a.memb_base + a.lead_base;
   return {
     month: label,
     sub_base: r2(a.sub_base), sub_gst: r2(gstOf(a.sub_base)),
@@ -499,6 +560,7 @@ function summaryRow(label, a) {
     swal_base: r2(a.swal_base), swal_gst: r2(gstOf(a.swal_base)),
     sdir_base: r2(a.sdir_base), sdir_gst: r2(gstOf(a.sdir_base)),
     memb_base: r2(a.memb_base), memb_gst: r2(gstOf(a.memb_base)),
+    lead_base: r2(a.lead_base), lead_gst: r2(gstOf(a.lead_base)),
     total_base: r2(total), total_revenue: r2(taxableOf(total)), total_gst: r2(gstOf(total)),
   };
 }
@@ -575,10 +637,10 @@ async function run() {
 
   const inr = (v) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }).padStart(11);
   console.log("\n  GST payable");
-  console.log("  month              subscript.     booking   suv wallet   suv direct   wallet sub        TOTAL");
+  console.log("  month              subscript.     booking   suv wallet   suv direct   wallet sub        lead        TOTAL");
   for (const row of g.summary) {
     console.log(`  ${row.month.padEnd(16)} ${inr(row.sub_gst)} ${inr(row.booking_gst)} ` +
-      `${inr(row.swal_gst)} ${inr(row.sdir_gst)} ${inr(row.memb_gst)} ${inr(row.total_gst)}`);
+      `${inr(row.swal_gst)} ${inr(row.sdir_gst)} ${inr(row.memb_gst)} ${inr(row.lead_gst)} ${inr(row.total_gst)}`);
   }
   const last = g.summary[g.summary.length - 1];
   console.log(`\n  window totals: gross revenue ${inr(last.total_base)}  revenue ${inr(last.total_revenue)}` +
@@ -631,6 +693,8 @@ async function run() {
     SDIR_DAILY_COLUMNS, g.sdirDaily, SDIR_DAILY_BANNER);
   await writeSheet(drive, sheets, calcFolder.id, "Wallet Subscription Daily", "Wallet Subscription",
     MEMB_DAILY_COLUMNS, g.membDaily, MEMB_DAILY_BANNER);
+  await writeSheet(drive, sheets, calcFolder.id, "Lead Daily", "Lead",
+    LEAD_DAILY_COLUMNS, g.leadDaily, LEAD_DAILY_BANNER);
   await writeSheet(drive, sheets, calcFolder.id, "Suvidha by Service", "By Service",
     SUV_SERVICE_COLUMNS, g.serviceGrid, SUV_SERVICE_BANNER);
 

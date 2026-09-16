@@ -2934,12 +2934,13 @@ a second, empty `customerData` beside it rather than update this one.
 that chain.
 
 ```
-Cabswale / GST data / GST Summary FY 2026-27          14 cols: 5 streams x (revenue, GST) + 3 totals
+Cabswale / GST data / GST Summary FY 2026-27          16 cols: 6 streams x (revenue, GST) + 3 totals
                     / Calculations / FY 2026-27 / Subscription Daily
                                                 / Booking Daily
                                                 / Suvidha Wallet Daily
                                                 / Suvidha Direct Daily
                                                 / Wallet Subscription Daily
+                                                / Lead Daily
                                                 / Suvidha by Service
 ```
 
@@ -2979,10 +2980,10 @@ Same layout idiom as the Finance and Suvidha Drive exports. The six sheets sat d
 
 ### Summary shape
 
-14 columns — five streams x (revenue, GST) then three closing totals. Shape and naming set by the
+16 columns — six streams x (revenue, GST) then three closing totals. Shape and naming set by the
 owner 2026-09-16, who settled the naming with "there is no collection, there is only the revenue":
 
-| Month | Subscription Revenue · GST | Booking Revenue · GST | Suvidha Wallet Revenue · GST | Suvidha Direct Revenue · GST | Wallet Subscription Revenue · GST | Total Gross Revenue | Total Revenue | Total GST |
+| Month | Subscription Revenue · GST | Booking Revenue · GST | Suvidha Wallet Revenue · GST | Suvidha Direct Revenue · GST | Wallet Subscription Revenue · GST | Lead Revenue · GST | Total Gross Revenue | Total Revenue | Total GST |
 
 ⚠ **The per-stream "Revenue" columns are GROSS — GST-inclusive — while "Total Revenue" is NET.**
 That reads oddly beside itself and is deliberate. Read the closing three as a chain: **Total Gross
@@ -3000,10 +3001,10 @@ for anyone reading it without this doc.
 paid — the government tax bundled into a suvidha payment is a pass-through. Including it would put
 ~₹17 lakh a month of other people's money into a GST sheet and make the GST read ~2% of it. Because
 every stream is on the same footing, **GST is exactly 15.25% (0.18/1.18) of the revenue beside it in
-all five** — a one-glance check on any row. `Total Gross Revenue` excludes the pass-through too,
+all six** — a one-glance check on any row. `Total Gross Revenue` excludes the pass-through too,
 which is what lets the closing three reconcile.
 
-Apr–Aug 2026: ₹1,83,02,075 gross revenue → ₹1,55,10,233 revenue + ₹27,91,842 GST.
+FY 2026-27 to 15 Sep: ₹1,95,98,438 gross revenue → ₹1,66,08,846 revenue + ₹29,89,592 GST.
 
 ### The rule
 
@@ -3024,10 +3025,38 @@ constant (`GST_RATE`) so it cannot be changed on two streams and missed on the t
 | **Suvidha Wallet** | `businessDataset.Wallet` `type='debit' AND category='suvidha'` | `SUM(suvidhaServiceCharge)` on the same kept debits — **the service charge only** |
 | **Suvidha Direct** | `businessDataset.Payments` `category='suvidha'` — gateway (razorpay / upi) | `SUM(suvidhaServiceCharge × kept_factor)`, test drivers excluded — **the service charge only** |
 | **Wallet Subscription** | `reporting.v_membership_wallet_daily` ← `production.driverWalletTransactions` `msg='Membership purchase'` | `SUM(amount)` — nothing deductible, see below |
+| **Lead** | `businessDataset.LeadPayments` `paymentDetails_status = TRUE`, IST day of `paymentDetails_at` | `SUM(amount)`, test drivers excluded — panel deposits **not** included |
 
-FY 2026-27 Apr–Aug GST: Subscription ₹19,14,269 · Booking ₹5,57,534 · Suvidha Wallet ₹41,200 ·
-Suvidha Direct ₹2,48,389 · Wallet Subscription ₹30,451 · **Total ₹27,91,842** on ₹1,83,02,075 of gross
-revenue.
+FY 2026-27 to 15 Sep, GST: Subscription ₹20,59,778 · Booking ₹5,82,006 · Suvidha Wallet ₹41,927 ·
+Suvidha Direct ₹2,64,627 · Wallet Subscription ₹32,300 · Lead ₹8,954 · **Total ₹29,89,592** on
+₹1,95,98,438 of gross revenue.
+
+### ⚠ Lead — wallet-funded, and deposits are out
+
+Added 2026-09-16. A trip nobody called is repriced as a lead; a driver pays to unlock the customer's
+number. **Every lead purchase is wallet-funded** — 1,283 of 1,283 rows carry
+`paymentDetails_source = 'wallet'` — so unlike suvidha there is **no rail split**, and
+`lead_revenue` and `lead_wallet_spend` are the same number.
+
+Read from `businessDataset.LeadPayments` **directly, not from `reporting.v_lead_model_daily`**, for
+one reason: the view does not exclude test drivers (2 rows, ₹90) and every other stream here does.
+Definitions are otherwise identical.
+
+⚠ **The ₹5,000 panel advance deposits are deliberately excluded** (owner's decision 2026-09-16). A
+refundable security deposit is not consideration for a supply — GST would arise only when one is
+forfeited or adjusted against a purchase. **108 deposits worth ₹5,40,000 across Aug + Sep 2026, about
+₹82,373 of GST**, so this is not a rounding call: revisit it with the CA if the panel's deposit terms
+change. §31 and the Financials sheet treat them the same way. They live in
+`businessDataset.LeadAdvanceDeposit`, which this export does not read at all.
+
+⚠ **It cannot double-count.** A lead debit lands in `Wallet category='others'` with a NULL
+`subcategory`, which no other stream reads, and `paymentDetails_ledgerId` matches neither
+`Wallet.walletTxId` nor `Wallet.referenceId` (0 of 110, both ways) — so `others` is a strict superset
+of lead spend. It does not collide with Wallet Subscription either: 0 shared ledger ids against
+`driverWalletTransactions`.
+
+⚠ **No refund netting** — `LeadPayments` has no refund column; `paymentDetails_status = TRUE` is the
+only success signal. **The panel launched 2026-08-11**, so April–July are legitimately ₹0.
 
 ### ⚠ Wallet Subscription — a membership bought with wallet balance
 

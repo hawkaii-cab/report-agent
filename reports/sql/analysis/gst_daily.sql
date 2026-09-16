@@ -1,11 +1,11 @@
--- GST base per IST day for the five taxable streams: subscription (gateway), booking, suvidha
--- (wallet-paid), suvidha (direct / gateway) and subscription bought from wallet balance.
--- Feeds service/gst-drive-export.js. Parameters: @from, @to.
+-- GST base per IST day for the six taxable streams: subscription (gateway), booking, suvidha
+-- (wallet-paid), suvidha (direct / gateway), subscription bought from wallet balance, and lead
+-- purchases. Feeds service/gst-drive-export.js. Parameters: @from, @to.
 --
 -- THE ONE RULE. Every `*_base` below is a GST-INCLUSIVE amount actually earned. The sheet then
 -- applies, per stream:
 --     taxable value = base / 1.18          GST payable = base - taxable value
--- which is the same thing as base * 0.18/1.18. 18% on all five streams, confirmed 2026-09-16.
+-- which is the same thing as base * 0.18/1.18. 18% on all six streams, confirmed 2026-09-16.
 --
 -- ⚠ WHAT COUNTS AS "BASE" IS NOT THE GROSS FIGURE. Each stream is reduced by what is not a taxable
 -- supply, and every deduction is emitted as its own column so the walk from gross to base stays
@@ -63,6 +63,36 @@
 -- ⚠ NO REFUND NETTING IS POSSIBLE on this stream — driverWalletTransactions carries no refund /
 -- referenceId column, so a refunded membership would stay counted. There are none to date; if the
 -- flow starts issuing them this has to move to a source that carries the link.
+--
+-- ⚠ LEADS ARE A SIXTH STREAM, added 2026-09-16. A trip nobody called is repriced as a lead and a
+-- driver pays to unlock the customer's number — a taxable supply like any other. The money comes out
+-- of the wallet, so like wallet subscription it never touches Payments.
+--
+-- Read from businessDataset.LeadPayments directly rather than reporting.v_lead_model_daily, for one
+-- reason only: the view does not exclude test drivers (2 rows, Rs 90) and every other stream here
+-- does. Definitions are otherwise identical — `paymentDetails_status = TRUE` is the success filter,
+-- and rows bucket on `paymentDetails_at`, the day the payment actually went through.
+--
+-- ⚠ EVERY LEAD PURCHASE IS WALLET-FUNDED — 1,283 of 1,283 rows carry
+-- paymentDetails_source = 'wallet' (verified 2026-09-16), so unlike suvidha there is no rail split
+-- to make: lead_revenue and lead_wallet_spend are the same number. The filter is written anyway so a
+-- gateway-funded purchase, if one ever appears, is visible rather than silently folded in.
+--
+-- ⚠ THE Rs 5,000 PANEL ADVANCE DEPOSITS ARE DELIBERATELY NOT HERE (owner's decision 2026-09-16). A
+-- refundable security deposit is not consideration for a supply — GST would arise only when it is
+-- forfeited or adjusted against a purchase. 108 deposits worth Rs 5,40,000 across Aug + Sep 2026,
+-- about Rs 82,373 of GST, so this is not a rounding decision: revisit it with the CA if the panel's
+-- deposit terms change. §31 and the Financials sheet treat them the same way.
+--
+-- ⚠ It cannot double-count. A lead debit lands in Wallet category='others' with a NULL subcategory,
+-- which no other stream here reads, and LeadPayments.paymentDetails_ledgerId matches neither
+-- Wallet.walletTxId nor Wallet.referenceId (0 of 110, both ways) — so `others` is a strict SUPERSET
+-- of lead spend and LeadPayments is the only usable source. It does not overlap the wallet
+-- subscription stream either: 0 shared ledger ids against driverWalletTransactions.
+--
+-- ⚠ NO REFUND NETTING — LeadPayments carries no refund column; `paymentDetails_status = TRUE` is the
+-- only success signal. The panel launched 2026-08-11, so every month before August 2026 is
+-- legitimately zero, not missing.
 --
 -- ⚠ BOOKING IS THE WALLET DEBIT, NOT businessDataset.TripsConfirmed. The two agree exactly in some
 -- months and not others (38 of 122 days differ over FY 2025-26); the wallet debit is the money that
@@ -148,6 +178,22 @@ book AS (
     SUM(IF(NOT is_refunded AND NOT is_test, amount, 0))     AS base
   FROM wal WHERE category = 'booking' GROUP BY 1
 ),
+-- Lead purchases. Wallet-funded in every row to date, so there is no rail dimension; the only
+-- deduction is test drivers, and the Rs 5,000 panel deposits are a different table entirely
+-- (LeadAdvanceDeposit) and are not read here at all.
+lead AS (
+  SELECT
+    DATE(paymentDetails_at, 'Asia/Kolkata')                                  AS istDate,
+    SUM(amount)                                                              AS gross,
+    SUM(IF(IFNULL(driverDetails_id IN (SELECT driverId FROM test), FALSE), amount, 0)) AS test_amt,
+    SUM(IF(IFNULL(driverDetails_id IN (SELECT driverId FROM test), FALSE), 0, amount)) AS base,
+    COUNTIF(NOT IFNULL(driverDetails_id IN (SELECT driverId FROM test), FALSE))        AS purchases
+  FROM `bwi-cabswalle.businessDataset.LeadPayments`
+  WHERE paymentDetails_status = TRUE
+    AND paymentDetails_at IS NOT NULL
+    AND DATE(paymentDetails_at, 'Asia/Kolkata') BETWEEN DATE(@from) AND DATE(@to)
+  GROUP BY 1
+),
 -- Subscription bought from wallet balance. Already test-driver-filtered and IST-bucketed by the
 -- view, and no refund link exists, so gross and base are the same figure — there is nothing to
 -- deduct. Kept as its own CTE rather than folded into `sub` so the sheet can show the two rails
@@ -210,11 +256,18 @@ SELECT
 
   -- subscription bought from wallet balance (nothing deductible — see the note above)
   IFNULL(memb.base, 0)                                               AS memb_base,
-  IFNULL(memb.purchases, 0)                                          AS memb_purchases
+  IFNULL(memb.purchases, 0)                                          AS memb_purchases,
+
+  -- lead purchases (test drivers the only deduction; panel deposits excluded entirely)
+  IFNULL(lead.gross, 0)                                              AS lead_gross,
+  IFNULL(lead.test_amt, 0)                                           AS lead_test,
+  IFNULL(lead.base, 0)                                               AS lead_base,
+  IFNULL(lead.purchases, 0)                                          AS lead_purchases
 FROM days d
 LEFT JOIN sub  ON sub.istDate  = d.istDate
 LEFT JOIN book ON book.istDate = d.istDate
 LEFT JOIN swal ON swal.istDate = d.istDate
 LEFT JOIN sdir ON sdir.istDate = d.istDate
 LEFT JOIN memb ON memb.istDate = d.istDate
+LEFT JOIN lead ON lead.istDate = d.istDate
 ORDER BY d.istDate

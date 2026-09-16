@@ -185,15 +185,21 @@ month are written as 0.00 so each file still spans the full calendar month.
 
 `sheet:gst` writes `Cabswale / GST data / GST Summary FY <y>-<yy>` plus the working in
 `Calculations / FY <y>-<yy> /`. **Runs in the Monday 05:30 IST weekly job** (key `gst`, ~3s) and is
-idempotent. One rule on all five streams: `net = base / 1.18`, `GST = base − net` (18%, one
+idempotent. One rule on all six streams: `net = base / 1.18`, `GST = base − net` (18%, one
 `GST_RATE` constant). BUSINESS_REPORT_LOGIC.md §39 is the full spec.
 
-Five streams: **Subscription** (`Payments category='subscription'`), **Booking** (`Wallet` debit
+Six streams: **Subscription** (`Payments category='subscription'`), **Booking** (`Wallet` debit
 `category='booking'`), **Suvidha Wallet** (`Wallet` debit `category='suvidha'`), **Suvidha Direct**
-(`Payments category='suvidha'` — gateway) and **Wallet Subscription** (`v_membership_wallet_daily`
-— a membership bought with wallet balance; zero before 2026-08-25, when the flow went live).
+(`Payments category='suvidha'` — gateway), **Wallet Subscription** (`v_membership_wallet_daily` — a
+membership bought with wallet balance; zero before 2026-08-25) and **Lead** (`LeadPayments` — 100%
+wallet-funded, so no rail split; zero before the panel launched 2026-08-11).
 None can double-count: the two suvidha rails share no rows (0 of 36,659 checked), and the wallet
-membership debit sits in `category='others'`, which no other stream reads.
+membership and lead debits both sit in `category='others'`, which no other stream reads — and they
+share no ledger ids with each other.
+
+⚠ **The ₹5,000 lead panel advance deposits are excluded** — a refundable deposit is not
+consideration for a supply. ₹5,40,000 across Aug+Sep 2026 (~₹82,373 GST) sits outside the sheet by
+decision, not oversight; revisit with the CA if the deposit terms change.
 
 ⚠ **Naming is deliberately odd.** Per-stream "Revenue" columns are **GROSS** (GST-inclusive); the
 closing "Total Revenue" is **NET**. Chain: `Total Gross Revenue / 1.18 = Total Revenue`, difference is
@@ -202,7 +208,7 @@ closing "Total Revenue" is **NET**. Chain: `Total Gross Revenue / 1.18 = Total R
 
 ⚠ **Both suvidha Revenue columns are the SERVICE CHARGE only**; the government tax inside a suvidha
 payment (~₹17 lakh/month) is a pass-through and is excluded from `Total Gross Revenue` too. GST is
-15.25% of the revenue beside it in all five streams — the one-glance check.
+15.25% of the revenue beside it in all six streams — the one-glance check.
 
 ⚠ **The base is deliberately NOT the gross.** Refunded charges and test drivers come out first, so
 these sit ~₹24,600 below the Financials sheet's raw Collection rows over Apr–Aug. Shown per day on
