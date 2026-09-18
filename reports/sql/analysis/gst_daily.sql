@@ -198,6 +198,22 @@ lead AS (
 -- view, and no refund link exists, so gross and base are the same figure — there is nothing to
 -- deduct. Kept as its own CTE rather than folded into `sub` so the sheet can show the two rails
 -- separately, the way the two suvidha rails are shown.
+-- Subscription bought from wallet balance. Reads reporting.v_membership_wallet_daily, which since
+-- 2026-09-17 is the SINGLE definition of "a membership bought from wallet" and is shared with the
+-- daily report's "Membership (part of Other)" card — previously the two deliberately differed, and
+-- they no longer do. That view already excludes test drivers, already excludes the phone-number
+-- transfers / bonus / reverse rows that are not a sale, and is already IST-bucketed (its createdAt
+-- is a DATE, not a timestamp), so none of that work is repeated here.
+--
+-- ⚠ It cannot double-count against anything else in this query. The debit sits in Wallet
+-- category='others', which is not one of the categories read above; the wallet TOP-UP that funded it
+-- was Payments category='wallet', also not read. Against the SUBSCRIPTION stream it was checked row
+-- by row: 19 of the 23 rows that share a driver-day with a Payments subscription row are
+-- COMPLEMENTARY HALVES of one sale (wallet Rs 500 + scanner Rs 49 = the Rs 549 plan), so both
+-- halves belong in the base; only 4 rows (Rs 1,498) are genuinely ambiguous.
+--
+-- ⚠ NO REFUND NETTING IS POSSIBLE on this stream — driverWalletTransactions carries no refund /
+-- referenceId column, so a refunded membership would stay counted. There are none to date.
 memb AS (
   SELECT
     istDate,

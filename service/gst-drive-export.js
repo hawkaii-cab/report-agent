@@ -229,7 +229,8 @@ const SUMMARY_BANNER = () =>
   "supply, so GST would arise only when one is forfeited or adjusted against a purchase. 108 deposits worth Rs 5,40,000 " +
   "across Aug + Sep 2026 sit outside this sheet by decision, not by oversight. " +
   "Wallet Subscription = a membership bought with WALLET BALANCE rather than a card " +
-  "(reporting.v_membership_wallet_daily <- production.driverWalletTransactions, msg='Membership purchase'). It never touches " +
+  "(reporting.v_membership_wallet_daily <- production.driverWalletTransactions, type='debit' and the membership-message " +
+  "rule). It never touches " +
   "Payments, so the Subscription column above misses it entirely. The flow went live 2026-08-25, so every month before " +
   "August 2026 is legitimately zero, not missing. " +
   "Suvidha Wallet = suvidha paid from wallet balance (businessDataset.Wallet debits). " +
@@ -318,8 +319,11 @@ const MEMB_DAILY_COLUMNS = [
 
 const MEMB_DAILY_BANNER =
   "Subscription bought with WALLET BALANCE rather than a card, one row per IST day. " +
-  "Source: reporting.v_membership_wallet_daily <- production.driverWalletTransactions where msg='Membership purchase' and " +
-  "type='debit'. " +
+  "Source: reporting.v_membership_wallet_daily <- production.driverWalletTransactions, type='debit' and the " +
+  "membership-message rule: the new flow's own fixed message ('Membership purchase', 'Membership purchase (N days)' for a " +
+  "pro-rata plan, or the bare 'membership' - fixed since 2026-09-16), OR, for the days before it, a support agent's " +
+  "free-text note that names a membership, minus three that are not a sale (a membership moved to another phone number, " +
+  "'transfer from membership' which is the reverse direction, and a membership bonus). " +
   "\u26a0 Read from that view, NOT from businessDataset.Wallet, because a membership debit is indistinguishable inside Wallet: " +
   "it lands under category='others' with a NULL subcategory and nothing that names it. The only identifier is the free-text " +
   "msg, and Wallet has no message column. " +

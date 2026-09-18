@@ -190,8 +190,8 @@ idempotent. One rule on all six streams: `net = base / 1.18`, `GST = base − ne
 
 Six streams: **Subscription** (`Payments category='subscription'`), **Booking** (`Wallet` debit
 `category='booking'`), **Suvidha Wallet** (`Wallet` debit `category='suvidha'`), **Suvidha Direct**
-(`Payments category='suvidha'` — gateway), **Wallet Subscription** (`v_membership_wallet_daily` — a
-membership bought with wallet balance; zero before 2026-08-25) and **Lead** (`LeadPayments` — 100%
+(`Payments category='suvidha'` — gateway), **Wallet Subscription** (`v_membership_wallet_daily` — every
+membership debit, in-app or agent-keyed) and **Lead** (`LeadPayments` — 100%
 wallet-funded, so no rail split; zero before the panel launched 2026-08-11).
 None can double-count: the two suvidha rails share no rows (0 of 36,659 checked), and the wallet
 membership and lead debits both sit in `category='others'`, which no other stream reads — and they
@@ -223,6 +223,17 @@ reported as `Unallocated` rather than imputed. The direct rail has no such hole.
 `driverId` and would silently drop every driver-less (vendor) subscription payment, which *is*
 taxable.
 
+⚠ **Wallet Subscription reads `v_membership_wallet_daily`, which since 2026-09-17 is the SINGLE
+definition of "a membership bought from wallet"** — shared with the daily report's "Membership (part
+of Other)" card (previous-day, MTD and FY) and, via a duplicated predicate, with
+`service/campaign-sheet.js`. **One number everywhere.** Two branches since 2026-09-18: **(a) the
+flow's own fixed message** — `Membership purchase`, `Membership purchase (N days)` for a pro-rata
+plan, or the bare `membership` — matched by an anchored regex that takes any day count and either
+case, and **(b)** the free-text agent notes that preceded it (`LOWER(msg) LIKE '%member%'` minus
+phone-number transfers, the reverse direction and bonuses). Never a literal list: the rule cannot
+silently miss a new spelling or day count. **BUSINESS_REPORT_LOGIC §5.2 owns the reasoning; do not
+narrow it back to an exact match.**
+
 ⚠ **The window moves itself: 1 April of the current FY → yesterday IST.** A new month appears as a
 new row on the first run inside it, so **the last row is always month-to-date, never final**. Both the
 summary title and the Calculations subfolder carry the FY *deliberately* — `openOrCreate()` matches on
@@ -232,7 +243,9 @@ name, so without it 1 April would overwrite the whole previous year with an empt
 
 `sheet:campaign` writes conversion status back into the wallet-reactivation campaign sheet, and **does** run inside the 04:00 IST job (`function.js`, non-fatal, after the finance refresh). It owns exactly three columns per tab — `driverName`, `membership_bought`, `app_active` — locates them by header name, and leaves every other cell alone, so a re-run is a pure overwrite.
 
-**The conversion is a wallet DEBIT, not a recharge.** Drivers are contacted to spend an idle balance on a membership, so `msg = 'Membership purchase'` is the signal; tracking `'Wallet recharge'` reports a permanent zero (the 1,500-driver tab had **zero** recharges in the 14 days around its campaign).
+**The conversion is a wallet DEBIT, not a recharge.** Drivers are contacted to spend an idle balance on a membership, so a membership debit is the signal; tracking `'Wallet recharge'` reports a permanent zero (the 1,500-driver tab had **zero** recharges in the 14 days around its campaign).
+
+⚠ **Any membership debit counts, widened 2026-09-17** — the same two-branch predicate as `reports/sql/v_membership_wallet_daily.sql` (the new flow's fixed message, or a pre-2026-09-16 agent note), duplicated here because this query needs rows per driver while the view is per day. **Keep the two in sync.** It was `msg = 'Membership purchase'` alone, which reported **66 drivers as a miss who had actually converted** through a back-office agent or on a pro-rata `(N days)` plan.
 
 **Each tab is measured from its OWN campaign date**, cumulatively — a driver targeted 26 Aug who converts 29 Aug still counts. The date comes from the tab's `campaignDate` column, else it is parsed out of the tab title (`450-549(26 aug)` → 2026-08-26; the regex requires the day digits to sit immediately before the month word, so `(2nd 27 aug)` resolves to the 27th). **A tab whose date resolves to nothing is skipped**, never silently measured against today.
 

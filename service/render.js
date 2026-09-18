@@ -2093,8 +2093,9 @@ const COVER_KPIS = [
       { key: "lead_wallet_consumption", label: "Wallet Lead Consumption" },
       // Membership paid for out of the driver wallet — the in-app "buy membership from wallet"
       // flow, live since 2026-08-25. Source-filtered at the view
-      // (`v_membership_wallet_daily`, production.driverWalletTransactions msg='Membership
-      // purchase'), NOT derived from businessDataset.Wallet: a membership debit is
+      // (`v_membership_wallet_daily`: the flow's own fixed message since 2026-09-16 — 'Membership
+      // purchase', 'Membership purchase (N days)', bare 'membership' — plus the free-text agent
+      // notes that preceded it), NOT derived from businessDataset.Wallet: a membership debit is
       // indistinguishable there (category 'others', NULL subcategory) and Wallet has no
       // message column at all.
       //

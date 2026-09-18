@@ -274,7 +274,7 @@ Source for all: **`businessDataset.Wallet`**, test drivers excluded, bucketed by
 | **Hold Amount (Guaranteed Trips)** (`guaranteed_hold_amount`) | from `businessDataset.guaranteedTrips`: `SUM(advanceAmount)` where `status IN ('driverAssigned','driverAssigningManually','tripLocked','started')`, by `createdAt` day. **Not** part of Wallet Consumption. |
 | **Border Tax / State Tax Check / Challan Check Wallet** (`suvidha_*_wallet`) | `v_suvidha_wallet_daily` subcategory splits — see SUVIDHA_LOGIC §3. |
 | **Wallet Lead Consumption** (`lead_wallet_consumption`) | **Not from `Wallet`** — `v_lead_model_daily.lead_wallet_spend` ← `businessDataset.LeadPayments`, `SUM(amount)` where `paymentDetails_status = TRUE` **AND `paymentDetails_source = 'wallet'`**, by `paymentDetails_at` IST day. A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Lead Panel (part of Other)". |
-| **Wallet Membership Consumption** (`membership_wallet_consumption`) | **Not from `Wallet`** — `v_membership_wallet_daily.amount` ← `production.driverWalletTransactions`, `SUM(amount)` where **`msg = 'Membership purchase'` AND `type = 'debit'`**, test drivers excluded, by `createdAt` (already an IST `DATE`). A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Membership (part of Other)". |
+| **Wallet Membership Consumption** (`membership_wallet_consumption`) | **Not from `Wallet`** — `v_membership_wallet_daily.amount` ← `production.driverWalletTransactions`, `SUM(amount)` where **`type = 'debit'` AND the membership-message rule of §5.2** (the new flow's fixed message, or a pre-2026-09-16 agent note minus the three non-sale exclusions), test drivers excluded, by `createdAt` (already an IST `DATE`). A **named sub-part of `others_consumption`**, not a fourth sibling. Breakdown label "Membership (part of Other)". |
 | **Membership Purchases (Wallet)** (`membership_wallet_purchases`) | `v_membership_wallet_daily.purchases` — `COUNT(*)` over exactly the same filter. The volume behind the money above. Unit `count`, not ₹. |
 
 **Check:** Wallet Consumption = Booking + Suvidha + Other. **Lead and Membership are both inside Other — do not add either to that sum.**
@@ -322,7 +322,7 @@ memberships that spend bought. Rendered as **two** KPI cards — **Wallet Member
 | | |
 |---|---|
 | **Source** | `production.driverWalletTransactions` (view `reports/sql/v_membership_wallet_daily.sql`) |
-| **Filter** | `msg = 'Membership purchase'` **AND** `type = 'debit'`, `partnerId` not in `businessDataset.TestingDriverId` |
+| **Filter** | `type = 'debit'` **AND** (the new flow's fixed message **OR** a legacy free-text note minus three exclusions — the SQL is below), `partnerId` not in `businessDataset.TestingDriverId` |
 | **Bucket** | `createdAt` — a `DATE` column that is **already IST**, so no `DATE(x, 'Asia/Kolkata')` call |
 | **Formulas** | `membership_wallet_consumption = SUM(amount)` · `membership_wallet_purchases = COUNT(*)` |
 | **Live since** | 2026-08-25 (the first day is test-driver rows only; first real day 2026-08-26) |
@@ -341,7 +341,85 @@ sub-part of Other, reported for visibility. Verified by joining `transactionId` 
 test drivers are out of both (2026-08-26: 32 txns / ₹15,268 on both sides). Adding it as a
 fourth term double-counts.
 
-⚠ **`msg = 'Membership purchase'` is matched EXACTLY, not with `LIKE '%member%'`.** That exact
+⚠ **THE NEW FLOW'S OWN LOGIC, ADDED 2026-09-18.** The membership-from-wallet flow now writes a
+**fixed** message, in one of three shapes and nothing else:
+
+| Message | What it is |
+|---|---|
+| `Membership purchase (27 days)` | a pro-rata plan — the day count varies with what is left of the plan |
+| `Membership purchase` | the plain full-plan message |
+| `membership` | the bare one |
+
+They are matched as **their own branch**, anchored over the whole message, so the flow's output is
+recognised on its own terms and **can never be dropped by one of the free-text exclusions** that were
+written for hand-typed notes. The regex takes **any** day count and either case, so a new pro-rata
+plan length needs no code change — only a genuinely new *wording* would.
+
+**The handover is visible in the data**: the last hand-typed agent note is **2026-09-15**, the first
+`(N days)` and bare `membership` rows are **2026-09-16**, and from that day **100% of membership
+wallet debits match the fixed message** (26 rows 09-16, 25 rows 09-17, 13 by midday 09-18 — legacy
+branch zero on all three). So the free-text branch is now **history**: it is kept because the numbers
+before 2026-09-16 depend on it, not because it still catches anything. **A free-text row appearing
+after the handover means an agent went around the flow** — worth a look, not a silent miss.
+
+**It moved no number.** Every one of the three fixed messages already contained "member" and tripped
+none of the exclusions, so the rule returns exactly what it returned before the split — 706 rows /
+₹3,41,307 all-time, ₹2,84,316 FY 2026-27 to 18 Sep, **zero days differing**. The change buys
+explicitness and immunity from the heuristics, not a restatement. `service/campaign-sheet.js` carries
+the same two-branch predicate (verified: the same 562 drivers since 2026-08-26, no difference).
+
+⚠ **WIDENED 2026-09-17 FROM `msg = 'Membership purchase'` TO EVERY MEMBERSHIP DEBIT.** The view is
+now the **single definition** of "a membership bought from wallet", shared by all three consumers —
+this card (previous-day, **month-to-date and financial-year**), §39's GST Wallet Subscription stream,
+and `service/campaign-sheet.js` (which duplicates the predicate because it needs rows per driver).
+**One number everywhere**, on the owner's decision; the brief split introduced earlier the same day
+is gone.
+
+The exact match only ever saw the in-app button and missed two whole classes:
+1. **the same in-app flow on a pro-rata plan** — `Membership purchase (27 days)` and friends, live
+   from 2026-09-16. A literal list would need extending by hand for every new day-count.
+2. **back-office conversions** — an agent moves a driver's idle wallet balance into a membership and
+   types the note themselves (`for membership`, `convert into membership plan`, `charge for
+   membership`, ~40 spellings). Real memberships, really paid for from wallet.
+
+Together these are **₹67,747 of the ₹2,69,865** FY 2026-27-to-17-Sep total.
+
+**A rule, not a list, and the two were proven equivalent (2026-09-17):** the predicate returns
+exactly the 689 rows / ₹3,31,795 that the owner's explicit 43-string list returns, and unlike a list
+it cannot silently miss a new spelling. **Do not replace it with a literal `IN (...)`.**
+
+```sql
+type = 'debit' AND (
+  -- (a) the new flow, from 2026-09-16: its fixed message, any day count, either case
+  REGEXP_CONTAINS(TRIM(msg), r'(?i)^membership(\s+purchase)?(\s+\(\s*\d+\s*days?\s*\))?$')
+  -- (b) history, to 2026-09-15: free-text agent notes, minus the three non-sale exclusions
+  OR (
+    LOWER(msg) LIKE '%member%'
+    AND STRPOS(msg,'+91') = 0
+    AND LOWER(msg) NOT LIKE '%another number%'
+    AND LOWER(msg) NOT LIKE '%this no%' AND LOWER(msg) NOT LIKE '%this number%'
+    AND LOWER(msg) NOT LIKE '%transfer from membership%'
+    AND LOWER(msg) NOT LIKE '%bonus%'
+  )
+)
+```
+
+⚠ **The three exclusions are the point of the rule** — membership debits that are **not a sale**,
+₹7,846 together: a membership **moved to another phone number** (17 rows, already sold and counted
+once), `transfer from membership` (money coming back out), and `monthly Membership Bonus cab coins`
+(a grant, no consideration).
+
+⚠ **Not a double-count against Subscription, checked row by row.** 23 rows share a driver-day with a
+subscription `Payments` row, but **19 of the 23 are complementary halves of one sale** — wallet ₹500
++ scanner ₹49 = the ₹549 plan, which the agent notes say outright (`...and difference amount charged
+on scanner`). Both halves are consideration and both belong in the base. Only **4 rows (₹1,498,
+₹229 of GST)** are genuinely ambiguous.
+
+⚠ **No cutoff date**, by the owner's decision 2026-09-17 — and none is needed now. The new process
+landed on **2026-09-16**, its logic is branch (a), and the back-office spellings stopped the day
+before, so branch (b) went quiet by itself rather than needing a date nobody would remember to set.
+
+⚠ **Historically** `msg = 'Membership purchase'` was matched EXACTLY, not with `LIKE '%member%'`. That exact
 string is the system-generated message from the in-app "pay for membership from wallet" flow.
 The free-text messages that merely mention membership — `'convert into membership plan'`,
 `'transferred to membership '`, `'He wants to take the 549/- membership plan.'` and **155 distinct
@@ -3024,14 +3102,33 @@ constant (`GST_RATE`) so it cannot be changed on two streams and missed on the t
 | **Booking** | `businessDataset.Wallet` `type='debit' AND category='booking'`, IST day of `createdAt` | `SUM(amount)` over debits no refund credit points at, test drivers excluded |
 | **Suvidha Wallet** | `businessDataset.Wallet` `type='debit' AND category='suvidha'` | `SUM(suvidhaServiceCharge)` on the same kept debits — **the service charge only** |
 | **Suvidha Direct** | `businessDataset.Payments` `category='suvidha'` — gateway (razorpay / upi) | `SUM(suvidhaServiceCharge × kept_factor)`, test drivers excluded — **the service charge only** |
-| **Wallet Subscription** | `reporting.v_membership_wallet_daily` ← `production.driverWalletTransactions` `msg='Membership purchase'` | `SUM(amount)` — nothing deductible, see below |
+| **Wallet Subscription** | `reporting.v_membership_wallet_daily` ← `production.driverWalletTransactions` `type='debit'`, the membership-message rule of §5.2 | `SUM(amount)`, test drivers excluded — nothing else deductible |
 | **Lead** | `businessDataset.LeadPayments` `paymentDetails_status = TRUE`, IST day of `paymentDetails_at` | `SUM(amount)`, test drivers excluded — panel deposits **not** included |
 
 FY 2026-27 to 15 Sep, GST: Subscription ₹20,59,778 · Booking ₹5,82,006 · Suvidha Wallet ₹41,927 ·
 Suvidha Direct ₹2,64,627 · Wallet Subscription ₹32,300 · Lead ₹8,954 · **Total ₹29,89,592** on
 ₹1,95,98,438 of gross revenue.
 
-### ⚠ Lead — wallet-funded, and deposits are out
+### ⚠ Wallet Subscription — one shared definition with the report
+
+Widened **2026-09-17**. It reads `reporting.v_membership_wallet_daily`, which on the same day became
+the **single definition** of "a membership bought from wallet" — the same number the daily report's
+"Membership (part of Other)" card shows in its previous-day, month-to-date and financial-year
+sections, and the same predicate `service/campaign-sheet.js` uses. **§5.2 owns the full reasoning**:
+the rule, why it is a rule and not a 43-string list, the three exclusions, and the row-by-row check
+that the overlap with Subscription is complementary halves rather than duplicates.
+
+Effect on the filing figure, FY 2026-27 to 17 Sep: **₹2,69,865 of base, ₹41,166 of GST**, up from
+₹2,12,642 / ₹32,437 under the old exact match. April, May and June stop reading ₹0 — back-office
+conversions existed there all along and were simply invisible.
+
+**2026-09-18 — the new flow's fixed message is now matched as its own branch** (§5.2: `Membership
+purchase`, `Membership purchase (N days)`, bare `membership`), so a pro-rata plan or a new day count
+can never fall out of the taxable base through a free-text exclusion. **The filing figure did not
+move** — the three messages were already inside the widened rule; FY 2026-27 to 18 Sep is
+₹2,84,316 of base.
+
+### ⚠ Lead — wallet-funded, and deposits are out### ⚠ Lead — wallet-funded, and deposits are out
 
 Added 2026-09-16. A trip nobody called is repriced as a lead; a driver pays to unlock the customer's
 number. **Every lead purchase is wallet-funded** — 1,283 of 1,283 rows carry
