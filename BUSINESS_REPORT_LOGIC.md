@@ -1020,7 +1020,11 @@ The rollup is **unchanged**: `reports/lead-model.js` still emits every row docum
 
 **Not in the summary:** the 9-stage funnel table, the revenue and advance-deposit trend charts, driver adoption and the top-buyer table, marketplace health, and the refund watch. The one-line verdict under the diagram quotes each share against the stage it branches from (wasted÷created, converted÷wasted, sold÷converted), matching the diagram exactly.
 
-**Distribution.** `LEAD_CFG` renders `out/lead-report-<date>.pdf` (`npm run report:lead:pdf`, or `MERGED`/`PRODUCT`-style `LEAD=true`). `function.js` renders and uploads it nightly to its own rolling Drive folder — `REPORT_KINDS.lead` in `service/drive.js`, folder `16AJuNC7URm5lvJUEY-ocTlEpDGHis7A3`, overridable with `DRIVE_LEAD_FOLDER_ID` — pruned to the newest 7 like the other two. The business report's closing page carries a third **"Lead Model Detailed Report"** button (its own row, so three buttons never overflow the width) resolving to `lead-report-latest.pdf`, and the summary block links to the same URL. Both degrade to unlinked text if the folder id is blanked, and the closing-page sentence names only the reports that actually have a button.
+**Distribution.** `LEAD_CFG` renders `out/lead-report-<date>.pdf` (`npm run report:lead:pdf`, or `MERGED`/`PRODUCT`-style `LEAD=true`). `function.js` renders and uploads it nightly to its own rolling Drive folder — `REPORT_KINDS.lead` in `service/drive.js`, folder `16AJuNC7URm5lvJUEY-ocTlEpDGHis7A3`, overridable with `DRIVE_LEAD_FOLDER_ID` — pruned to the newest 7 like the other two. ⚠ Pruning can only remove a file the Drive writer **owns**: `canDelete` and `canTrash` are both FALSE for a non-owner, so the 20 reports uploaded across these three folders by `vivek.rawat@cabswale.in` before the 2026-09-08 identity change are permanently stuck. Since 2026-09-18 `cleanupOldReports()` skips them up front and reports a count instead of retrying 20 doomed deletes every morning; removing them for good is a human action by their owner. The rolling window itself is unaffected — everything uploaded since the change is owned by the writer and prunes normally.
+
+⚠ **The three `<prefix>-latest.pdf` files are RECLAIMED automatically** (`uploadReport()`, 2026-09-18). Each was *created* once — suvidha and product on 2026-07-30, lead on 2026-08-19 — by `vivek.rawat@cabswale.in`, and only ever had its content replaced since, so it kept that owner while every dated file beside it is owned by the writer. Editor covers a content update, which is why nothing ever failed, but an unowned `-latest` is a single point of failure: if that account is suspended the three closing-page buttons die together. Editor *does* grant `canRename`, so on the first run after this change the old file is renamed to `<prefix>-latest-superseded-<date>.pdf` and a fresh `-latest.pdf` is created under the writer. One-shot — the replacement is owned, so later runs take the plain update path — and it re-arms by itself if the identity changes again.
+
+⚠ **The superseded file is renamed, not deleted, on purpose.** Reports already WhatsApp'd carry the OLD fileId in their buttons; leaving it live (it keeps the folder's `anyone: reader`) means those links still open a copy frozen at that date rather than 404ing. Today's PDF is pushed into it immediately before the rename, so even the report rendered minutes earlier in the same run opens the correct file. The new name matches neither `kind.latestName` nor `kind.nameRe`, so neither the `-latest` lookup nor pruning ever touches it again — it is inert clutter only its owner can remove. **A new `-latest.pdf` inherits `anyone: reader` from its folder** (verified against a dated file created by the writer), so the public link keeps working without an explicit permission call. The business report's closing page carries a third **"Lead Model Detailed Report"** button (its own row, so three buttons never overflow the width) resolving to `lead-report-latest.pdf`, and the summary block links to the same URL. Both degrade to unlinked text if the folder id is blanked, and the closing-page sentence names only the reports that actually have a button.
 
 Because the detail report is a **filter** over the same section code rather than a fork, summary and detail cannot drift apart — the only thing that changes between them is which of the two functions runs.
 
@@ -2996,9 +3000,18 @@ write would render them in scientific notation and lose the trailing digits.
 
 324k rows x 8 columns is ~2.6M cells, comfortably inside the **10,000,000-cell** per-spreadsheet cap,
 so this stays a single file — unlike the B2C trip and call exports, which are split per month. It
-sits in the root `Cabswale` folder as the only loose spreadsheet there, by request; `openOrCreate()`
-finds it **by name within that folder**, so moving it into a subfolder would make the next run create
-a second, empty `customerData` beside it rather than update this one.
+sits in the root `Cabswale` folder as the only loose spreadsheet there, by request.
+
+⚠ **It is pinned by file id, not by name-within-folder** (`resolveSheetId()`, added 2026-09-18).
+`openOrCreate()` matches on name **and parent**, and a folder literally named `Customer data` now sits
+at that same root — one drag away. A moved file would therefore have made the next run create a
+second, **empty** `customerData` beside it rather than update this one. `resolveSheetId()` instead
+looks the sheet up by name across every spreadsheet the **writer owns**, wherever it has been filed,
+and hands that id to `openOrCreate()`. `'me' in owners` keeps it from ever adopting a same-named
+sheet somebody else shared in, and **two matches is a hard error**, not a coin flip — a duplicate
+already exists and rewriting either one would strand the other while looking like a clean run.
+`CUSTOMER_DATA_SHEET_ID` pins an explicit id, skips the lookup, and is the way out of that error.
+The file still belongs at the root; it just no longer breaks the export if it moves.
 
 ---
 

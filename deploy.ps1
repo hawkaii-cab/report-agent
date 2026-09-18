@@ -37,6 +37,12 @@ $testRecipients = "+919083346516,+918882511472"
 
 # timeout=1500s mirrors the live fix (Sun/month-end folds extra rollups into the daily run);
 # do NOT drop back to 540s or a deploy reverts it.
+# memory=2Gi, raised from 1Gi on 2026-09-18 for the MONDAY weekly sheet job, not the daily run.
+# That job peaked at 57.5% of 1Gi on `driver_routes` (393k rows x 13 cols) while `customer_data`
+# (325k x 8) was still only a dry-run measurement; both now run in the same process, back to back,
+# and writeGrid() holds the BigQuery rows AND a full second copy of every cell at once. An OOM is
+# not a graceful per-export failure — the container dies and the whole job 500s. Same "do NOT drop
+# back" rule as the timeout above.
 # No --no-allow-unauthenticated here on purpose: passing it makes gcloud reconcile the Cloud
 # Run invoker IAM policy on every deploy (needs run.services.setIamPolicy, which co-workers may
 # lack -> 403). The function already exists and is already private, and omitting the flag PRESERVES
@@ -50,7 +56,7 @@ gcloud functions deploy $function `
   --project=bwi-cabswalle `
   --gen2 --region=$region --runtime=nodejs22 --source="$scriptDir" --entry-point=runDailyReport `
   --trigger-http `
-  --service-account="$SA" --memory=1Gi --cpu=1 --timeout=1500s `
+  --service-account="$SA" --memory=2Gi --cpu=1 --timeout=1500s `
   --set-env-vars="$envVars"
 
 # --- post-deploy smoke test: render the latest report and WhatsApp it to $testRecipients ---

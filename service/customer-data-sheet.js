@@ -14,8 +14,12 @@
 //
 // ⚠ Lives in the ROOT "Cabswale" Drive folder, not in a subfolder of its own — placed there by
 // request. It is the only loose spreadsheet at that level, so do not "tidy" it into a subfolder
-// without saying so: openOrCreate() finds the file BY NAME WITHIN THAT FOLDER, and moving it would
-// make the next run create a second, empty "customerData" beside it rather than update this one.
+// without saying so. A folder literally named "Customer data" now sits at that same root, one
+// drag away, and openOrCreate() matches a file BY NAME WITHIN A FOLDER -- so a moved file used to
+// mean the next run created a second, empty "customerData" beside it rather than updating this
+// one. resolveSheetId() below closes that hole: it looks the sheet up by name across everything
+// the writer OWNS, wherever it has been filed, and pins openOrCreate() to that id. A move no
+// longer breaks the export -- the file still belongs at the root, though.
 //
 // ⚠ Data is cut at YESTERDAY IST, never today — today is still accumulating signups, so including
 // it would make the row count fall as often as it rises between runs.
@@ -90,6 +94,45 @@ const banner = (cov, cutoff) => {
   );
 };
 
+// The one spreadsheet this export owns, wherever it currently sits.
+//
+// Looked up by name across everything the WRITER OWNS rather than by name-within-FOLDER_ID, so a
+// file that has been moved is found and rewritten instead of silently duplicated. The
+// `'me' in owners` clause stops it ever adopting a same-named sheet somebody else shared in.
+//
+// ⚠ Two matches is a hard STOP, not a coin flip: it means a duplicate already exists, and
+// rewriting either one would strand the other while looking like a clean run.
+// CUSTOMER_DATA_SHEET_ID pins an explicit id, skips the lookup, and is the way out of that error.
+//
+// Returns null on the very first run -- openOrCreate()'s signal to create the file in FOLDER_ID.
+async function resolveSheetId(drive) {
+  if (process.env.CUSTOMER_DATA_SHEET_ID) return process.env.CUSTOMER_DATA_SHEET_ID;
+  const res = await drive.files.list({
+    q:
+      `name = '${TITLE.replace(/'/g, "\\'")}' and ` +
+      `mimeType = 'application/vnd.google-apps.spreadsheet' and 'me' in owners and trashed = false`,
+    fields: "files(id, name, parents)",
+    pageSize: 10,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const files = res.data.files || [];
+  if (files.length > 1)
+    throw new Error(
+      `${files.length} spreadsheets named "${TITLE}" already exist ` +
+        `(${files.map((f) => f.id).join(", ")}) -- refusing to guess which one to rewrite. ` +
+        `Trash the duplicates, or pin one with CUSTOMER_DATA_SHEET_ID.`
+    );
+  if (!files.length) return null;
+  const [f] = files;
+  if (!(f.parents || []).includes(FOLDER_ID))
+    console.log(
+      `  note: "${TITLE}" now sits in ${(f.parents || []).join(", ") || "(no parent)"}, ` +
+        `not ${FOLDER_ID} -- updating it where it is`
+    );
+  return f.id;
+}
+
 async function syncCustomerDataSheet({ to = null } = {}) {
   const cutoff = to || process.env.CUSTOMER_DATA_TO || yesterdayIST();
   const [cov] = await query(COVERAGE_SQL, { to: cutoff });
@@ -118,7 +161,9 @@ async function syncCustomerDataSheet({ to = null } = {}) {
   }
 
   const { drive, sheets } = clients();
-  const { id, sheetId, created } = await openOrCreate(drive, sheets, FOLDER_ID, TITLE, TAB);
+  const { id, sheetId, created } = await openOrCreate(drive, sheets, FOLDER_ID, TITLE, TAB, {
+    fileId: await resolveSheetId(drive),
+  });
   await writeGrid(sheets, id, sheetId, TAB, COLUMNS, rows, banner(cov, cutoff));
 
   const url = sheetUrl(id);
