@@ -519,8 +519,11 @@ at 2026-07-17, the latter has `completedAt` NULL on all 7,123 rows.
 
 Writes the per-service Suvidha numbers into Drive as **native Google Sheets**, one folder per month:
 `Suvidha / FY <y> - <y+1> / <Month> / <Service>`. Six sheets per month, one per service, every
-metric a column, the tab named for the month. Refreshed inside the 04:00 IST job with the same rolling scope as the finance
-export (current IST month + the previous one for its first 3 days).
+metric a column, the tab named for the month. Refreshed in the **Monday 05:30 IST weekly job**
+(`service/weekly-sheets.js`, key `suvidha_drive`), which passes it the current IST month **and the
+previous one** on every run — so a month is closed out on the first Monday after it ends. Moved off
+the 04:00 daily job on 2026-09-07 (aggregate month files, no same-day consumer, and the daily run was
+at 1341s of its 1500s budget). These sheets are therefore up to **7 days** behind, not 1.
 
 | Column | Source | Definition |
 |---|---|---|

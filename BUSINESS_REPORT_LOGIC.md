@@ -784,18 +784,26 @@ Source: **`businessDataset.DriverDailySnapshot`** — the only sanctioned per-da
 
 View: `reporting.v_trips_daily` ← **`businessDataset.Trips`** (deduped by `tripId`; a trip belongs to the IST day of its **earliest** row) + **`businessDataset.TripsConfirmed`** (deduped by `tripId`, day of first confirmation).
 
+The weekly/monthly wrappers (`v_trips_weekly` / `v_trips_monthly`) carry the same columns; the merged report's THIS WEEK / THIS MONTH columns read them directly in `service/render.js`.
+
 | Number | Condition |
 |---|---|
 | **Trips Created** (`trips_created`) | `COUNT(DISTINCT tripId)` per day |
 | **Connected Trips** (`connected_trips`) | max `Connected_Call_Count` > 0 |
 | **Tried Trips** (`tried_trips`) | connected = 0 AND customer-triggered call count > 0 |
 | **Missed Trips** (`missed_trips`) | connected = 0 AND triggered = 0 |
+| **Google Ads Trips** (`google_ads_trips`) | earliest non-null `attribution_trafficSource` ∈ (`google_ads`, `googleads_ads`) — the second is a typo variant the tracker emits for the same source |
+| **Organic Trips** (`organic_trips`) | `created_trips - google_ads_trips` — a **residual**, so any trip with no attribution recorded counts as organic |
 | **One-Way / Round Trips** (`one_way_trips` / `round_trips`) | earliest non-null `tripType` = 'one-way' / 'round-trip' (NULL type trips counted in Created but neither split) |
 | **Trips Confirmed** (`trips_confirmed`) | distinct confirmed tripIds that day |
 | **Lead Cost** (`lead_cost`) | MTD-averaged Google Ads (§12) ÷ Trips Created (0 if no trips) |
 | **Trip Cost** (`trip_cost`) | MTD-averaged Google Ads ÷ Trips Confirmed (0 if none) |
 
-**Check:** Connected + Tried + Missed = Created.
+**Check:** Connected + Tried + Missed = Created. Google Ads + Organic = Created (organic is defined as the residual).
+
+⚠ **Attribution capture began 2026-09-01.** Every trip created before that day has `attribution` / `attribution_trafficSource` NULL in `businessDataset.Trips` (507,826 rows), so **Google Ads Trips reads 0 and Organic Trips reads 100% of Created for every pre-September day** — that is a tracking gap, not an organic surge. Coverage is also still partial on the days that do have it (2026-09-01: 340 of 942 trips tagged; 2026-09-02: 576 of 806), and because Organic is the residual, those untagged trips inflate Organic rather than showing as unknown. Read the split as a floor on Google Ads share until tagging reaches ~100%.
+
+The `attribution` column itself is a raw JSON string (`{"trafficSource":"google_ads","utm_source":"googleads","utm_medium":"cpc","utm_campaign":…,"gclid":…}`); the view reads the flattened sibling column `attribution_trafficSource`, never the JSON.
 
 ---
 
@@ -1472,6 +1480,8 @@ Each run **inserts a fresh row directly under the header** for the report day an
 | Repeat % for Leads | `businessDataset.LeadPayments` | of the leads sold **that day**, the share bought by drivers who took **2+ leads that same day**: group the day's purchases by driver, then `SUM(n WHERE n ≥ 2) / SUM(n) × 100`. Lead-weighted, not driver-weighted — both of a repeat buyer's leads count |
 | Depositors count | `businessDataset.LeadAdvanceDeposit` | active depositors **as of** that day: deposit paid on/before it, refund not released on/before it. Same reconstruction as `ACTIVE_DEPOSITORS_ASOF` in `reports/lead-model.js` — never the live `active` flag |
 | Total Deposit Amount | derived | depositors × ₹5,000 = the float **held** that day, not the day's intake |
+| Refund Count | `businessDataset.LeadAdvanceDepositPayment` | deposits **refunded out** that day: `status = 'refunded'`, bucketed on `DATE(updatedAt, IST)` |
+| Refund Amount | `businessDataset.LeadAdvanceDepositPayment` | `SUM(refundMetaData_amountReleased)` for those rows — the ledger's own released figure, never count × ₹5,000 |
 
 **Profit is deliberately not like-for-like.** Revenue is pre-GST, the cost it subtracts is GST-inclusive (column `Cost`, not `Cost without GST`) — set that way on the sheet owner's instruction on 2026-08-20. It understates profit by the GST on the ad spend (~15% of it). Point the formula at `Cost without GST` to make both sides pre-GST. The `IF` guard blanks the cell while `Cost` is empty, so a day whose ad spend hasn't been entered shows blank instead of reporting the whole day's earnings as profit.
 
@@ -1482,6 +1492,14 @@ Each run **inserts a fresh row directly under the header** for the report day an
 Its denominator is the day's total lead purchases, which is exactly the `Leads Sold Count` column, so the two always tie out. Days with no lead purchases at all (1–11 Aug, before the product had buyers) store `0`. Stored as the percentage itself (84.21, not 0.8421) with a `#,##0.0"%"` pattern.
 
 **`Leads Sold Count` ≠ the report's funnel "Sold (number unlocked)".** This column buckets by the day the driver paid; `flow_sold_*` buckets by the trip-creation cohort, so they legitimately differ on any given day. Since 2026-08-21 both are payment-backed, so the only difference left is the date basis — and the sheet's figure now equals the report's `leads_sold_total` KPI exactly (42 on 2026-08-20).
+
+**The two Refund columns are money that LEFT, not refunds requested (added 2026-09-10).** A driver asking for their ₹5,000 back does not move these columns; the payout does. That is what makes them reconcile with the two Deposit columns above — a depositor leaves the float on the day the refund is **released**, so `Depositors count` falls on exactly the days `Refund Count` rises. The request-side series is much larger and lives in `v_lead_model_daily.refund_requests` (§24): **23 requested against 10 paid as of 2026-09-09, ₹115,000 vs ₹50,000** — do not read one as the other.
+
+⚠ **Bucketed on the ledger row's `updatedAt`**, matching `reports/lead-model.js`'s `refund_released_mtd`. If a refunded row is ever touched again its `updatedAt` moves forward and the refund re-dates to the later day; because filled cells are never overwritten, the original day would keep its figure and the new day would count it too. Not observed so far — watch for it if the ledger ever gains a post-refund edit.
+
+⚠ **The header row is self-creating.** `ensureHeaders()` appends any column in `ADDABLE` that the sheet does not carry yet, immediately right of the last non-empty header cell, and copies the neighbouring header's formatting. That is how `Refund Count` / `Refund Amount` arrived at **N3 / O3** on 2026-09-10 with 40 days backfilled (80 cells) and every pre-existing cell untouched. A `B2C_SHEET_DRY=true` run prints the headers it *would* add and skips those columns in the fill pass, because their `COLUMNS` entries are `onlyIf`-guarded on the header existing.
+
+⚠ The sheet's hand-maintained **`Total` row does not sum the new columns** — the script owns dated rows only and never writes it.
 
 **Write rules.** Never overwrites a filled cell — a cell counts as filled if it has either a value or a formula, so the blank-rendering `Profit` formula is not rewritten each run. Only rows dated ≤ yesterday IST are written (today is incomplete). Self-healing: each run refills whatever is still blank, so a missed run costs nothing. Row 2's `"1 August 2026 - 19 August 2026"` caption has its end date kept in step with the newest row. `B2C_SHEET_DRY=true` prints the plan and writes nothing; `B2C_SHEET_ID` / `B2C_SHEET_TAB` retarget it.
 
@@ -2484,14 +2502,15 @@ The two sheets are cut from the same population, so their totals **must** tie:
 
 ## 35. Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`npm run sheet:weekly` refreshes **all five bulk exports in one pass**: §33+§34 (lead purchases and
-vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route) and §30 (driver routes).
+`npm run sheet:weekly` refreshes **all six bulk exports in one pass**: §33+§34 (lead purchases and
+vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route), the Suvidha per-service month
+sheets (SUVIDHA_LOGIC.md §11) and §30 (driver routes).
 In production it is fired by the **`weekly-sheets-trigger`** Cloud Scheduler job — **Mondays 05:30
 IST** — against `POST /?type=sheets-weekly` on the `daily-report` function.
 
 `WEEKLY_SHEETS_DRY=true` propagates a dry run into every child export (the queries still run and the
 plan still prints; nothing is written). `WEEKLY_SHEETS_ONLY=leads,b2b_routes` runs a subset, which
-is how a single failed export is retried without redoing the other four. The same two knobs exist
+is how a single failed export is retried without redoing the other five. The same two knobs exist
 on the HTTP route as `?months=` and `?only=`.
 
 ### ⚠ A separate Cloud Scheduler job, not part of the 04:00 daily run
@@ -2509,6 +2528,7 @@ sheets.
 | B2C trips (§28) | current + previous month | all history is ~500k rows |
 | B2C calls (§32) | current + previous month | all history is ~390k rows **with transcripts** |
 | B2B calls by route (§29) | full rewrite | 57k route rows, a snapshot of current state |
+| Suvidha per-service (SUVIDHA_LOGIC.md §11) | current + previous month | one Sheet per service per month; moved here from the 04:00 job 2026-09-07 |
 | Driver routes (§30) | full rewrite | 391k driver rows, a snapshot of current state |
 
 Refreshing every month of trips and calls weekly would blow the function's timeout and burn the

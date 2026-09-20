@@ -1,7 +1,18 @@
-// One-time helper: mint the Google Drive OAuth REFRESH TOKEN that lets the report agent
-// upload into the existing My Drive "suvidha report" folder AS ITS OWNER (service accounts
-// have zero storage quota, so acting as the human owner is the only way to keep that
-// folder and its already-circulated URL).
+// One-time helper: mint the Google Drive OAuth REFRESH TOKEN that the report agent uses to
+// upload into the existing My Drive report folders AS A HUMAN USER (service accounts have
+// zero storage quota, so acting as a human is the only way to keep those folders and their
+// already-circulated URLs).
+//
+// The account you consent as becomes the WRITER — the "created by" on every file the agent
+// uploads from then on. It does NOT need to own the target folders; Editor access is enough,
+// and ownership of existing files never changes. Writer and owner were the same account until
+// 2026-09-08, when the writer moved to vivek@cabswale.ai while ownership deliberately stayed
+// put (Suvidha/Product/Lead PDF folders: vivek.rawat@cabswale.in; Finance, Suvidha metrics and
+// the five weekly-export folders: htvanj@gmail.com, a personal Gmail).
+//
+// ⚠ Consequence of that split: cleanupOldReports() in drive.js deletes via files.delete, which
+// in My Drive only the OWNER may do — so the writer now gets a caught-and-logged 403 on older
+// files it does not own, and those linger. Writes, overwrites and -latest updates are unaffected.
 //
 // Prereq — an OAuth client of type "Desktop app" in the bwi-cabswalle GCP project:
 //   Console → APIs & Services → Credentials → Create credentials → OAuth client ID →
@@ -10,9 +21,11 @@
 //   test user unless the app is published internally.)
 //
 // Run:  node service/drive-auth.js
-//   → prints a Google consent URL; open it IN THE BROWSER PROFILE THAT OWNS THE FOLDER,
-//     approve, and the local loopback server catches the redirect and prints the
-//     DRIVE_OAUTH_REFRESH_TOKEN line to copy into .env (and the function's env vars).
+//   → prints a Google consent URL; open it IN THE BROWSER PROFILE OF THE ACCOUNT THAT SHOULD
+//     BE THE WRITER (needs Editor on the target folders, not ownership), approve, and the
+//     local loopback server catches the redirect and prints the DRIVE_OAUTH_REFRESH_TOKEN
+//     line to copy into .env AND into the function's env vars — prod reads its own copy,
+//     baked in at deploy time by deploy.sh, so .env alone changes nothing in production.
 //
 // The refresh token is long-lived; this helper never needs to run again unless access
 // is revoked or the OAuth client is deleted.
@@ -44,7 +57,10 @@ async function main() {
     scope: ["https://www.googleapis.com/auth/drive"],
   });
 
-  console.log("\n1. Open this URL in the browser profile that OWNS the Drive folder:\n");
+  console.log(
+    "\n1. Open this URL signed in AS THE ACCOUNT THAT SHOULD WRITE THE FILES\n" +
+      "   (needs Editor on the target folders — it does NOT need to own them):\n",
+  );
   console.log(url + "\n");
   console.log(`2. Approve access — waiting on http://localhost:${PORT} …\n`);
 

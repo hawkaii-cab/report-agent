@@ -9,7 +9,7 @@
 // 04:00 daily report: these exports take minutes and share nothing with the report, so a Sheets or
 // Drive failure here must never delay the PDF executives wait on, and vice versa.
 //
-// ⚠ SCOPE — the two per-month exports refresh the CURRENT and PREVIOUS IST month only, not all
+// ⚠ SCOPE — the three per-month exports refresh the CURRENT and PREVIOUS IST month only, not all
 // history. Every month of B2C trips and calls is ~500k + ~400k rows, which would blow the
 // function's 1500s timeout and burn the Sheets write quota for no benefit: a trip from March is
 // settled and cannot change. Two months is what actually moves — the current month is still
@@ -22,7 +22,7 @@
 // snapshots of current state (routes, driver preferences, the lead panel), not append-only history,
 // so a partial refresh would be meaningless.
 //
-// ⚠ Every export is isolated in its own try/catch. One failing export must not cost the other five
+// ⚠ Every export is isolated in its own try/catch. One failing export must not cost the others
 // their weekly refresh; failures are collected and reported, and the caller decides what to do.
 // A non-empty `failed` list in the result is the signal that something needs looking at.
 require("dotenv").config({ path: require("path").join(__dirname, "..", ".env"), quiet: true });
@@ -31,13 +31,14 @@ const DRY = process.env.WEEKLY_SHEETS_DRY === "true";
 
 // ⚠ MUST run BEFORE the requires below. Each child export freezes its own dry-run flag into a
 // module-level const at load time, so setting these after requiring it would be read too late and
-// a "dry" weekly run would happily write to five live spreadsheets.
+// a "dry" weekly run would happily write to six live spreadsheet sets.
 if (DRY) {
   process.env.LEADS_DRY = "true";
   process.env.B2C_TRIPS_DRY = "true";
   process.env.B2C_CALLS_DRY = "true";
   process.env.B2B_ROUTES_DRY = "true";
   process.env.DRIVER_ROUTES_DRY = "true";
+  process.env.SUVIDHA_DRIVE_DRY = "true";
 }
 
 const { istDateString } = require("../reports/lib");
@@ -46,6 +47,7 @@ const { syncB2cCallsSheets } = require("./b2c-calls-sheet");
 const { syncB2bRoutesSheet } = require("./b2b-routes-sheet");
 const { syncDriverRoutesSheet } = require("./driver-routes-sheet");
 const { syncLeadSheets } = require("./lead-purchase-sheet");
+const { refreshSuvidhaDrive } = require("./suvidha-drive-export");
 
 // The current IST month and the one before it, as 'YYYY-MM'. Derived from the IST day rather than
 // UTC: between 18:30 and 24:00 UTC on the last of a month, UTC is still in the old month while IST
@@ -63,6 +65,10 @@ const EXPORTS = [
   { key: "b2c_trips", label: "B2C trips (2 months)", run: (months) => syncB2cTripsSheets({ months }) },
   { key: "b2c_calls", label: "B2C calls (2 months)", run: (months) => syncB2cCallsSheets({ months }) },
   { key: "b2b_routes", label: "B2B calls by route", run: () => syncB2bRoutesSheet() },
+  // Per-month like b2c_*, so it takes `want` — [prev, current]. Moved here from the 04:00 daily job
+  // on 2026-09-07: aggregate month files with no same-day consumer, and the daily run was at 1341s
+  // of 1500s with this export near the end of the chain. SUVIDHA_LOGIC.md §11.
+  { key: "suvidha_drive", label: "Suvidha per-service sheets (2 months)", run: (months) => refreshSuvidhaDrive(months) },
   { key: "driver_routes", label: "Driver routes top 5", run: () => syncDriverRoutesSheet() },
 ];
 

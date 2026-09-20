@@ -33,10 +33,15 @@
 //   DRIVE_KEEP_REPORTS=7       how many newest reports to keep per folder (default 7)
 //   DRIVE_IMPERSONATE_USER=…   Workspace user to impersonate (domain-wide delegation only)
 //   DRIVE_OAUTH_CLIENT_ID / DRIVE_OAUTH_CLIENT_SECRET / DRIVE_OAUTH_REFRESH_TOKEN
-//                              act as the folder OWNER via OAuth (mint the token once with
+//                              act as a HUMAN USER via OAuth (mint the token once with
 //                              `node service/drive-auth.js`). Takes precedence over the
 //                              service account — the only route that lets a My Drive
-//                              folder keep its existing URL. Files are owned by that user.
+//                              folder keep its existing URL. New files are created by and
+//                              owned by whoever consented; that account needs Editor on the
+//                              target folders but need NOT own them. Since 2026-09-08 it is
+//                              vivek@cabswale.ai, while the folders stay owned by
+//                              vivek.rawat@cabswale.in / htvanj@gmail.com — so cleanup's
+//                              files.delete 403s on files it doesn't own (caught + logged).
 //   REPORT_DATE=YYYY-MM-DD     (CLI only; default: yesterday IST)
 const path = require("path");
 require("dotenv").config({

@@ -10,7 +10,7 @@ async function build(reportDate) {
 
   // Trips data from modified v_trips_daily SQL view
   const tripsRows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
     'FROM `bwi-cabswalle.reporting.v_trips_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
@@ -35,6 +35,12 @@ async function build(reportDate) {
   const roundTrip = (ds) => Number(tripsDay(ds).round_trips || 0);
   const missedTrips = (ds) => Number(tripsDay(ds).missed_trips || 0);
   const triedTrips = (ds) => Number(tripsDay(ds).tried_trips || 0);
+  // Attribution split of trips created. Only trips carrying attribution_trafficSource =
+  // google_ads count as paid; organic is the residual (created - Google Ads), so trips with
+  // no attribution recorded fall into organic. Attribution capture began 2026-09-01, so
+  // every earlier day reports 0 Google Ads / 100% organic.
+  const googleAdsTrips = (ds) => Number(tripsDay(ds).google_ads_trips || 0);
+  const organicTrips = (ds) => Number(tripsDay(ds).organic_trips || 0);
   const googleAds = (ds) => Number(expDay(ds).google_ads || 0);
   const leadCost = (ds) => tripsCreated(ds) ? googleAds(ds) / tripsCreated(ds) : 0;
   const tripCost = (ds) => tripsConfirmed(ds) ? googleAds(ds) / tripsConfirmed(ds) : 0;
@@ -56,6 +62,8 @@ async function build(reportDate) {
     mk('breakdown', 'trips_confirmed', 'Trips Confirmed', tripsConfirmed(reportDate), tripsConfirmed(prior), 'count'),
     mk('breakdown', 'lead_cost',       'Lead Cost',       leadCost(reportDate),       leadCost(prior),       'inr'),
     mk('breakdown', 'trip_cost',       'Trip Cost',       tripCost(reportDate),       tripCost(prior),       'inr'),
+    mk('breakdown', 'google_ads_trips','Google Ads Trips',googleAdsTrips(reportDate), googleAdsTrips(prior), 'count'),
+    mk('breakdown', 'organic_trips',   'Organic Trips',   organicTrips(reportDate),   organicTrips(prior),   'count'),
     mk('breakdown', 'one_way_trips',   'One-Way Trips',   oneWay(reportDate),         oneWay(prior),         'count'),
     mk('breakdown', 'round_trips',     'Round Trips',     roundTrip(reportDate),      roundTrip(prior),      'count'),
     mk('breakdown', 'missed_trips',    'Missed Trips',    missedTrips(reportDate),    missedTrips(prior),    'count'),

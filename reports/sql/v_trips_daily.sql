@@ -1,5 +1,7 @@
--- Trips Analytics: trips created per IST day from businessDataset.Trips,
--- split by tripType (one-way / round-trip). NULL tripType rows are excluded.
+-- Trips Analytics: trips created per IST day from businessDataset.Trips, split by
+-- tripType (one-way / round-trip) and by marketing attribution (Google Ads / organic).
+-- NULL tripType rows are excluded from the type split. Attribution capture only began
+-- 2026-09-01, so earlier days report 0 Google Ads and land all trips in organic.
 CREATE OR REPLACE VIEW `bwi-cabswalle.reporting.v_trips_daily` AS
 WITH trips_dedup AS (
   SELECT
@@ -9,7 +11,11 @@ WITH trips_dedup AS (
     ARRAY_AGG(tripType IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
-    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count
+    MAX(COALESCE(callMetaCustomerTriggeredCallCount, 0)) AS trigger_call_count,
+
+    -- Marketing attribution, first non-null value for the trip. Populated only from
+    -- 2026-09-01 (the day attribution capture shipped); NULL for every earlier trip.
+    ARRAY_AGG(attribution_trafficSource IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS attribution_source
 
   FROM `bwi-cabswalle.businessDataset.Trips`
   GROUP BY tripId
@@ -51,7 +57,15 @@ trips_daily AS (
       tripType = 'round-trip',
       tripId,
       NULL
-    )) AS round_trips
+    )) AS round_trips,
+
+    -- Google Ads sourced trips. 'googleads_ads' is a typo variant emitted by the tracker
+    -- for the same source, so both spellings count.
+    COUNT(DISTINCT IF(
+      LOWER(attribution_source) IN ('google_ads', 'googleads_ads'),
+      tripId,
+      NULL
+    )) AS google_ads_trips
 
   FROM trips_dedup
   GROUP BY istDate
@@ -85,6 +99,11 @@ SELECT
 
   t.one_way_trips,
   t.round_trips,
+
+  -- Google Ads vs organic split of created trips. Organic is the residual by definition
+  -- (total - Google Ads), so untagged trips count as organic.
+  t.google_ads_trips,
+  t.created_trips - t.google_ads_trips AS organic_trips,
 
 FROM trips_daily t
 LEFT JOIN confirmed_daily_count c
