@@ -819,6 +819,7 @@ View: `reporting.v_booking_daily` ← **`businessDataset.TripsConfirmed`** (a ro
 |---|---|
 | **Booking Revenue** (`booking_revenue`) | `SUM(amount) ÷ 1.18`. |
 | **Trips with Phone Exchange** (`trips_phone_exchange`) | `COUNT(DISTINCT tripId)` per day. |
+| *(view column only)* `phone_exchanges` | `COUNT(*)` per day — **every** paid exchange. Several drivers can unlock the same trip and each pays, so this is ≥ `trips_phone_exchange` (14–20 Sep 2026: 282 vs 273). Not shown in the report; it feeds the B2C sheet's Phone No Exchange Count (§27). |
 
 ---
 
@@ -1612,7 +1613,7 @@ Each run **inserts a fresh row directly under the header** for the report day an
 | Cost | **not written** | Google Ads spend, owned by the ads side. `expenses.marketingExpense` is NULL from 2026-08-13 and diverges from the sheet where both have values (₹22,625.62 vs ₹11,784.17 on 08-12), so it is **not** a usable source |
 | Cost without GST | sheet formula | `= Cost / 1.18` — the sheet's own existing convention |
 | Total Trips | `v_trips_daily.created_trips` | trips created that IST day |
-| Phone No Exchange Count | `v_booking_daily.trips_phone_exchange` | `COUNT(DISTINCT tripId)` in `businessDataset.TripsConfirmed` |
+| Phone No Exchange Count | `v_booking_daily.phone_exchanges` | `COUNT(*)` in `businessDataset.TripsConfirmed` — **every paid exchange**, so a trip unlocked by three drivers counts 3. Owner's decision 2026-09-21; until then it was `COUNT(DISTINCT tripId)` (trips, not exchanges), and every existing row from 1 Aug 2026 was corrected in place that day. It pairs with the Phone No Exchange amount next to it, which always summed every exchange. |
 | Phone No Exchange | `v_booking_daily.booking_revenue` | `SUM(amount) / 1.18` — pre-GST |
 | Leads Sold Count | `v_lead_model_daily.lead_purchases` | successful `LeadPayments` rows, bucketed on `paymentDetails_at` |
 | Lead Sales | `v_lead_model_daily.lead_revenue` | `SUM(amount) / 1.18` — pre-GST |

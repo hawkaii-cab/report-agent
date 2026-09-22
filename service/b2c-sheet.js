@@ -12,7 +12,9 @@
 //                            and diverges from the sheet, so it is not a usable source.
 //   Cost without GST         formula, = Cost / 1.18 (the sheet's own existing convention)
 //   Total Trips              trips created that IST day        v_trips_daily.created_trips
-//   Phone No Exchange Count  phone numbers exchanged           v_booking_daily.trips_phone_exchange
+//   Phone No Exchange Count  EVERY paid exchange that day      v_booking_daily.phone_exchanges
+//                            (a trip unlocked by 3 drivers = 3; NOT distinct trips — owner's
+//                            decision 2026-09-21, rows before that were corrected in place)
 //   Phone No Exchange        that money, PRE-GST (/1.18)       v_booking_daily.booking_revenue
 //   Leads Sold Count         leads bought that day             v_lead_model_daily.lead_purchases
 //   Lead Sales               that money, PRE-GST (/1.18)       v_lead_model_daily.lead_revenue
@@ -138,7 +140,7 @@ dep AS (
 SELECT
   CAST(d.istDate AS STRING)                           AS istDate,
   IFNULL(t.created_trips, 0)                          AS total_trips,
-  IFNULL(b.trips_phone_exchange, 0)                   AS px_count,
+  IFNULL(b.phone_exchanges, 0)                        AS px_count,
   IFNULL(b.booking_revenue, 0) / ${GST}               AS px_revenue,
   IFNULL(l.lead_purchases, 0)                         AS leads_sold,
   IFNULL(l.lead_revenue, 0) / ${GST}                  AS lead_revenue,
