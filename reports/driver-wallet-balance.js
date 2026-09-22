@@ -1,8 +1,28 @@
-// Report — Driver Wallet Analytics: the headline liability (one card, no trend chart) plus
-// a FIFO money-aging table showing how OLD the money sitting in driver wallets is.
+// Report — Driver Wallet Analytics: the headline liability card, a FIFO money-aging table
+// showing how OLD the money sitting in driver wallets is, and three liability trends —
+// weekly (8 weeks), daily (7 days) and daily over the trailing 30 days.
 const { query, addDays, pctDelta, weekStartMonday } = require('./lib');
 
 const REPORT_NAME = 'driver_wallet_balance';
+
+// Trailing windows for the two daily liability charts. DAILY_DAYS feeds the existing
+// `driver_wallet_balance` series and must stay 7 — other consumers read that key as a
+// 7-point series. The 30-day chart gets a key of its own rather than widening that one.
+const DAILY_DAYS = 7;
+const TREND_DAYS = 30;
+
+// The trailing `days` IST days ending on reportDate, oldest first, one point per day that
+// HAS a frozen reading. A missing day is skipped, never zero-filled: a liability of ₹0 would
+// draw as a fake crash in a stock series. render.js re-lays the points on a dense calendar,
+// so a skipped day shows as a break in the line rather than being silently joined across.
+function trailingDailyPoints(balanceByDate, reportDate, days) {
+  const points = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const ds = addDays(reportDate, -i);
+    if (balanceByDate.has(ds)) points.push({ pointDate: ds, value: balanceByDate.get(ds) });
+  }
+  return points;
+}
 
 // ── Money Aging (FIFO) ──
 // How long has the money in driver wallets been sitting there? Each driver's ledger credits
@@ -211,7 +231,8 @@ ORDER BY j.weekStart`;
 
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
-  const windowStart = addDays(reportDate, -6);
+  // One read covers the card, its prior day and both daily charts — the widest window wins.
+  const windowStart = addDays(reportDate, -(TREND_DAYS - 1));
 
   // Reads total_liability — SUM(balance) WHERE balance > 0, test drivers excluded — which has
   // been the definition of `driver_wallet_balance` since 2026-08-18. The older total_balance
@@ -221,7 +242,7 @@ async function build(reportDate) {
   // total_liability and cannot get one (see the run.js MERGE comment). Skipping them keeps
   // the metric single-basis — a COALESCE onto total_balance would silently mix a net position
   // into a liability series and show a fake ~3.3% jump on the changeover day. Missing days
-  // simply have no metric, which the existing balanceMap lookup already handles.
+  // simply have no metric, which the balanceByDate lookup below already handles.
   let balanceRows = [];
   try {
     balanceRows = await query(
@@ -234,9 +255,23 @@ async function build(reportDate) {
     console.warn("  WARNING: Could not fetch driver wallet balance:", err.message);
   }
 
-  const balanceMap = {};
+  // A Map, not a plain object, so a date lookup can never hit an inherited property.
+  // A value that does not parse as a finite number is dropped with a warning instead of the
+  // old `|| 0` — for a stock, a 0 is not "unknown", it is a false reading of a ₹1Cr liability.
+  const balanceByDate = new Map();
   for (const r of balanceRows) {
-    balanceMap[r.istDate] = Number(r.amount) || 0;
+    const amount = Number(r.amount);
+    if (!Number.isFinite(amount)) {
+      console.warn(`  WARNING: driver wallet liability for ${r.istDate} is not a number (${r.amount}) — skipped`);
+      continue;
+    }
+    balanceByDate.set(r.istDate, amount);
+  }
+  // The MERGE in run.js writes today's row just before this runs, so a miss here means that
+  // MERGE failed (its own warning will be above). Say so: the card would read ₹0 and both
+  // daily charts would end a day early, which otherwise looks like a real drop.
+  if (!balanceByDate.has(reportDate)) {
+    console.warn(`  WARNING: no frozen driver wallet liability for ${reportDate} — card and daily charts will lack that day`);
   }
 
   // ── Weekly trend of the liability ──
@@ -283,8 +318,8 @@ async function build(reportDate) {
   ];
 
   const metrics = defs.map((d) => {
-    const value = balanceMap[reportDate] || 0;
-    const priorValue = balanceMap[prior] || 0;
+    const value = balanceByDate.get(reportDate) || 0;
+    const priorValue = balanceByDate.get(prior) || 0;
     return { reportName: REPORT_NAME, section: d.section, metricKey: d.key, metricLabel: d.label,
       value, priorValue, pctDelta: pctDelta(value, priorValue), unit: 'inr', insightText: null };
   });
@@ -321,13 +356,15 @@ async function build(reportDate) {
     });
   }
 
+  // Two daily liability series off the same readings, so the charts agree by construction:
+  //   driver_wallet_balance      last 7 days  — the "Daily Trend" chart
+  //   driver_wallet_balance_30d  last 30 days — the "Last 30 Days" chart
+  // Both are levels (a stock), never summed. Days before 2026-08-17 have no total_liability
+  // and are skipped, so near that date the 30-day series is genuinely shorter than 30.
   const series = [];
-  for (let i = 6; i >= 0; i--) {
-    const ds = addDays(reportDate, -i);
-    // Cut off dates: only add to timeseries series if the date has a record in the database.
-    // This prevents ECharts from drawing zeros or empty fields for prior missing dates.
-    if (balanceMap[ds] !== undefined) {
-      series.push({ reportName: REPORT_NAME, seriesKey: 'driver_wallet_balance', pointDate: ds, value: balanceMap[ds] });
+  for (const [seriesKey, days] of [['driver_wallet_balance', DAILY_DAYS], ['driver_wallet_balance_30d', TREND_DAYS]]) {
+    for (const p of trailingDailyPoints(balanceByDate, reportDate, days)) {
+      series.push({ reportName: REPORT_NAME, seriesKey, pointDate: p.pointDate, value: p.value });
     }
   }
 

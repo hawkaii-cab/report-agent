@@ -193,9 +193,10 @@ let CFG = { ...DEFAULT_CFG };
 const SECTIONS = [
   // FIRST section, immediately after the KEY METRICS pages — the wallet liability is the
   // number the report opens on. One headline card (the balance) + the FIFO Money Aging
-  // table, and NO trend chart: `noChart` skips the whole chart stage for this section. The
-  // aging rows are drawn by their own table, not by the generic breakdown table, so the
-  // `dwb_aging_*` keys are filtered out of `breakdown` in reportSection().
+  // table + three liability trends (weekly, daily, last 30 days). `noChart` skips the
+  // GENERIC chart stage; the three trends are drawn by a dedicated block in reportSection()
+  // (search "Liability trends"). The aging rows are drawn by their own table, not by the
+  // generic breakdown table, so the `dwb_aging_*` keys are filtered out of `breakdown`.
   {
     name: "driver_wallet_balance",
     title: "Driver Wallet Analytics",
@@ -1466,10 +1467,11 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     }
   }
 
-  // ─── Weekly liability trend (Driver Wallet Analytics only) ───
-  // The section is `noChart`, so this is its ONE chart and it is drawn here, before the
-  // early return. Weekly rather than daily because the balance barely moves day to day —
-  // a week-on-week level is what shows whether the liability is building or draining.
+  // ─── Liability trends (Driver Wallet Analytics only) ───
+  // The section is `noChart`, so its three charts are drawn here, before the early return:
+  // Weekly Trend (8 weeks), then Daily Trend (7 days) and Last 30 Days beneath it. Weekly
+  // leads because the balance barely moves day to day — a week-on-week level is what shows
+  // whether the liability is building or draining; the two daily charts give the detail.
   //
   // Points are week-CLOSING levels (a balance is a stock, not a flow — see
   // reports/driver-wallet-balance.js). The final point is the still-running week whenever
@@ -1484,6 +1486,10 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
       .filter((s) => s.seriesKey === key && (s.kind == null || s.kind === "actual"))
       .map((s) => ({ pointDate: s.pointDate, value: Number(s.value) || 0 }))
       .sort((a, b) => (a.pointDate < b.pointDate ? -1 : 1));
+    // Lakhs to 2dp, shared by all three charts so their axes and labels read alike.
+    // fmtShort's single decimal collapses this whole band to "1.1Cr", so every axis tick and
+    // every point label would print the same string.
+    const lakhs = (v) => (Number(v) / 1e5).toFixed(2) + "L";
     // Reconstructed weeks FIRST, then measured ones — one continuous x-axis, two visual
     // treatments. estPts predate every real reading by construction (reports/driver-wallet-balance.js).
     const estPts = pick("driver_wallet_balance_weekly_est");
@@ -1506,9 +1512,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
               // a week. On the default 0-based axis that is a flat line at the top of the
               // chart — the trend the section exists to show would be invisible.
               yScale: true,
-              // Lakhs to 2dp. fmtShort's single decimal collapses this whole band to "1.1Cr",
-              // so every axis tick and both point labels would print the same string.
-              valueFormatter: (v) => (Number(v) / 1e5).toFixed(2) + "L",
+              valueFormatter: lakhs,
               estimatedHead: estPts.length, estimatedColor: MUTED,
               partial: running ? { value: running.value, label: "now" } : null,
               gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18,
@@ -1520,6 +1524,103 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
         unbreakable: true,
       });
     }
+
+    // ── Daily Trend (7 days) + Last 30 Days ──
+    // Both read the frozen daily liability (reports/driver-wallet-balance.js): the same
+    // `total_liability` as the headline card, so the last point of each equals the card.
+    // Measured readings only — nothing here is reconstructed.
+    //
+    // One slot per CALENDAR day, `null` where no reading was frozen. A category axis built
+    // from the points alone would close a missing day up: the line would join straight
+    // across it and, with thinned date labels, nobody could tell. A null draws as a break.
+    // Leading empty days are trimmed instead — before 2026-08-17 the metric did not exist,
+    // which is the start of the record, not a hole in it.
+    const denseDays = (key, days) => {
+      const byDate = new Map(pick(key).map((p) => [p.pointDate, p.value]));
+      const out = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const d = addDays(reportDate, -i);
+        out.push({ pointDate: d, value: byDate.has(d) ? byDate.get(d) : null });
+      }
+      const firstReading = out.findIndex((p) => p.value !== null);
+      return firstReading < 0 ? [] : out.slice(firstReading);
+    };
+    const dayMonth = (d) => new Date(d + "T00:00:00Z")
+      .toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    // A header + chart, or the header + a one-line note when the window holds no reading, so
+    // a missing chart reads as "no data" rather than as a layout bug.
+    const liabilityBlock = (label, caption, pts, chartOpts, extra) => ({
+      stack: [
+        blockHeader(label, caption),
+        ...(extra ? [extra] : []),
+        pts.length
+          ? {
+            svg: miniTrendChart(pts, {
+              width: 515, color: GRAIN_DAILY, labelColor: INK,
+              yScale: true, valueFormatter: lakhs, insetFirstLabel: true,
+              gridRight: 46, gridLeft: 6, gridTop: 12, gridBottom: 18,
+              ...chartOpts,
+            }),
+            width: 515,
+          }
+          : { text: "No liability readings in this window.", fontSize: 8, color: MUTED, italics: true, margin: [12, 2, 0, 0] },
+      ],
+      margin: [12, 2, 0, 8],
+      unbreakable: true,
+    });
+    const gapNote = (pts) => (pts.some((p) => p.value === null) ? " Breaks mark days with no reading." : "");
+
+    const dailyPts = denseDays("driver_wallet_balance", 7);
+    block.push(liabilityBlock(
+      "Daily Trend",
+      "Liability at each day's close, last 7 days — a level, not a daily total." + gapNote(dailyPts),
+      dailyPts,
+      { height: 120 },
+    ));
+
+    const TREND_DAYS = 30;
+    const trendPts = denseDays("driver_wallet_balance_30d", TREND_DAYS);
+    const readings = trendPts.filter((p) => p.value !== null);
+    // Net movement across the window, first reading -> latest, with BOTH endpoint values in
+    // text: the chart labels only the dated points (every 3rd day, counted back from the
+    // latest — see miniTrendChart labelMode 'axis'), which usually skips the first reading, so
+    // this line is where the starting level is read.
+    // Printed in ink, not green/red: a rising liability is neither good nor bad on its own
+    // (anomaly.js rates it 'neutral').
+    let changeLine = null;
+    if (readings.length >= 2) {
+      const first = readings[0], last = readings[readings.length - 1];
+      const diff = last.value - first.value;
+      const pct = pctDelta(last.value, first.value);
+      const sign = (n) => (n >= 0 ? "+" : "−"); // U+2212, matching width of "+"
+      changeLine = {
+        text: [
+          { text: "CHANGE OVER THE WINDOW  ", fontSize: 7, color: MUTED, characterSpacing: 0.3 },
+          { text: `${sign(diff)}₹${lakhs(Math.abs(diff))}`, fontSize: 10, bold: true, color: INK },
+          { text: pct == null ? "" : `  (${sign(pct)}${Math.abs(Number(pct)).toFixed(2)}%)`, fontSize: 8, color: INK },
+          // "to", not an arrow: the bundled Ubuntu font has no U+2192 and prints a box.
+          { text: `   ₹${lakhs(first.value)} on ${dayMonth(first.pointDate)} to ₹${lakhs(last.value)} on ${dayMonth(last.pointDate)}`, fontSize: 7.5, color: MUTED },
+        ],
+        margin: [14, 1, 0, 2],
+      };
+    }
+    // Shorter than the window only while the metric is younger than 30 days (it starts
+    // 2026-08-17); say so, or a short chart reads as a rendering fault.
+    const shortNote = trendPts.length && trendPts.length < TREND_DAYS
+      ? ` Only ${trendPts.length} days so far — the liability metric starts 17 Aug 2026.` : "";
+    block.push(liabilityBlock(
+      "Last 30 Days",
+      "Liability at each day's close over the trailing 30 days; each date on the axis carries its value." + shortNote + gapNote(trendPts),
+      trendPts,
+      // 30 points: about ten dates on an even stride (the latest always shown) — every 3rd at
+      // 30 points, every one while the series is short — and a value label on exactly those
+      // dated points. Labelling all 30 would overprint: each day gets ~15pt, a label needs ~25.
+      // Day + month because the window spans a month boundary. Taller than the others:
+      // 30 points need the vertical room, and it does not fit on the section's first page
+      // anyway (card + aging + weekly + daily fill it), so it has a page to itself.
+      { height: 170, labelMode: "axis", xLabelEvery: Math.max(1, Math.ceil(trendPts.length / 10)), xLabelFormatter: dayMonth },
+      changeLine,
+    ));
   }
 
   // ─── Charts ───

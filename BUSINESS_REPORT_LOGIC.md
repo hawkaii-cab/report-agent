@@ -451,11 +451,12 @@ Emitted by `reports/consumption.js` (prev-day) and by `month-progress.js` / `yea
 ## 6. Driver Wallet Analytics (`reports/driver-wallet-balance.js` → `driver_wallet_balance`)
 
 Renamed from "Driver Wallet Balance" on 2026-08-18, when the daily trend chart was dropped and
-the Money Aging table added. On 2026-08-27 a **weekly** trend chart was added back (§6.2), so the
-section is now **one headline card + one table + one weekly chart**. `noChart: true` is still set
-on the `SECTIONS` entry in `service/render.js` — it suppresses the *generic* chart stage, and the
-weekly chart is drawn by a dedicated block just before that early return. The report **name**
-stays `driver_wallet_balance` — only the display title changed.
+the Money Aging table added. On 2026-08-27 a **weekly** trend chart was added back (§6.2), and on
+2026-09-22 a **daily** (7-day) and a **last-30-days** chart beneath it (§6.4), so the section is now
+**one headline card + one table + three liability charts** (weekly → daily → 30 days).
+`noChart: true` is still set on the `SECTIONS` entry in `service/render.js` — it suppresses the
+*generic* chart stage, and all three charts are drawn by a dedicated block just before that early
+return. The report **name** stays `driver_wallet_balance` — only the display title changed.
 
 It is the **first section in the report**, immediately after the KEY METRICS pages (page 10 of
 49 on 2026-08-17: cover, index, prev-day, month-to-date, year-to-date, then this). That is set
@@ -668,6 +669,63 @@ point when its `pointDate` equals `weekStartMonday(reportDate)` and passes it as
 `miniTrendChart`'s `partial`, so a 3-day-old week is never misread as a finished one. While
 fewer than 4 points exist the caption says the history is still filling in — a 2-point chart
 otherwise reads as broken rather than new.
+
+### 6.4 Daily Trend and Last 30 Days charts (added 2026-09-22)
+
+Two charts directly **below** the Weekly Trend, both drawn by the same dedicated block in
+`service/render.js` (search `Liability trends`).
+
+| | Daily Trend | Last 30 Days |
+|---|---|---|
+| **Series** | `driver_wallet_balance` (existing, now drawn) | `driver_wallet_balance_30d` (new) |
+| **Window** | the 7 IST days ending on the report date | the 30 IST days ending on the report date |
+| **Value** | that day's frozen liability — a **level**, never a sum | same |
+| **Labels** | every point | every point whose date is printed — every 3rd day, counted back from the latest |
+
+**Why not a label on all 30 days (changed 2026-09-22, on request):** the plot is ~426pt wide, so a
+day gets ~15pt, while a date ("25 Aug") or a value ("108.65L") needs ~25pt — labelling every day
+overprints. Dates are therefore printed on an even stride of about ten (every 3rd day at 30 points,
+every day while the series is short), and each **dated** point carries its value, directly above
+its date. The first version labelled only the highest, lowest and latest point; that read as too
+sparse and was replaced.
+
+**Source** — `reporting.t_current_driver_balance_daily.total_liability`, the same basis as the
+headline card and the weekly chart, read by **one** query in `reports/driver-wallet-balance.js`
+over the widest (30-day) window. Both series are cut from that one read, so they agree by
+construction, and the last point of each **equals the card**. Measured readings only — nothing in
+either chart is reconstructed (unlike §6.3's weeks).
+
+**Why a separate 30-day key rather than widening `driver_wallet_balance`:** that key has always
+been a 7-point series, and it keeps that contract so no other reader changes shape.
+
+**Missing days are gaps, not zeros.** The rollup skips a day with no frozen row (a ₹0 liability
+would draw as a fake crash). The renderer then lays the points on a **dense calendar** with a
+`null` for each missing day, which draws as a **break** in the line — a category axis built from
+the points alone would silently join across the hole. The caption adds "Breaks mark days with no
+reading" whenever one is present. **Leading** empty days are trimmed instead: before 2026-08-17
+the metric did not exist, which is the start of the record, not a hole. So for report dates
+before 2026-09-15 the 30-day chart is shorter than 30 days, and its caption says "Only N days so far".
+
+**The "Change over the window" line** above the 30-day chart is `latest − first reading`, with
+the % from `pctDelta`, and prints **both endpoint values** — the date stride counts back from the
+latest, so the first reading is usually undated and unlabelled, and this line is where the
+starting level is read. Ink, not green/red: a rising liability
+is neither good nor bad on its own (`reports/anomaly.js` rates it `neutral`).
+
+Both charts inherit the weekly chart's stock treatment: y-axis **zoomed to the data range**
+(`yScale: true`) and values in **lakhs to 2dp** (`110.18L`). `miniTrendChart` gained three
+opt-in options for them, all default-off so every other chart renders byte-identically:
+`labelMode: 'axis'` (value labels only on dated points — the axis and the labels share one
+predicate, so they cannot drift apart), `xLabelEvery` (an even date stride anchored on the latest
+day — about ten dates at 30 points) and `insetFirstLabel` (keeps a label on the y-axis from
+overprinting the tick labels).
+
+⚠ **A flat step is not always a flat day.** The rollup freezes whatever `currentDriverBalance`
+holds at 04:00 IST, so a night the balance sync misses repeats the previous day's figure. 17 and
+18 Sep 2026 both read ₹1,09,28,708 to the rupee — consistent with the missed 19 Sep 02:00 sync.
+
+**No `AI.FORECAST` tail.** `miniTrendChart` draws no forecast, so the series is deliberately not
+in `reports/forecast.js` `SERIES_UNION`.
 
 ---
 
