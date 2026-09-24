@@ -16,8 +16,6 @@ EXCEPTION_AI=false npm run report:exception:run   # skip its AI prose (numbers s
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
 npm run sheet:b2c                        # B2C Google Sheet: insert yesterday's row at the top + fill it
 B2C_SHEET_DRY=true npm run sheet:b2c     # print the plan, write nothing
-npm run load:quotations -- <csv>         # REPLACE reporting.TripQuotations from a per-trip CSV dump
-npm run load:quotations -- --table testing1.qut_trip_stats   # ADD only missing tripIds, never overwrite
 npm run finance:fy -- 2025               # FY metric CSVs -> Drive Finance/FY folder + local summary
 FINANCE_FY_DRY=true npm run finance:fy -- 2025     # write locally, upload nothing
 npm run finance:daily                    # refresh current month (+ previous month on days 1-3): 36 Drive CSVs + the Financials sheet column
@@ -26,8 +24,6 @@ FINANCE_DAILY_DRY=true npm run finance:daily        # print the plan, write noth
 npm run finance:daily -- 2026-07         # a specific month
 npm run finance:backfill -- 2025         # fill FY 2025-26's 12 sheet columns from that FY folder's CSVs
 FINANCE_BACKFILL_DRY=true npm run finance:backfill -- 2025   # print the plan, write nothing
-npm run finance:split                    # split a FY folder's year files into April/May/... subfolders
-FINANCE_SPLIT_DRY=true npm run finance:split       # print the plan, write nothing
 npm run sheet:b2c-trips                  # row-level B2C trip export -> one Google Sheet per month in Drive
 B2C_TRIPS_DRY=true npm run sheet:b2c-trips        # print the month plan + row counts, write nothing
 B2C_TRIPS_MONTHS=2026-04,2026-05 npm run sheet:b2c-trips   # limit to those months
@@ -58,7 +54,9 @@ npm run suvidha:drive                    # Suvidha per-service Google Sheets -> 
 npm run suvidha:drive -- 2026-07         # one specific month
 npm run suvidha:drive:fy -- 2026         # every month of FY 2026-27
 SUVIDHA_DRIVE_DRY=true npm run suvidha:drive       # print the plan, write nothing
-npm run sheet:weekly                     # refresh ALL eight bulk exports (what the Monday cron runs)
+npm run sheet:subscription-usage         # subscription plan-fit: per-driver + per-cycle usage -> 2 Sheets in Drive
+SUBSCRIPTION_USAGE_DRY=true npm run sheet:subscription-usage   # print the usage/renewal summary, write nothing
+npm run sheet:weekly                     # refresh ALL nine bulk exports (what the Monday cron runs)
 WEEKLY_SHEETS_DRY=true npm run sheet:weekly        # dry-run every child export
 WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly   # retry a subset after a failure
 ```
@@ -122,7 +120,7 @@ These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unl
 
 ## Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`sheet:weekly` refreshes all eight bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, the GST summary + working papers, the Suvidha per-service month sheets, customer data, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
+`sheet:weekly` refreshes all nine bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, subscription usage, the GST summary + working papers, the Suvidha per-service month sheets, customer data, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
 
 **Its own scheduler job, deliberately not folded into the 04:00 daily run.** It takes ~10 minutes, shares nothing with the report (no rollup, no PDF, no WhatsApp; it reads source tables, not `reporting.*`), so neither job can delay the other.
 

@@ -1706,23 +1706,15 @@ DATE, `createdAtTimestamp` the real instant. Same coalesce as `reports/lead-mode
 Both join CTEs are pre-aggregated to one row per `tripId`, so neither `LEFT JOIN` can fan the trip
 grain out.
 
-### Quotation amounts — hand-loaded, not synced
+### Quotation amounts — frozen, not synced
 
-`Highest / Lowest / Avg Quotation` come from **`reporting.TripQuotations`** (`service/load-trip-quotations.js`).
-**Nothing syncs it** — it is hand-loaded, and covers only what has been put into it.
+`Highest / Lowest / Avg Quotation` come from **`reporting.TripQuotations`**. **Nothing syncs it** — it
+was hand-loaded twice on 2026-08-26 and is now a frozen table. The loader (`service/load-trip-quotations.js`,
+`npm run load:quotations`) was **removed on 2026-09-24** as no longer needed, so no new trips will
+gain quotation values; the table itself is left in place and the export still reads it.
 
-Both sources are already aggregated per trip (`tripId, maxQut, minQut, avgQut`); the export **passes
-those through and does not aggregate**. If a future source is per-quotation instead, aggregate it in
-the loader, not in the export SQL.
-
-**Two load modes, and they behave very differently:**
-
-| Command | Behaviour |
-|---|---|
-| `npm run load:quotations -- <csv>` | `WRITE_TRUNCATE` — **replaces** the whole table |
-| `npm run load:quotations -- --table <dataset.table>` | **insert-missing-only** — existing rows are never overwritten |
-
-Either way, re-run `npm run sheet:b2c-trips` afterwards to push the values into the sheets.
+Both sources were already aggregated per trip (`tripId, maxQut, minQut, avgQut`); the export **passes
+those through and does not aggregate**.
 
 ⚠ **It lives in `reporting.`, not `businessDataset.`**, because `businessDataset` tables are owned by
 the Firestore sync (`bwi-cabswalle/functions/process/bigQuerySync.js`) and a hand-loaded table there
@@ -2245,7 +2237,7 @@ year; re-deriving those months from BigQuery could quietly disagree with it, sin
 come from live tables that have since moved on (Subscription Advance, Wallet Balance). The year files
 are already grouped into month blocks, each closed by `,<Month YYYY> TOTAL,<v>` — or `MONTH-END` for
 the stock metrics, which must never be summed — so the script takes those published closing rows
-rather than re-adding the daily column, the same way `finance-split-months.js` does. A block with no
+rather than re-adding the daily column. A block with no
 closing row falls back to summing (flows) / last non-zero (stocks) and says so in the output.
 
 **Verified before writing**, all 21 metrics whose FY totals are documented in §"FY 2025-26 coverage"
@@ -2379,29 +2371,10 @@ FY 2026-27 files:
 deliberately left null rather than back-filled with the old-definition balance — which also
 reproduces the original file (₹1,09,78,013 on 2026-08-17).
 
-### Per-month subfolders (`service/finance-split-months.js`)
+### Metrics `finance:fy` does not produce
 
-`npm run finance:split` partitions a FY folder's whole-year files into month subfolders:
-
-```
-FY 2026 -2027/
-  Collection.csv, Total_Revenue.csv, …   ← the 36 whole-year files, UNTOUCHED
-  April/   36 files, April rows only
-  May/  June/  July/  August/
-```
-
-`npm run finance:split -- <folderId>` targets a different FY folder;
-`FINANCE_SPLIT_DRY=true` prints the plan and writes nothing. Month files are overwritten in place, so
-re-running is idempotent. Folders are bare month names (`April`, not `April 2026`).
-
-⚠ **This SPLITS the existing files — it recomputes nothing.** The folder holds **36** metrics while
-`finance-fy-export.js` derives only **31**, and one of the other five
-(`Driver_Wallet_Liability`) has just **4 days** of stored data and cannot be reconstructed for earlier
-months. Splitting keeps all 36 byte-identical to what is already published, so no number can silently
-change — including any staleness the year files already carry. Use `finance:fy` when you want *fresh*
-figures instead; the two are not interchangeable.
-
-The five metrics `finance:fy` does not produce, with the definitions confirmed against the FY 2026-27
+The FY folders hold **36** metric files while `finance-fy-export.js` derives only **31**. The other five,
+with the definitions confirmed against the FY 2026-27 files should they ever be needed:
 files should they ever be needed:
 
 | Metric | Definition | Verified |
@@ -2644,10 +2617,10 @@ The two sheets are cut from the same population, so their totals **must** tie:
 
 ## 35. Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`npm run sheet:weekly` refreshes **all eight bulk exports in one pass**: §33+§34 (lead purchases and
-vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route), §39 (GST summary + working
-papers), the Suvidha per-service month sheets (SUVIDHA_LOGIC.md §11), §38 (customer data) and §30
-(driver routes).
+`npm run sheet:weekly` refreshes **all nine bulk exports in one pass**: §33+§34 (lead purchases and
+vendors), §28 (B2C trips), §32 (B2C calls), §29 (B2B calls by route), §40 (subscription usage by
+driver + cycle), §39 (GST summary + working papers), the Suvidha per-service month sheets
+(SUVIDHA_LOGIC.md §11), §38 (customer data) and §30 (driver routes).
 
 ⚠ **§39's `gst` scopes ITSELF and takes no month argument**, unlike the per-month exports: it rebuilds
 the whole financial year to yesterday IST on every run, so a new month appears as a new row on the
@@ -3389,6 +3362,162 @@ and `gst` is simply one more entry in that job's `EXPORTS` — but the deployed 
 baked in at the last deploy.
 
 ---
+
+## 40. Subscription usage / plan-fit export (`service/subscription-usage-sheet.js`)
+
+`npm run sheet:subscription-usage` writes two Google Sheets into the root **Cabswale** Drive folder
+(beside `customerData`; override with `SUBSCRIPTION_USAGE_FOLDER_ID`). It runs in the **Monday 05:30
+IST weekly job** (`service/weekly-sheets.js`, key `subscription_usage`) and is idempotent — each run
+rewrites both tabs in full and reuses the spreadsheets by name, so the URLs stay stable.
+
+**~72s per run** (two range-joined queries over 1.8M B2B call rows, then ~18 chunked Sheets writes),
+placed **early in the chain** right after `b2b_routes` and well ahead of the two slow exports
+(`driver_routes` ~200s, `customer_data` ~115s) — a timeout near the end of the job stops an export
+silently rather than failing loudly, so the cheap ones go first.
+
+| Sheet | Grain | Query | Rows |
+|---|---|---|---|
+| **Subscription Usage by Driver** | one driver who has ever held a paid membership | `reports/sql/analysis/subscription_usage_by_driver.sql` | 27,929 |
+| **Subscription Usage by Cycle** | one paid membership cycle | `reports/sql/analysis/subscription_usage_by_cycle.sql` | 60,094 |
+
+**Why it exists:** to identify subscribers who never consume the plan they bought, so a shorter
+(hourly / daily) product can be offered to them *without* disturbing the drivers who use the
+monthly/quarterly plan properly.
+
+### The segmentation variable is `active_days`, not call count
+
+`active_days` = distinct IST days inside the cycle on which the driver placed at least one call
+(B2C `driverId` ∪ B2B `senderId`). **A call count cannot separate the two populations the pricing
+decision depends on**: 40 calls in one afternoon is a day-pass customer, 40 calls across 20 days is
+a monthly customer, and both read as "40 calls".
+
+### Cycle reconstruction
+
+`businessDataset.DriversMembershipHistory` **UNION** the live row in `production.drivers`. Neither
+is sufficient alone, for the reason CLAUDE.md already documents for `v_membership_daily`: the
+history table mostly holds *archived/renewed* periods and does not reliably carry a driver's
+*current* membership, while `production.drivers` holds *only* the current one. The live row is added
+only when history has no cycle with the same `(driverId, startDate)`, so an archived renewal is
+never double-counted. Trials and zero-amount rows are excluded (58,791 trial periods exist; none is
+a purchase).
+
+⚠ **`durationDays` in the history table is unusable** — 0 on ~10% of rows (4,663 `plusplan`, 4,601
+`customoffer`, 3,013 `quarterly` …). Plan length is always `DATE_DIFF(endDate, startDate)`. Cycles
+outside 0–400 days are dropped: a few trial/corrupt rows carry spans of 280,000+ days.
+
+⚠ **Cycles can OVERLAP** — a renewal bought before the old one expires opens a second period across
+the same days. The driver sheet therefore expands cycles to a **distinct `(driverId, day)` set**
+(`cycle_days`) and joins activity on an exact day, never on a date range. Joining the cycle list
+directly counted a day inside two cycles twice and made `in_plan_active_days` (177) exceed
+`lifetime_active_days` (172) on a driver with 17 cycles. `days_subscribed` is that deduped day
+count, not `SUM(elapsed_days)`.
+
+### Columns that are easy to misread
+
+| Column | Meaning |
+|---|---|
+| `lifetime_*` (driver sheet) | **every** call ever made, subscribed or not — the "calls in their lifespan with us" figure. |
+| `in_plan_*` (driver sheet) | only calls made **inside a paid cycle**; utilisation is computed from these, because a call made while unsubscribed is not consumption of a subscription. A driver legitimately shows 400 lifetime and 12 in-plan calls. |
+| `utilisation_pct` (cycle sheet) | `active_days ÷ elapsed_days`. **Denominator is elapsed, not plan length**, so a half-finished cycle is not scored as if it were over. `elapsed_days` stops at **yesterday IST** — today is still accumulating. |
+| `active_days_per_30d` (driver sheet) | in-plan active days normalised to a 30-day plan, so plan lengths compare directly: "used it on N of 30 days". |
+| `cost_per_active_day` | `amount ÷ active_days` — what the driver really paid per day of use. The headline number for a short-plan pitch. |
+| `number_exchanges` | rows in `businessDataset.TripsConfirmed`, driver column **`partnerId`** (~99.5% match `drivers.driverId`). One row = one **paid** phone-number exchange — the honest "did this driver actually get a customer" signal. `trips.numberExchangedCount` is a live flag with no timestamp and cannot be attributed to a cycle at all. |
+| `renewed` | the driver's next paid cycle starts **within 30 days** of this one ending (a `LEAD` window over the same deduped cycle list). **FALSE by construction on a currently-running cycle** — filter `is_current_cycle = FALSE` before computing any renewal rate. |
+| `segment` | assigned from the driver's **most recent COMPLETE, fully covered cycle** — never a lifetime average, which would blur a once-heavy driver who has gone quiet into the middle of the range and hide exactly the churn the sheet exists to find. |
+| `short_plan_candidate` | that last complete cycle was consumed on **≤ 5 days**. Deliberately does **not** exclude current subscribers — an active subscriber whose previous cycle was barely used is exactly who a shorter plan should reach *before* they lapse. Filter on `currently_subscribed` to split win-back from pre-emptive. |
+
+⚠ **B2B calls are attributed to `senderId`** (the driver who *placed* the call). `receiverId` is
+the driver being called and is deliberately not counted — receiving a call is not consumption of
+the caller's own subscription.
+
+### ⚠ Call history is shallower than membership history
+
+| Source | First row |
+|---|---|
+| `businessDataset.B2bCalls` | **2026-02-21** ← the binding constraint |
+| `businessDataset.B2cCalls` | 2025-11-26 |
+| `businessDataset.TripsConfirmed` | 2025-12-09 |
+| `DriversMembershipHistory` | 2024-02-21 |
+
+Only **16,826 of 60,094 cycles (28.0%)** start on or after the B2B floor. On a row with
+`calls_fully_covered = FALSE` a zero means **"not recorded", not "did not call"** — use only
+covered rows for plan-fit analysis. Drivers with no covered cycle are segmented
+`'unknown (before call history)'` (15,346 of them) rather than scored as unused. The run prints the
+covered split every time, so the caveat is never silent.
+
+### What it found (complete + fully covered cycles, 11,993 of them)
+
+| Active days in cycle | Cycles | Collected | Got a number exchange | **Renewed** |
+|---|---|---|---|---|
+| 0 — never used | 703 | ₹4.38L | 0.0% | **8.3%** |
+| 1–2 | 1,591 | ₹9.87L | 8.3% | **10.2%** |
+| 3–5 | 1,859 | ₹11.59L | 26.2% | **14.6%** |
+| 6–10 | 2,019 | ₹12.71L | 39.3% | **24.4%** |
+| 11+ | 5,821 | ₹38.97L | 42.8% | **40.6%** |
+
+Monotonic with no exceptions: **usage predicts renewal**. 34.6% of completed cycles (4,153, ₹25.84L)
+were consumed on 5 days or fewer and renew at 8–15%; the 11+ day half renews at 40.6%. 3,797 drivers
+carry `short_plan_candidate = TRUE`, 469 of them currently subscribed.
+
+**Precedent for a short plan already exists in the data**: a `daily` plan (₹93, 1,888 drivers, Apr
+2024 – Jul 2026) and a `weekly` plan (₹23, 177 drivers) both ran and were retired. **45.3% of daily-plan
+drivers and 40.1% of weekly-plan drivers later bought a 30-day-or-longer plan** — short plans fed the
+long ones rather than cannibalising them.
+
+⚠ **An "hourly" plan cannot be sized from these sheets.** `B2cCalls.createdAt` is a **DATE**, not a
+timestamp, so there is no hour-of-day for B2C calls and no way to tell a 2-hour burst from a
+day-long one. Intra-day span needs `production.realTimeCall.updatedAt` (TIMESTAMP) and
+`businessDataset.B2bCalls.createdAt` (TIMESTAMP) — a separate analysis. These sheets support a
+**day pass** decision; they do not support an hourly one.
+
+## 41. Driver Growth Accounting (`reports/driver-growth.js` → `driver_growth`)
+
+One page in the business report, straight after Active Users: seven cards for the latest shown week
+and ONE chart of the 10 shown weeks — stacked bars (retained, new, resurrected above zero, churned
+below it, the week's active total on top) with the **quick ratio drawn over the bars** on its own
+right-hand axis, a dashed break-even line at 1.0, and each ratio point green at/above 1.0, red below.
+No table, no retention rate. Source view: `reports/sql/v_driver_growth_weekly.sql` (one row per IST
+week, Monday–Sunday).
+
+**Active** = a deliberate driver action in that IST week: app screen events
+(`production.driverAppScreenTimeEvents`, `driverAppScreenCountEvents`), `production.newFlowUsage`,
+or a call (`production.realTimeCall` either direction, `businessDataset.B2bCalls` sender,
+`businessDataset.B2cCalls` driver). Ids are joined to `production.drivers`, so the customer side of a
+`realTimeCall` never counts. **Excluded:** `production.driverLocation` pings (background GPS, no human
+involved) and `drivers.lastAccess` (a moving-max field, not a per-week fact). So this is **not** §16's
+Weekly Active Users (lastAccess-based) and the two will not agree.
+
+| Metric (`metricKey`) | Formula, week W |
+|---|---|
+| **Active Drivers** (`growth_active`) | drivers active in W |
+| **Retained** (`growth_retained`) | active in W **and** in W−1 |
+| **New** (`growth_new`) | active in W, and W is the first week they were **ever** active (full history) |
+| **Resurrected** (`growth_resurrected`) | active in W, not in W−1, but active in some week before that |
+| **Churned** (`growth_churned`) | active in W−1, **not** in W |
+| **Net Change** (`growth_net`) | New + Resurrected − Churned (= Active W − Active W−1) |
+| **Quick Ratio** (`growth_quick_ratio`, chart line) | (New + Resurrected) ÷ Churned — above 1.0 the active base grew, below it shrank |
+| **Avg Quick Ratio (10 wks)** (`growth_quick_ratio_avg`, card) | plain average of the 10 shown weeks' quick ratios; `priorValue` holds the latest week's ratio, printed under it |
+
+**The window — 10 weeks shown, 5 hidden.** Relative to the report date's IST week:
+
+```
+[3 history weeks, hidden] [10 SHOWN weeks] [2 recent complete weeks, hidden] [running week, never used]
+```
+
+For the 2026-09-23 report: history 8–28 Jun, shown **29 Jun – 6 Sep**, hidden 7–20 Sep, running week
+from 21 Sep. The window moves by one week every Monday. The 2 recent complete weeks are held back so
+every shown week has settled; the running week is incomplete and would read as mass churn. The
+history weeks give the first shown week a prior week to be measured against. "New" is judged on the
+driver's full history rather than a short lookback, so a driver who returns after months away counts
+as resurrected, never as new.
+
+**Cards** show the latest shown week vs the week before it: counts as % change (Churned is green when
+it falls); Net Change as the absolute change, since a % change of a net figure misleads. The Quick
+Ratio card is the **10-week average**, with the latest week's ratio shown beneath it instead of a delta. Series rows carry `pointDate` = the week's Monday. None of these series are in
+`forecast.js` — a weekly count has no daily AI.FORECAST band. The view costs ~3s per rollup.
+
+Example (report 2026-09-23, latest shown week 31 Aug – 6 Sep): Active 22,898 · Retained 13,965 ·
+New 1,725 · Resurrected 7,208 · Churned 9,288 · Net −355 · Avg quick ratio 0.96 (latest week 0.96).
 
 ## Appendix — Known quirks to remember
 

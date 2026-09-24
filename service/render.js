@@ -20,6 +20,7 @@ const {
   pctBarChart,
   stackedBarChart,
   recoveryFlowChart,
+  growthAccountingChart,
   fmtShort,
 } = require("./charts");
 const {
@@ -365,6 +366,15 @@ const SECTIONS = [
       { series: "active_users_7d", title: "Weekly Active Users (7 days)" },
       { series: "active_users_30d", title: "Monthly Active Users (30 days)" },
     ],
+  },
+  // Weekly growth accounting — one page: seven cards for the latest shown week + one chart
+  // (stacked retained/new/resurrected/churned bars with the quick ratio line). Drawn by
+  // driverGrowthSection(); reports/driver-growth.js picks the 10 weeks. BUSINESS_REPORT_LOGIC §41.
+  {
+    name: "driver_growth",
+    title: "Driver Growth Accounting",
+    color: "#452E5A",
+    newUntil: "2026-10-07", // NEW tag in the index for its first two weeks (added 2026-09-24)
   },
   {
     name: "trips",
@@ -1122,7 +1132,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
     });
   }
 
-  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "overall_leads" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
+  if (sec.name === "state_wise_payment_distribution" || sec.name === "guaranteed_booking_routes" || sec.name === "guaranteed_trips" || sec.name === "driver_growth" || sec.name === "club_analytics" || sec.name === "lead_model" || sec.name === "overall_leads" || sec.name === "challan_funnel" || sec.name === "border_tax_funnel" || sec.name === "state_tax_funnel" || sec.name === "sos_funnel" || sec.name === "support_funnel" || sec.name === "stay_funnel" || sec.name === "app_usage" || sec.name === "feature_time" || sec.name === "support_tickets") {
     return block;
   }
 
@@ -2337,6 +2347,12 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "guaranteed_trips") {
       sectionContent.push(guaranteedTripsSection(metrics.filter(m => m.reportName === "guaranteed_trips"), sec.color));
     }
+    if (sec.name === "driver_growth") {
+      sectionContent.push(driverGrowthSection(
+        metrics.filter((m) => m.reportName === "driver_growth"),
+        series.filter((sr) => sr.reportName === "driver_growth"),
+        sec));
+    }
     if (sec.name === "club_analytics") {
       sectionContent.push(clubAnalyticsSection(metrics.filter(m => m.reportName === "club_analytics"), sec.color));
     }
@@ -2416,8 +2432,13 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (skipIndex.has(sec.name)) continue;
     const title = (CFG.sectionTitle[sec.name] || {}).title || sec.title;
     const label = formatIndexLabel(sec.name, title);
+    // A section carrying `newUntil: 'YYYY-MM-DD'` gets a small NEW tag here through that report date.
+    const isNew = sec.newUntil && reportDate <= sec.newUntil;
     indexBody.push([
-      { text: label, color: INK, fontSize: 10, bold: true },
+      isNew
+        ? { text: [label, { text: "  NEW  ", fontSize: 6.5, bold: true, color: "#FFFFFF", background: CORAL, characterSpacing: 0.4 }],
+            color: INK, fontSize: 10, bold: true }
+        : { text: label, color: INK, fontSize: 10, bold: true },
       { text: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ", color: MUTED, fontSize: 10, alignment: "right", margin: [0, 0, 5, 0] },
       { pageReference: `ref-sec-${sec.name}`, color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]);
@@ -4491,6 +4512,75 @@ function supportTicketsSection(metrics, color, reportDate) {
 }
 
 
+
+// Driver Growth Accounting — the latest shown week as seven cards, then the 10-week chart.
+// Counts show % change vs the week before; Net Change and Quick Ratio show the absolute change,
+// since a % change of a net figure or a ratio reads wrongly. Churned is good when it falls.
+function driverGrowthSection(metrics, seriesRows, sec) {
+  const byKey = {};
+  metrics.forEach((m) => { byKey[m.metricKey] = m; });
+  if (!byKey.growth_active) return { text: "No growth accounting data for this date.", fontSize: 9, color: MUTED };
+
+  const weeks = [...new Set(seriesRows.map((r) => String(r.pointDate.value || r.pointDate).slice(0, 10)))].sort();
+  const pick = (key) => weeks.map((w) => {
+    const r = seriesRows.find((x) => x.seriesKey === key && String(x.pointDate.value || x.pointDate).slice(0, 10) === w);
+    return r ? Number(r.value) : null;
+  });
+  const cols = { active: pick("growth_active"), retained: pick("growth_retained"), new: pick("growth_new"),
+    resurrected: pick("growth_resurrected"), churned: pick("growth_churned"), qr: pick("growth_quick_ratio") };
+  const rows = weeks.map((_, i) => ({ active: cols.active[i], retained: cols.retained[i], new: cols.new[i],
+    resurrected: cols.resurrected[i], churned: cols.churned[i], qr: cols.qr[i] }));
+  const dm = (w) => new Date(w + "T00:00:00Z").toLocaleString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).replace("Sept", "Sep");
+  const sunday = (w) => addDays(w, 6);
+  const lastW = weeks[weeks.length - 1];
+
+  const card = (key, valueColor, { lowerIsBetter = false, absolute = null } = {}) => {
+    const m = byKey[key];
+    let sub;
+    if (m.priorValue == null) sub = { text: "—", color: MUTED };
+    else if (absolute) {
+      const d = Number(m.value) - Number(m.priorValue);
+      sub = { text: `${d >= 0 ? "+" : "−"}${absolute(d)} vs prev week`, color: d >= 0 ? UP : DOWN };
+    } else if (m.pctDelta == null) sub = { text: "—", color: MUTED };
+    else {
+      const p = Number(m.pctDelta);
+      const good = lowerIsBetter ? p <= 0 : p >= 0;
+      sub = { text: `${p >= 0 ? "+" : ""}${p.toFixed(1)}% vs prev week`, color: good ? UP : DOWN };
+    }
+    if (key === "growth_quick_ratio_avg" && m.priorValue != null) {
+      sub = { text: `latest week ${Number(m.priorValue).toFixed(2)}`, color: Number(m.priorValue) >= 1 ? UP : DOWN };
+    }
+    const valueText = key.startsWith("growth_quick_ratio") ? Number(m.value).toFixed(2)
+      : key === "growth_net" ? `${m.value >= 0 ? "+" : "−"}${num(Math.abs(m.value))}` : num(m.value);
+    return {
+      table: { widths: ["*"], body: [[{
+        stack: [
+          { text: m.metricLabel.toUpperCase(), fontSize: 7, bold: true, color: MUTED, characterSpacing: 0.3 },
+          { text: valueText, fontSize: 15, bold: true, color: valueColor, margin: [0, 2, 0, 1] },
+          { text: sub.text, fontSize: 7, color: sub.color },
+        ],
+        fillColor: CARD, margin: [7, 6, 7, 6],
+      }]] },
+      layout: "noBorders",
+    };
+  };
+  const net = byKey.growth_net, qr = byKey.growth_quick_ratio_avg;
+
+  return {
+    stack: [
+      { text: `Week-by-week, ${dm(weeks[0])} – ${dm(sunday(lastW))} ${lastW.slice(0, 4)} · latest week ${dm(lastW)} – ${dm(sunday(lastW))}`,
+        fontSize: 8.5, color: MUTED, margin: [0, 0, 0, 8] },
+      { columns: [card("growth_active", INK), card("growth_retained", INDIGO), card("growth_new", CORAL), card("growth_resurrected", GOLD_INK)],
+        columnGap: 6, margin: [0, 0, 0, 6] },
+      { columns: [
+          card("growth_churned", MUTED, { lowerIsBetter: true }),
+          card("growth_net", Number(net.value) >= 0 ? UP : DOWN, { absolute: (d) => num(Math.abs(d)) }),
+          card("growth_quick_ratio_avg", Number(qr.value) >= 1 ? UP : DOWN),
+        ], columnGap: 6, margin: [0, 0, 0, 14] },
+      { svg: growthAccountingChart(weeks.map(dm), rows, { width: 515, height: 380 }), width: 515 },
+    ],
+  };
+}
 
 function guaranteedTripsSection(metrics, color) {
   let total = 0, today = 0, tomorrow = 0, future = 0;

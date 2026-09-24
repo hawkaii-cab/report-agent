@@ -738,4 +738,82 @@ function recoveryFlowChart(stages, opts = {}) {
     `viewBox="0 0 ${width} ${height}">${out.join('')}</svg>`;
 }
 
-module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, pctBarChart, stackedBarChart, recoveryFlowChart, fmtShort };
+// Weekly driver growth accounting, one chart: stacked bars of retained / new / resurrected above
+// zero, churned below it, and the quick ratio as a line drawn OVER the bars on its own right-hand
+// axis. The dashed line marks 1.0 (break-even); each quick-ratio point is green at or above 1.0 and
+// red below it, and its value sits in a white box so it stays legible over the bars.
+//   labels = ['29 Jun', ...]; rows = [{ retained, new, resurrected, churned, active, qr }]
+function growthAccountingChart(labels, rows, opts = {}) {
+  const { width = 515, height = 360,
+    colors = { retained: '#1E104E', new: '#FF653F', resurrected: '#FFC85C', churned: '#9CA3AF', qr: '#0EA5E9' },
+    up = '#16a34a', down = '#dc2626' } = opts;
+  const maxActive = Math.max(...rows.map((r) => r.active));
+  const maxChurn = Math.max(...rows.map((r) => r.churned));
+  // Left (counts) axis, hidden — every bar carries its own labels.
+  const lMin = -maxChurn * 1.15;
+  const lMax = maxActive * 1.1;
+  // Right (ratio) axis: always includes 1.0. The ratio line runs inside the Retained segments —
+  // above the zero line, below the Retained labels (drawn at the segment tops) — so no point or
+  // value label covers a bar label. Positions are fractions of the grid height from the bottom.
+  const qs = rows.map((r) => r.qr).filter((v) => v != null);
+  const qLo = Math.min(1, ...qs), qHi = Math.max(1, ...qs);
+  const zeroAt = -lMin / (lMax - lMin);
+  const lowestRetainedTop = zeroAt + Math.min(...rows.map((r) => r.retained)) / (lMax - lMin);
+  const pLo = zeroAt + 0.07;
+  const pHi = Math.max(lowestRetainedTop - 0.11, pLo + 0.1);
+  const R = Math.max(qHi - qLo, 0.05) / (pHi - pLo);
+  const rMin = qLo - pLo * R;
+  const rMax = rMin + R;
+  const ticks = [];
+  for (let t = Math.ceil(rMin * 10) / 10; t <= rMax + 1e-9; t += 0.1) ticks.push(Math.round(t * 10) / 10);
+  const segLabel = (color, position = 'inside') => ({
+    show: true, position, fontSize: 7, color,
+    formatter: (o) => (Math.abs(o.value) >= maxActive * 0.045 ? fmtShort(o.value) : ''),
+  });
+  const bar = (name, key, color, labelColor, sign = 1, labelPos) => ({
+    type: 'bar', name, stack: 'g', barWidth: '56%', yAxisIndex: 0,
+    data: rows.map((r) => sign * r[key]), itemStyle: { color },
+    label: segLabel(labelColor, labelPos),
+  });
+  return render(width, height, {
+    textStyle: { fontFamily: 'Ubuntu' },
+    legend: { top: 0, itemWidth: 10, itemHeight: 8, itemGap: 14, textStyle: { fontSize: 8.5, color: '#1E104E' },
+      data: ['Retained', 'New', 'Resurrected', 'Churned', 'Quick ratio'] },
+    grid: { left: 8, right: 36, top: 30, bottom: 20 },
+    xAxis: { type: 'category', data: labels, axisTick: { show: false },
+      axisLine: { lineStyle: { color: '#d1d5db' } }, axisLabel: { fontSize: 8, color: '#1E104E' } },
+    yAxis: [
+      { type: 'value', min: lMin, max: lMax, show: false },
+      { type: 'value', min: rMin, max: rMax, position: 'right',
+        name: 'Quick ratio', nameGap: 8, nameTextStyle: { fontSize: 7.5, color: colors.qr, fontWeight: 'bold', align: 'right' },
+        axisLine: { show: true, lineStyle: { color: colors.qr } }, axisTick: { show: false }, splitLine: { show: false },
+        axisLabel: { fontSize: 7.5, color: colors.qr, customValues: ticks, formatter: (v) => v.toFixed(1) } },
+    ],
+    series: [
+      bar('Retained', 'retained', colors.retained, '#FFFFFF', 1, 'insideTop'),
+      bar('New', 'new', colors.new, '#FFFFFF'),
+      bar('Resurrected', 'resurrected', colors.resurrected, '#1E104E'),
+      // Invisible bar on top of the stack carrying each week's active-driver total.
+      { type: 'bar', name: 'total', stack: 'g', yAxisIndex: 0, data: rows.map(() => 0),
+        itemStyle: { color: 'transparent' },
+        label: { show: true, position: 'top', fontSize: 8, fontWeight: 'bold', color: '#1E104E',
+          formatter: (o) => fmtShort(rows[o.dataIndex].active) } },
+      { ...bar('Churned', 'churned', colors.churned, '#FFFFFF', -1),
+        label: { show: true, position: 'bottom', fontSize: 7.5, color: '#6b7280', formatter: (o) => '−' + fmtShort(-o.value) } },
+      { type: 'line', name: 'Quick ratio', yAxisIndex: 1, z: 10, symbol: 'circle', symbolSize: 8,
+        // Labels sit on the far side of the 1.0 line from it, so none are struck through by it.
+        data: rows.map((r) => ({ value: r.qr,
+          itemStyle: { color: r.qr >= 1 ? up : down, borderColor: '#FFFFFF', borderWidth: 1.5 },
+          label: { position: r.qr >= 1 ? 'top' : 'bottom', color: r.qr >= 1 ? up : down } })),
+        lineStyle: { color: colors.qr, width: 2.5, shadowColor: '#FFFFFF', shadowBlur: 3 },
+        itemStyle: { color: colors.qr },
+        label: { show: true, fontSize: 8, fontWeight: 'bold', distance: 5,
+          backgroundColor: '#FFFFFF', borderRadius: 2, padding: [1, 3],
+          formatter: (o) => (o.value == null ? '' : Number(o.value).toFixed(2)) },
+        markLine: { silent: true, symbol: 'none', lineStyle: { color: up, type: 'dashed', width: 1.2 },
+          label: { show: false }, data: [{ yAxis: 1 }] } },
+    ],
+  });
+}
+
+module.exports = { areaChart, barChart, stackedAreaChart, areaBasicChart, miniTrendChart, waterfallChart, pctBarChart, stackedBarChart, recoveryFlowChart, growthAccountingChart, fmtShort };

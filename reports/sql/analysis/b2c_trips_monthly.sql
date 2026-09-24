@@ -24,7 +24,7 @@
 --   production.tripsRaw (3.4M snapshots)         → quotationsAcceptedCount moves over time but
 --                                                  amount never does (1 distinct value per trip)
 --
--- ⚠ reporting.TripQuotations is HAND-LOADED by `npm run load:quotations`, NOT by any sync, so it only
+-- ⚠ reporting.TripQuotations is HAND-LOADED on 2026-08-26 and now frozen (the loader was removed), NOT synced, so it only
 -- covers what has been loaded into it. Built up in two passes, both on 2026-08-26:
 --   1. CSV dump                     44,819 trips (8.9%), almost all in 2026-06 / 2026-07
 --   2. merge of testing1.qut_trip_stats  +393,333 trips -> 438,152 rows, 87.0% of all trips

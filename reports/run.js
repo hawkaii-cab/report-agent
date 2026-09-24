@@ -28,6 +28,7 @@ const REPORTS = [
   require('./border-tax-requests'),
   require('./users'),
   require('./active-users'),
+  require('./driver-growth'),
   require('./consumption'),
   require('./driver-wallet-balance'),
   require('./driver-ltv'),

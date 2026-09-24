@@ -48,6 +48,7 @@ if (DRY) {
   process.env.SUVIDHA_DRIVE_DRY = "true";
   process.env.CUSTOMER_DATA_DRY = "true";
   process.env.GST_DRY = "true";
+  process.env.SUBSCRIPTION_USAGE_DRY = "true";
 }
 
 const { istDateString } = require("../reports/lib");
@@ -59,6 +60,7 @@ const { syncLeadSheets } = require("./lead-purchase-sheet");
 const { refreshSuvidhaDrive } = require("./suvidha-drive-export");
 const { syncCustomerDataSheet } = require("./customer-data-sheet");
 const { syncGstSheets } = require("./gst-drive-export");
+const { syncSubscriptionUsageSheets } = require("./subscription-usage-sheet");
 
 // The current IST month and the one before it, as 'YYYY-MM'. Derived from the IST day rather than
 // UTC: between 18:30 and 24:00 UTC on the last of a month, UTC is still in the old month while IST
@@ -76,6 +78,7 @@ const EXPORTS = [
   { key: "b2c_trips", label: "B2C trips (2 months)", run: (months) => syncB2cTripsSheets({ months }) },
   { key: "b2c_calls", label: "B2C calls (2 months)", run: (months) => syncB2cCallsSheets({ months }) },
   { key: "b2b_routes", label: "B2B calls by route", run: () => syncB2bRoutesSheet() },
+  { key: "subscription_usage", label: "Subscription usage by driver + cycle", run: () => syncSubscriptionUsageSheets() },
   // Self-scoping: rebuilds the whole FY to yesterday IST, so it takes no month argument. Two
   // aggregate queries over ~84k source rows — the cheapest export here, hence its place near the
   // front. See BUSINESS_REPORT_LOGIC.md §39.

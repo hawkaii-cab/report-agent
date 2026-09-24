@@ -14,7 +14,7 @@
 // ⚠ THE YEAR FILES ARE ALREADY GROUPED INTO MONTH BLOCKS, each closed by a `,<Month YYYY> TOTAL,<v>`
 // row — and for the STOCK metrics by `,<Month YYYY> MONTH-END,<v>` instead, because summing a daily
 // balance is meaningless. This reads those published closing rows rather than re-adding the daily
-// column, exactly as service/finance-split-months.js does, so the sheet cannot disagree with the
+// column, so the sheet cannot disagree with the
 // file it came from. A month with no closing row falls back to summing (flows) or last non-zero
 // (stocks) and says so.
 //
