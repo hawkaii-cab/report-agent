@@ -2,9 +2,7 @@ const { query } = require('../reports/lib');
 
 async function inspectTables() {
   const tables = [
-    { ds: 'ranker', t: 'algoEvents' },
-    { ds: 'ranker', t: 'apiCalls' },
-    { ds: 'production', t: 'conversions' }
+    { ds: 'businessDataset', t: 'Trips' }
   ];
 
   for (const item of tables) {

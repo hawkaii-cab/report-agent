@@ -10,7 +10,7 @@ async function build(reportDate) {
 
   // Trips data from modified v_trips_daily SQL view
   const tripsRows = await query(
-    'SELECT CAST(istDate AS STRING) AS istDate, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
+    'SELECT CAST(istDate AS STRING) AS istDate, created_trips, customers_creating_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
     'FROM `bwi-cabswalle.reporting.v_trips_daily` ' +
     'WHERE istDate BETWEEN DATE(@start) AND DATE(@d)',
     { start: windowStart, d: reportDate }
@@ -29,6 +29,7 @@ async function build(reportDate) {
   const expDay = (ds) => expenseRows.find((r) => r.istDate === ds) || {};
 
   const tripsCreated = (ds) => Number(tripsDay(ds).created_trips || 0);
+  const customersCreatingTrips = (ds) => Number(tripsDay(ds).customers_creating_trips || 0);
   const tripsConfirmed = (ds) => Number(tripsDay(ds).confirmed_trips || 0);
   const connectedTrips = (ds) => Number(tripsDay(ds).connected_trips || 0);
   const oneWay = (ds) => Number(tripsDay(ds).one_way_trips || 0);
@@ -59,6 +60,7 @@ async function build(reportDate) {
 
     // Breakdown Section (Bifurcation Table)
     mk('breakdown', 'trips_created',   'Trips Created',   tripsCreated(reportDate),   tripsCreated(prior),   'count'),
+    mk('breakdown', 'customers_creating_trips', 'Customers Creating Trips', customersCreatingTrips(reportDate), customersCreatingTrips(prior), 'count'),
     mk('breakdown', 'trips_confirmed', 'Trips Confirmed', tripsConfirmed(reportDate), tripsConfirmed(prior), 'count'),
     mk('breakdown', 'lead_cost',       'Lead Cost',       leadCost(reportDate),       leadCost(prior),       'inr'),
     mk('breakdown', 'trip_cost',       'Trip Cost',       tripCost(reportDate),       tripCost(prior),       'inr'),
@@ -75,6 +77,7 @@ async function build(reportDate) {
   for (let i = 6; i >= 0; i--) {
     const ds = addDays(reportDate, -i);
     series.push({ reportName: REPORT_NAME, seriesKey: 'trips_created',   pointDate: ds, value: tripsCreated(ds) });
+    series.push({ reportName: REPORT_NAME, seriesKey: 'customers_creating_trips', pointDate: ds, value: customersCreatingTrips(ds) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'trips_confirmed', pointDate: ds, value: tripsConfirmed(ds) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'lead_cost',       pointDate: ds, value: leadCost(ds) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'trip_cost',       pointDate: ds, value: tripCost(ds) });

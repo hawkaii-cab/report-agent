@@ -98,6 +98,7 @@ const SERIES_DESC = {
   booking_revenue: "CabsWale's take from bookings",
   trips_phone_exchange: "Trips where a phone number was exchanged",
   trips_created: "Total trips created (all types)",
+  customers_creating_trips: "Unique customers who created trips",
   trips_confirmed: "Trips where a phone number was exchanged (confirmed)",
   lead_cost: "Google Ads spend ÷ trips created",
   trip_cost: "Google Ads spend ÷ trips confirmed",
@@ -385,6 +386,7 @@ const SECTIONS = [
     breakdownLabel: "Trips Breakdown",
     multiCharts: [
       { series: "trips_created", title: "Trips Created" },
+      { series: "customers_creating_trips", title: "Customers Creating Trips" },
       { series: "trips_confirmed", title: "Trips Confirmed" },
       { series: "lead_cost", title: "Lead Cost (Google Ads ÷ Trips Created)" },
       { series: "trip_cost", title: "Trip Cost (Google Ads ÷ Trips Confirmed)" },
