@@ -465,7 +465,7 @@ purely by its position in the `SECTIONS` array, which is the single source of la
 | Number | Logic |
 |---|---|
 | **Driver Wallet Balance** (`driver_wallet_balance`) | `SUM(balance)` over `businessDataset.currentDriverBalance` **WHERE `balance > 0`, test drivers excluded** — snapshotted into `reporting.t_current_driver_balance_daily`.`total_liability` by a MERGE in `reports/run.js` at rollup time (one row per day, keyed `syncedAt`). |
-| **Money Aging** (`dwb_aging_1` … `dwb_aging_7`) | FIFO age distribution of that balance — see §6.1. |
+| **Money Aging** (`dwb_aging_1` … `dwb_aging_7`) | FIFO age distribution of that balance — see §6.1. The final column shows the percentage change in each bucket's liability versus the report snapshot 30 days earlier; it is blank until that historical snapshot exists. The TOTAL row uses the frozen overall liability history while bucket history is accumulating. |
 
 **Redefined 2026-08-18.** The metric used to be `SUM(balance)` with **no filter**, which summed
 overdrawn drivers in and so netted them off — a *net position*, not a liability. It is now the
@@ -1619,6 +1619,7 @@ Each run **inserts a fresh row directly under the header** for the report day an
 | Lead Sales | `v_lead_model_daily.lead_revenue` | `SUM(amount) / 1.18` — pre-GST |
 | Total Earned | sheet formula | `= Phone No Exchange + Lead Sales` |
 | Profit | sheet formula | `= IF(Cost="", "", Total Earned − Cost)` — the **GST-inclusive** cost |
+| Subscription Revenue | `businessDataset.Payments` | `SUM(amount)` where `category = 'subscription'`, bucketed by `createdAt` IST day, then divided by 1.18 to exclude GST. These are gateway payments (Razorpay/UPI); wallet membership purchases are excluded. This standalone column is not included in Total Earned or Profit. |
 | Repeat % for Leads | `businessDataset.LeadPayments` | of the leads sold **that day**, the share bought by drivers who took **2+ leads that same day**: group the day's purchases by driver, then `SUM(n WHERE n ≥ 2) / SUM(n) × 100`. Lead-weighted, not driver-weighted — both of a repeat buyer's leads count |
 | Depositors count | `businessDataset.LeadAdvanceDeposit` | active depositors **as of** that day: deposit paid on/before it, refund not released on/before it. Same reconstruction as `ACTIVE_DEPOSITORS_ASOF` in `reports/lead-model.js` — never the live `active` flag |
 | Total Deposit Amount | derived | depositors × ₹5,000 = the float **held** that day, not the day's intake |

@@ -5,3 +5,8 @@ out/
 *-service-account.json
 *.ndjson
 *.pdf
+# The unfinished New Flow report is local-only until explicitly promoted.
+reports/flow-distribution.js
+reports/run-flow.js
+reports/sql/v_flow_distribution_daily.sql
+NEW_FLOW_DISTRIBUTION_LOGIC.md

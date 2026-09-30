@@ -155,6 +155,7 @@ const DEFAULT_CFG = {
   // those section names / KPI-group titles (the Product Report uses both).
   sectionNames: null,
   kpiGroups: null,
+  skipKpiPages: false,
   // Extra KEY METRICS cards for this report only, appended to an existing COVER_KPIS
   // group: { [groupTitle]: [{ key, label }] }. Lets the Product Report carry a KPI the
   // business report shouldn't show, without forking the shared COVER_KPIS list.
@@ -163,7 +164,7 @@ const DEFAULT_CFG = {
   // report that lists its sections explicitly (the Product Report) is unaffected.
   // The drop-off funnels are product analytics, not business numbers — they live in the
   // Product Report only (removed from the business report 2026-08-03).
-  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel"],
+  excludeSectionNames: ["challan_funnel", "border_tax_funnel", "state_tax_funnel", "sos_funnel", "support_funnel", "stay_funnel", "flow_distribution"],
   // KPI groups dropped from this report's KEY METRICS / month-to-date / year-to-date pages.
   // Same rule as excludeSectionNames: only consulted when `kpiGroups` is null, so a report
   // that whitelists its groups (the Product and Lead reports) is unaffected. The Leads group
@@ -477,6 +478,13 @@ const SECTIONS = [
     name: "support_tickets",
     title: "Support Tickets",
     color: "#db2777",
+  },
+  // Local-only New Flow Distribution report. It is excluded from the default merged report.
+  {
+    name: "flow_distribution",
+    title: "Flow Distribution Analytics",
+    color: "#6d28d9",
+    newUntil: "2026-11-15",
   },
 ];
 
@@ -1041,7 +1049,7 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   rows.forEach(m => { byKey[m.metricKey] = m; });
   const headline = rows.filter((m) => m.section === "headline");
   // dwb_aging_* are breakdown rows only so they reach the renderer; they are drawn by the
-  // Money Aging table below, which needs three columns per row, and would be meaningless in
+  // Money Aging table below, which needs five columns per row, and would be meaningless in
   // the generic two/four-column breakdown table (their priorValue is a driver COUNT, not a
   // prior-day value). Keep them out of it.
   const breakdown = rows.filter((m) => m.section === "breakdown" && !m.metricKey.startsWith("dwb_aging_"));
@@ -1411,17 +1419,19 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
   };
 
   // ─── Money Aging (Driver Wallet Analytics only) ───
-  // How old is the money sitting in driver wallets, FIFO-aged. Needs three columns per row
+  // How old is the money sitting in driver wallets, FIFO-aged. Needs five columns per row
   // (drivers / liability / % of total) which the generic breakdown table cannot carry, so it
   // gets its own. Rows are the dwb_aging_* metrics, ordered by their slab number.
   //   value = liability · priorValue = driver count · insightText = pct_of_total
   // See reports/driver-wallet-balance.js for why those three ride on one metric row.
   {
     const aging = rows
-      .filter((m) => m.metricKey.startsWith("dwb_aging_"))
+      .filter((m) => /^dwb_aging_[1-7]$/.test(m.metricKey))
       .sort((a, b) => Number(a.metricKey.slice(10)) - Number(b.metricKey.slice(10)));
     if (aging.length) {
       const totalLiability = aging.reduce((s, m) => s + (Number(m.value) || 0), 0);
+      const agingTotal = rows.find((m) => m.metricKey === "dwb_aging_total");
+      const agingComparisonEstimated = rows.some((m) => m.metricKey === "dwb_aging_estimated");
       const th = (t, al) => ({
         text: t, fontSize: 8, bold: true, color: INK, characterSpacing: 0.3,
         alignment: al, border: [false, false, false, true],
@@ -1433,20 +1443,22 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           {
             table: {
               headerRows: 1,
-              widths: ["*", "auto", "auto", "auto"],
+              widths: ["*", "auto", "auto", "auto", "auto"],
               body: [
-                [th("AGE OF MONEY", "left"), th("DRIVERS", "right"), th("LIABILITY", "right"), th("% OF TOTAL", "right")],
+                [th("AGE OF MONEY", "left"), th("DRIVERS", "right"), th("LIABILITY", "right"), th("% OF TOTAL", "right"), th(agingComparisonEstimated ? "% CHANGE VS 30 DAYS AGO*" : "% CHANGE VS 30 DAYS AGO", "right")],
                 ...aging.map((m) => [
                   td(m.metricLabel, "left"),
                   td(num(m.priorValue), "right"),
                   td(fmtValue(m.value, "inr"), "right", true),
                   td((Number(m.insightText) || 0).toFixed(2) + "%", "right"),
+                  td(m.pctDelta == null ? "—" : `${m.pctDelta >= 0 ? "+" : ""}${m.pctDelta.toFixed(2)}%`, "right"),
                 ]),
                 [
                   td("TOTAL", "left", true),
                   td("—", "right"),
                   td(fmtValue(totalLiability, "inr"), "right", true),
                   td("100.00%", "right", true),
+                  td(!agingTotal || agingTotal.pctDelta == null ? "—" : `${agingTotal.pctDelta >= 0 ? "+" : ""}${agingTotal.pctDelta.toFixed(2)}%`, "right", true),
                 ],
               ],
             },
@@ -1466,7 +1478,8 @@ function reportSection(sec, metrics, seriesRows, reportDate) {
           // old "these two do not match" note is gone. The driver-column caveat is still
           // load-bearing — that column genuinely does not add up.
           {
-            text: "Total ties to the Driver Wallet Balance above. Live as of render, not the report date. "
+            text: (agingComparisonEstimated ? "* Bucket comparison is estimated from ledger replay; exact bucket history is not yet available. " : "")
+              + "Total ties to the Driver Wallet Balance above. Live as of render, not the report date. "
               + "Drivers do not sum — one driver's balance can survive as several FIFO layers and is counted "
               + "in every slab it has money in; the liability column does sum.",
             fontSize: 7.5, color: MUTED, italics: true, margin: [12, 0, 0, 8],
@@ -2393,6 +2406,12 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
     if (sec.name === "support_tickets") {
       sectionContent.push(supportTicketsSection(metrics.filter(m => m.reportName === "support_tickets"), sec.color, reportDate));
     }
+    if (sec.name === "flow_distribution") {
+      sectionContent.push(flowDistributionSection(
+        metrics.filter((m) => m.reportName === "flow_distribution"),
+        series.filter((sr) => sr.reportName === "flow_distribution"),
+        sec, reportDate));
+    }
   }
 
   // Dynamic Index (Table of Contents)
@@ -2425,6 +2444,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
       { pageReference: "pb-key-metrics", color: INK, fontSize: 10, bold: true, alignment: "right" }
     ]
   ];
+  if (CFG.skipKpiPages) indexBody.splice(1, 1);
 
   // Row indices of subsection rows — rendered smaller and tighter than section rows.
   const subIndexRows = new Set();
@@ -2514,7 +2534,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
   // bands beneath it. Only worth it for a report with few KPI groups, so it is opt-in: the
   // business report keeps the full-page-per-horizon layout, where a page already holds
   // several groups.
-  if (CFG.compactKpiPages) {
+  if (!CFG.skipKpiPages && CFG.compactKpiPages) {
     const horizons = [
       {
         key: "Prev Day", band: "PREVIOUS DAY", sub: prettyDate(reportDate),
@@ -2575,7 +2595,7 @@ function buildDoc({ metrics, series }, reportDate, detailLinks = {}) {
         });
       });
     }
-  } else {
+  } else if (!CFG.skipKpiPages) {
 
     content.push(
       ...pageHeading("KEY METRICS", "Prev Day Metrics", prettyDate(reportDate), "pb-key-metrics"),
@@ -4904,12 +4924,304 @@ const LEAD_CFG = {
   chartHeights: { single: 175, multi: 165, stacked: 195 },
 };
 
+// The standalone New Flow Distribution report. Its custom section owns the funnel,
+// fairness, route-supply, and needs-attention layout, so no generic report sections
+// or horizon pages are added around it.
+const FLOW_CFG = {
+  heroTitle: "NEW FLOW DISTRIBUTION REPORT",
+  filePrefix: "new-flow-distribution-report",
+  sectionNames: ["flow_distribution"],
+  kpiGroups: [],
+  skipKpiPages: true,
+  includeMonthPage: false,
+  includeYearPage: false,
+  includeDetailHandoff: false,
+  chartHeights: { single: 175, multi: 165, stacked: 195 },
+};
+
+// ─── Flow Distribution Analytics Section ────────────────────────────────────────────
+// Renders: (1) Headline funnel table (Matched → Selected → Notified → Opened → Clicked → Converted)
+//          (2) Per-round breakdown (Round 1 / 2 / 3+)
+//          (3) Opportunity Fairness (Gini, histogram, unreached%, top-10% share)
+//          (4) Route Supply & Demand table
+//          (5) Needs Attention (unconverted trips + unreached drivers)
+function flowDistributionSection(metrics, seriesData, sec, reportDate) {
+  const accent = sec.color || "#6d28d9";
+  const VIOLET = accent;
+  const LIGHT_BG = "#f5f3ff";
+  const th = (t, al) => ({ text: t, fontSize: 8, bold: true, color: "#ffffff", fillColor: VIOLET, alignment: al || "left", margin: [4, 4, 4, 4] });
+  const td = (t, al, bold, fill) => ({ text: String(t ?? "—"), fontSize: 9, bold: !!bold, alignment: al || "left", margin: [4, 3, 4, 3], fillColor: fill || null });
+  const pct = (v) => (Number(v) || 0).toFixed(1) + "%";
+  const getM = (section, key) => metrics.find((m) => m.section === section && m.metricKey === key);
+  const getVal = (section, key) => Number(getM(section, key)?.value || 0);
+
+  // ─── 1. Funnel table (today, WTD, MTD) ────────────────────────────────────
+  const FUNNEL_STAGES = [
+    { key: "matched",   label: "Matched Pool (Eligible)", of: null },
+    { key: "selected",  label: "Selected by Algo",        of: "matched" },
+    { key: "notified",  label: "Notified (Delivered)",    of: "selected" },
+    { key: "opened",    label: "Opened (Tapped)",         of: "notified" },
+    { key: "clicked",   label: "Clicked (Call)",          of: "opened" },
+    { key: "converted", label: "Converted",               of: "notified" },
+  ];
+  const funnelRows = FUNNEL_STAGES.map((s) => {
+    const prev  = getVal("funnel", `fd_${s.key}_prev`);
+    const week  = getVal("funnel", `fd_${s.key}_week`);
+    const month = getVal("funnel", `fd_${s.key}_month`);
+    // Rate vs parent (today only)
+    let rate = "—";
+    if (s.of) {
+      const parentPrev = getVal("funnel", `fd_${s.of}_prev`);
+      rate = parentPrev > 0 ? pct((prev / parentPrev) * 100) : "—";
+    }
+    const fill = s.key === "converted" ? LIGHT_BG : null;
+    return [
+      td(s.label, "left", s.key === "converted", fill),
+      td(num(prev), "right", false, fill),
+      td(rate, "right", s.key === "converted", fill),
+      td(num(week), "right", false, fill),
+      td(num(month), "right", false, fill),
+    ];
+  });
+
+  const funnelTable = {
+    table: {
+      headerRows: 1,
+      widths: ["*", 55, 48, 55, 60],
+      body: [
+        [th("STAGE"), th("TODAY", "right"), th("RATE", "right"), th("WTD", "right"), th("MTD", "right")],
+        ...funnelRows,
+      ],
+    },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  };
+
+  // ─── 2. Per-round table ────────────────────────────────────────────────────
+  const ROUNDS = [1, 2, 3];
+  const ROUND_LABELS = ["Round 1", "Round 2", "Round 3+"];
+  const roundMetrics = metrics.filter((m) => m.section === "rounds");
+  const getRound = (rg, col) => {
+    const m = roundMetrics.find((x) => x.metricKey === `fd_r_${col}_r${rg}`);
+    return Number(m?.value || 0);
+  };
+  const roundTableBody = [
+    [th("ROUND"), th("MATCHED", "right"), th("SELECTED", "right"), th("NOTIFIED", "right"), th("OPENED", "right"), th("CONVERTED", "right"), th("CONV RATE", "right")],
+  ];
+  ROUNDS.forEach((rg, i) => {
+    const notif = getRound(rg, "notified");
+    const conv  = getRound(rg, "converted");
+    const fill  = i % 2 === 0 ? "#fafafa" : null;
+    roundTableBody.push([
+      td(ROUND_LABELS[i], "left", true, fill),
+      td(num(getRound(rg, "matched")), "right", false, fill),
+      td(num(getRound(rg, "selected")), "right", false, fill),
+      td(num(notif), "right", false, fill),
+      td(num(getRound(rg, "opened")), "right", false, fill),
+      td(num(conv), "right", false, fill),
+      td(notif > 0 ? pct((conv / notif) * 100) : "—", "right", true, fill),
+    ]);
+  });
+  const roundTable = {
+    table: { headerRows: 1, widths: ["*", 50, 55, 55, 50, 58, 58], body: roundTableBody },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  };
+
+  // ─── 3. Fairness section ────────────────────────────────────────────────────
+  const WIN_KEYS  = ["day",  "d7",           "mtd"];
+  const WIN_LBLS  = ["Today", "Last 7 Days", "MTD"];
+  const giniRow   = WIN_KEYS.map((p) => getVal("fairness", `fd_gini_${p}`));
+  const unreachRow = WIN_KEYS.map((p) => getVal("fairness", `fd_unreached_pct_${p}`));
+  const top10Row  = WIN_KEYS.map((p) => getVal("fairness", `fd_top10_share_${p}`));
+
+  const HIST_KEYS = ["bucket_zero", "bucket_1_2", "bucket_3_5", "bucket_6_10", "bucket_11_20", "bucket_21_plus"];
+  const HIST_LBLS = ["0 notifs", "1–2", "3–5", "6–10", "11–20", "21+"];
+  const histTableBody = [
+    [th("FREQUENCY BUCKET"), ...WIN_LBLS.map((l) => th(l, "right"))],
+    ...HIST_KEYS.map((bk, hi) => [
+      td(HIST_LBLS[hi], "left", bk === "bucket_21_plus"),
+      ...WIN_KEYS.map((p) => td(num(getVal("fairness_histogram", `fd_hist_${p}_${bk}`)), "right")),
+    ]),
+  ];
+  const histTable = {
+    table: { headerRows: 1, widths: ["*", 65, 65, 65], body: histTableBody },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  };
+
+  // ─── 4. Route Supply/Demand table ─────────────────────────────────────────
+  const STATUS_COLOR = {
+    "Trips Outpace Drivers": "#fee2e2",
+    "Balanced": "#d1fae5",
+    "Drivers Outpace Trips": "#dbeafe",
+  };
+  // Deduplicate by routeId (trip_count & driver metrics share the same rank)
+  const routeMap = {};
+  metrics.filter((m) => m.section === "route_supply" && m.metricKey === "fd_route_trip_count").forEach((m) => {
+    routeMap[m.priorValue] = {
+      rank: m.priorValue, label: m.metricLabel.replace(" — Trips", ""),
+      trips: m.value, status: m.insightText,
+    };
+  });
+  metrics.filter((m) => m.section === "route_supply" && m.metricKey === "fd_route_drivers").forEach((m) => {
+    if (routeMap[m.priorValue]) routeMap[m.priorValue].drivers = m.value;
+  });
+  metrics.filter((m) => m.section === "route_supply" && m.metricKey === "fd_route_ratio").forEach((m) => {
+    if (routeMap[m.priorValue]) routeMap[m.priorValue].ratio = m.value;
+  });
+  const routeEntries = Object.values(routeMap).sort((a, b) => a.rank - b.rank);
+  const routeTableBody = [
+    [th("ROUTE"), th("TRIPS", "right"), th("ELIGIBLE DRIVERS", "right"), th("DRIVER/TRIP RATIO", "right"), th("STATUS")],
+    ...routeEntries.map((r) => {
+      const fill = STATUS_COLOR[r.status] || null;
+      return [
+        td(r.label, "left", false, fill),
+        td(num(r.trips), "right", false, fill),
+        td(num(r.drivers || 0), "right", false, fill),
+        td((Number(r.ratio) || 0).toFixed(1) + "x", "right", true, fill),
+        td(r.status || "—", "left", false, fill),
+      ];
+    }),
+  ];
+  const routeTable = routeEntries.length ? {
+    table: { headerRows: 1, widths: ["*", 40, 70, 70, 100], body: routeTableBody },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  } : { text: "No route data for today.", color: MUTED, fontSize: 9, margin: [0, 4, 0, 10] };
+
+  // ─── 5. Needs Attention: unconverted trips ─────────────────────────────────
+  const unconverted = metrics.filter((m) => m.section === "needs_attention" && m.metricKey === "fd_unconverted_trip")
+    .sort((a, b) => a.priorValue - b.priorValue);
+  const attnTripsBody = [
+    [th("TRIP ID / ROUTE"), th("ELIGIBLE DRIVERS", "right"), th("ROUNDS / CHANNEL")],
+    ...unconverted.map((m) => [
+      td(m.metricLabel, "left"),
+      td(num(m.value), "right"),
+      td(m.insightText || "—"),
+    ]),
+  ];
+  const unconvertedTable = unconverted.length ? {
+    table: { headerRows: 1, widths: ["*", 80, 100], body: attnTripsBody },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  } : { text: "All trips converted today.", color: UP, fontSize: 9, margin: [0, 4, 0, 10] };
+
+  // ─── 6. Needs Attention: unreached drivers ─────────────────────────────────
+  const unreached = metrics.filter((m) => m.section === "needs_attention" && m.metricKey === "fd_unreached_driver")
+    .sort((a, b) => a.priorValue - b.priorValue);
+  const attnDriverBody = [
+    [th("DRIVER ID (truncated)"), th("TIMES SCORED", "right"), th("LAST NOTIFIED")],
+    ...unreached.map((m) => [
+      td(m.metricLabel, "left"),
+      td(num(m.value), "right"),
+      td(m.insightText || "never in 7d"),
+    ]),
+  ];
+  const unreachedTable = unreached.length ? {
+    table: { headerRows: 1, widths: ["*", 80, 100], body: attnDriverBody },
+    layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 4, 0, 10],
+  } : { text: "No eligible unreached drivers today.", color: MUTED, fontSize: 9, margin: [0, 4, 0, 10] };
+
+  // ─── Section label helper ──────────────────────────────────────────────────
+  const subLabel = (text) => ({
+    columns: [
+      { width: 5, canvas: [{ type: "rect", x: 0, y: 3, w: 5, h: 18, color: accent }] },
+      { width: "*", margin: [9, 0, 0, 0], text, fontSize: 11.5, bold: true, color: INK },
+    ],
+    margin: [0, 6, 0, 3],
+  });
+
+  // ─── KPI summary row (headline cards) ─────────────────────────────────────
+  const headlineKeys = [
+    { key: "fd_matched_pool",  label: "Matched Pool",       unit: "count" },
+    { key: "fd_algo_selected", label: "Selected by Algo",   unit: "count" },
+    { key: "fd_notified",      label: "Notified",           unit: "count" },
+    { key: "fd_converted",     label: "Converted",          unit: "count" },
+    { key: "fd_notif_rate",    label: "Delivery Rate",      unit: "pct" },
+    { key: "fd_tap_rate",      label: "Tap Rate",           unit: "pct" },
+    { key: "fd_conv_rate",     label: "Conv Rate",          unit: "pct" },
+  ];
+  const kpiCard = (label, valStr, subtextStr) => ({
+    stack: [
+      { text: label.toUpperCase(), fontSize: 7, bold: true, color: MUTED, characterSpacing: 0.4, margin: [0, 0, 0, 2] },
+      { text: valStr, fontSize: 18, bold: true, color: INK },
+      { text: subtextStr || "", fontSize: 7.5, color: MUTED, margin: [0, 1, 0, 0] },
+    ],
+    margin: [8, 8, 8, 8],
+    fillColor: LIGHT_BG,
+    border: [false, false, false, false],
+  });
+  // Split into two rows of 4
+  const kpiCards = headlineKeys.map((hk) => {
+    const m = getM("headline", hk.key);
+    const v = Number(m?.value || 0);
+    const valStr = hk.unit === "pct" ? v.toFixed(1) + "%" : num(v);
+    const insight = m?.insightText || "";
+    return kpiCard(hk.label, valStr, insight);
+  });
+  const kpiRow = (cards) => ({
+    table: { widths: cards.map(() => "*"), body: [cards] },
+    layout: "noBorders",
+    margin: [0, 0, 0, 8],
+  });
+
+  return {
+    stack: [
+      // KPI headline cards
+      kpiRow(kpiCards.slice(0, 4)),
+      kpiRow(kpiCards.slice(4)),
+
+      // Funnel
+      subLabel("Notification Funnel (Today / WTD / MTD)"),
+      funnelTable,
+
+      // Per-round
+      subLabel("Funnel by Notification Round (Today)"),
+      roundTable,
+
+      // Fairness summary
+      subLabel("Opportunity Fairness"),
+      {
+        table: {
+          widths: ["*", 65, 65, 65],
+          headerRows: 1,
+          body: [
+            [th("METRIC"), ...WIN_LBLS.map((l) => th(l, "right"))],
+            [td("Gini Coefficient", "left", true), ...giniRow.map((v) => td(v.toFixed(3), "right", true))],
+            [td("Unreached Drivers %"), ...unreachRow.map((v) => td(pct(v), "right"))],
+            [td("Top-10% Share of Notifs"), ...top10Row.map((v) => td(pct(v), "right"))],
+          ],
+        },
+        layout: { hLineWidth: (i) => i === 1 ? 1 : 0.3, vLineWidth: () => 0, hLineColor: () => "#e5e7eb", paddingLeft: () => 0, paddingRight: () => 0 },
+        margin: [0, 4, 0, 6],
+      },
+      subLabel("Driver Notification Frequency Distribution"),
+      histTable,
+
+      // Route supply
+      subLabel("Route Supply & Demand (Today — Top 25 Routes)"),
+      { text: "🟢 Balanced (3–15x)   🔴 Trips Outpace Drivers (<3x)   🔵 Drivers Outpace Trips (>15x)", fontSize: 8, color: MUTED, margin: [0, 0, 0, 4] },
+      routeTable,
+
+      // Needs attention
+      { text: "", pageBreak: "before" },
+      subLabel("Needs Attention — Top Unconverted Trips (Today)"),
+      unconvertedTable,
+      subLabel("Needs Attention — Top Eligible Drivers Never Reached (Today)"),
+      unreachedTable,
+    ],
+  };
+}
+
 async function cliMain() {
   const reportDate = process.env.REPORT_DATE || yesterdayIST();
   // MERGED=true → the merged Business Report; PRODUCT=true → the Product Report;
   // LEAD=true → the Lead Model Report; otherwise the plain daily layout.
   const cfg = process.env.PRODUCT === "true" ? PRODUCT_CFG
     : process.env.LEAD === "true" ? LEAD_CFG
+    : process.env.FLOW === "true" ? FLOW_CFG
     : process.env.MERGED === "true" ? MERGED_CFG : undefined;
   try {
     await renderPdf(reportDate, undefined, cfg);
@@ -4920,4 +5232,4 @@ async function cliMain() {
 }
 
 if (require.main === module) cliMain();
-module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG };
+module.exports = { renderPdf, MERGED_CFG, PRODUCT_CFG, LEAD_CFG, FLOW_CFG };

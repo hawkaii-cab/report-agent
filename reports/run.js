@@ -66,7 +66,9 @@ const FORECAST_ON = process.env.FORECAST !== 'false';
 async function applyViews() {
   const dir = path.join(__dirname, 'sql');
   if (!fs.existsSync(dir)) return;
-  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql'));
+  // The unfinished flow-distribution view is owned by reports/run-flow.js and must not
+  // be applied by the production daily rollup.
+  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.sql') && x !== 'v_flow_distribution_daily.sql');
   
   const failed = [];
   for (const f of files) {

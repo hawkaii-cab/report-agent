@@ -4,6 +4,7 @@
 const { query, addDays, pctDelta, weekStartMonday } = require('./lib');
 
 const REPORT_NAME = 'driver_wallet_balance';
+const AGING_HISTORY_TABLE = '`bwi-cabswalle.reporting.DriverWalletAgingSnapshot`';
 
 // Trailing windows for the two daily liability charts. DAILY_DAYS feeds the existing
 // `driver_wallet_balance` series and must stay 7 — other consumers read that key as a
@@ -70,6 +71,7 @@ tx AS (
     AND partnerId IS NOT NULL
     AND createdAt IS NOT NULL
     AND type IS NOT NULL
+    AND DATE(createdAt) < DATE_ADD(DATE(@asOf), INTERVAL 1 DAY)
 ),
 
 drawdown AS (
@@ -123,14 +125,14 @@ unaged AS (
 ),
 
 bucketed AS (
-  -- Bucket by age: DATE_DIFF from credit date to today (IST)
+  -- Bucket by age: DATE_DIFF from credit date to the requested IST snapshot date
   SELECT
     CASE
-      WHEN DATE_DIFF(CURRENT_DATE('Asia/Kolkata'), createdAt, DAY) <= 15  THEN 1
-      WHEN DATE_DIFF(CURRENT_DATE('Asia/Kolkata'), createdAt, DAY) <= 30  THEN 2
-      WHEN DATE_DIFF(CURRENT_DATE('Asia/Kolkata'), createdAt, DAY) <= 90  THEN 3
-      WHEN DATE_DIFF(CURRENT_DATE('Asia/Kolkata'), createdAt, DAY) <= 180 THEN 4
-      WHEN DATE_DIFF(CURRENT_DATE('Asia/Kolkata'), createdAt, DAY) <= 365 THEN 5
+      WHEN DATE_DIFF(DATE(@asOf), DATE(createdAt), DAY) <= 15  THEN 1
+      WHEN DATE_DIFF(DATE(@asOf), DATE(createdAt), DAY) <= 30  THEN 2
+      WHEN DATE_DIFF(DATE(@asOf), DATE(createdAt), DAY) <= 90  THEN 3
+      WHEN DATE_DIFF(DATE(@asOf), DATE(createdAt), DAY) <= 180 THEN 4
+      WHEN DATE_DIFF(DATE(@asOf), DATE(createdAt), DAY) <= 365 THEN 5
       ELSE 6
     END AS slab_no,
     partnerId, aged_amt
@@ -232,7 +234,8 @@ ORDER BY j.weekStart`;
 async function build(reportDate) {
   const prior = addDays(reportDate, -1);
   // One read covers the card, its prior day and both daily charts — the widest window wins.
-  const windowStart = addDays(reportDate, -(TREND_DAYS - 1));
+  // Include the exact 30-day baseline as well as the 30 plotted trend points.
+  const windowStart = addDays(reportDate, -TREND_DAYS);
 
   // Reads total_liability — SUM(balance) WHERE balance > 0, test drivers excluded — which has
   // been the definition of `driver_wallet_balance` since 2026-08-18. The older total_balance
@@ -331,7 +334,7 @@ async function build(reportDate) {
   //                                                the same stash-a-number precedent as the
   //                                                subscription renewal-rate rows
   //   insightText = pct_of_total                 — stored as a string
-  // pctDelta is null: there is no prior-day baseline for a live snapshot.
+  // pctDelta = liability change versus the snapshot 30 days earlier, when available.
   //
   // ⚠ The driver counts do NOT sum to the number of drivers holding a balance (29,159 across
   // the slabs vs 26,715 distinct drivers). One driver's balance can survive as several FIFO
@@ -339,21 +342,89 @@ async function build(reportDate) {
   // liability column DOES sum.
   let agingRows = [];
   try {
-    agingRows = await query(AGING_SQL);
+    agingRows = await query(AGING_SQL, { asOf: reportDate });
   } catch (err) {
     console.warn('  WARNING: Could not compute driver wallet money aging:', err.message);
   }
+
+  // Keep the bucket liabilities so a later report can compare this live FIFO snapshot with
+  // the snapshot from exactly 30 days earlier. This history cannot be reconstructed from the
+  // current-state balance table, so the first 30 days after deployment have no comparison.
+  let priorAgingRows = [];
+  let agingComparisonEstimated = false;
+  try {
+    await query(
+      'CREATE TABLE IF NOT EXISTS ' + AGING_HISTORY_TABLE + ' (' +
+      'snapshotDate DATE NOT NULL, slabNo INT64 NOT NULL, liability FLOAT64 NOT NULL, ' +
+      'capturedAt TIMESTAMP NOT NULL)'
+    );
+    priorAgingRows = await query(
+      'SELECT slabNo, liability FROM ' + AGING_HISTORY_TABLE +
+      ' WHERE snapshotDate = DATE(@d)',
+      { d: addDays(reportDate, -30) }
+    );
+    if (!priorAgingRows.length) {
+      // Historical per-driver balances were not stored. Replay the ledger through the
+      // comparison date and scale its surviving layers to today's authoritative balances.
+      // This is an estimate until exact daily bucket snapshots exist.
+      priorAgingRows = await query(AGING_SQL, { asOf: addDays(reportDate, -30) });
+      agingComparisonEstimated = priorAgingRows.length > 0;
+    }
+    if (agingRows.length) {
+      await query(
+        'DELETE FROM ' + AGING_HISTORY_TABLE + ' WHERE snapshotDate = DATE(@d)',
+        { d: reportDate }
+      );
+      const values = agingRows.map((r) =>
+        `(DATE(@d), ${Number(r.slab_no)}, ${Number(r.liability) || 0}, CURRENT_TIMESTAMP())`).join(', ');
+      await query(
+        'INSERT INTO ' + AGING_HISTORY_TABLE +
+        ' (snapshotDate, slabNo, liability, capturedAt) VALUES ' +
+        values,
+        { d: reportDate }
+      );
+    }
+  } catch (err) {
+    console.warn('  WARNING: Could not read/write driver wallet aging history:', err.message);
+  }
+  const priorAgingBySlab = new Map(
+    priorAgingRows.map((r) => [Number(r.slabNo ?? r.slab_no), Number(r.liability)])
+  );
+  const priorAgingTotal = priorAgingRows.length
+    ? priorAgingRows.reduce((sum, r) => sum + (Number(r.liability) || 0), 0)
+    // The overall liability has its own frozen daily history, so the TOTAL row can use it
+    // before 30 days of bucket snapshots have accumulated.
+    : balanceByDate.get(addDays(reportDate, -30)) ?? null;
+  const currentAgingTotal = agingRows.reduce((sum, r) => sum + (Number(r.liability) || 0), 0);
   for (const r of agingRows) {
+    const liability = Number(r.liability) || 0;
+    const priorLiability = priorAgingBySlab.get(Number(r.slab_no));
     metrics.push({
       reportName: REPORT_NAME, section: 'breakdown',
       metricKey: `dwb_aging_${r.slab_no}`,
       metricLabel: String(r.slab),
-      value: Number(r.liability) || 0,
+      value: liability,
       priorValue: Number(r.drivers) || 0,
-      pctDelta: null,
+      pctDelta: priorLiability == null ? null : pctDelta(liability, priorLiability),
       unit: 'inr',
       insightText: String(Number(r.pct_of_total) || 0),
     });
+  }
+  if (agingRows.length) {
+    metrics.push({
+      reportName: REPORT_NAME, section: 'breakdown', metricKey: 'dwb_aging_total',
+      metricLabel: 'Total Money Aging Liability', value: currentAgingTotal,
+      priorValue: priorAgingTotal, pctDelta: priorAgingTotal == null
+        ? null : pctDelta(currentAgingTotal, priorAgingTotal),
+      unit: 'inr', insightText: null,
+    });
+    if (agingComparisonEstimated) {
+      metrics.push({
+        reportName: REPORT_NAME, section: 'breakdown', metricKey: 'dwb_aging_estimated',
+        metricLabel: 'Aging comparison is estimated', value: 1, priorValue: null,
+        pctDelta: null, unit: 'count', insightText: null,
+      });
+    }
   }
 
   // Two daily liability series off the same readings, so the charts agree by construction:

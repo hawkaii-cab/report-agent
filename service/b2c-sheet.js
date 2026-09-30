@@ -20,6 +20,7 @@
 //   Lead Sales               that money, PRE-GST (/1.18)       v_lead_model_daily.lead_revenue
 //   Total Earned             formula, = Phone No Exchange + Lead Sales
 //   Profit                   formula, = Total Earned - the "Cost without GST" cell, as entered
+//   Subscription Revenue     Payments category='subscription' (gateway payments), pre-GST
 //   Repeat % for Leads       share of THAT DAY'S leads bought by drivers who took 2+ leads that day
 //   Depositors count         active panel depositors AS OF that day (deposit paid, refund not released)
 //   Total Deposit Amount     that count x Rs 5,000 = the deposit float held on that day
@@ -144,6 +145,7 @@ SELECT
   IFNULL(b.booking_revenue, 0) / ${GST}               AS px_revenue,
   IFNULL(l.lead_purchases, 0)                         AS leads_sold,
   IFNULL(l.lead_revenue, 0) / ${GST}                  AS lead_revenue,
+  IFNULL(s.subscription_revenue, 0) / ${GST}          AS subscription_revenue,
   IFNULL(dp.active_depositors, 0)                     AS depositors,
   IFNULL(dp.active_depositors, 0) * ${DEPOSIT_AMOUNT} AS deposit_amount,
   IFNULL(SAFE_DIVIDE(rs.leads_by_repeat, rs.leads_total) * 100, 0) AS repeat_pct,
@@ -153,6 +155,12 @@ FROM days d
 LEFT JOIN \`bwi-cabswalle.reporting.v_trips_daily\`      t  ON t.istDate = d.istDate
 LEFT JOIN \`bwi-cabswalle.reporting.v_booking_daily\`    b  ON b.istDate = d.istDate
 LEFT JOIN \`bwi-cabswalle.reporting.v_lead_model_daily\` l  ON l.istDate = d.istDate
+LEFT JOIN (
+  SELECT DATE(createdAt, 'Asia/Kolkata') AS istDate, SUM(amount) AS subscription_revenue
+  FROM \`bwi-cabswalle.businessDataset.Payments\`
+  WHERE category = 'subscription'
+  GROUP BY istDate
+) s ON s.istDate = d.istDate
 LEFT JOIN dep dp ON dp.istDate = d.istDate
 LEFT JOIN repeat_stats rs ON rs.istDate = d.istDate
 LEFT JOIN refunds rf ON rf.istDate = d.istDate`;
@@ -207,6 +215,7 @@ const COLUMNS = [
     fmt: MONEY_FMT,
     formula: (r, C) => `=IF(${C.__cost}${r}="","",${C["Total Earned"]}${r}-${C.__cost}${r})`,
   },
+  { header: "Subscription Revenue", fmt: MONEY_FMT, value: (m) => round2(m.subscription_revenue) },
   { header: "Repeat % for Leads", fmt: PCT_FMT, value: (m) => round2(m.repeat_pct) },
   { header: "Depositors count", fmt: COUNT_FMT, value: (m) => Number(m.depositors) },
   { header: "Total Deposit Amount", fmt: MONEY_FMT, value: (m) => Number(m.deposit_amount) },
