@@ -734,13 +734,13 @@ async function fetchData(reportDate) {
     // Fetch weekly and monthly trip & value driver values from the SQL views directly
     const [tripWeeklyRows, tripMonthlyRows, valWeeklyRows, valMonthlyRows] = await Promise.all([
       query(
-        "SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips " +
+        "SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips, customers_creating_trips " +
         "FROM `bwi-cabswalle.reporting.v_trips_weekly` " +
         "WHERE week_start_date IN (DATE(@curWk), DATE(@prevWk))",
         { curWk: weekStart, prevWk: prevWeekStart }
       ),
       query(
-        "SELECT CAST(month_start_date AS STRING) AS monthStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips " +
+        "SELECT CAST(month_start_date AS STRING) AS monthStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips, customers_creating_trips " +
         "FROM `bwi-cabswalle.reporting.v_trips_monthly` " +
         "WHERE month_start_date IN (DATE(@curMo), DATE(@prevMo))",
         { curMo: monthStartDay, prevMo: prevMonthStartDay }

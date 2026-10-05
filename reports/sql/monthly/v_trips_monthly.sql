@@ -5,6 +5,7 @@ WITH trips_dedup AS (
     DATE_TRUNC(DATE(MIN(CAST(createdAt AS TIMESTAMP)), 'Asia/Kolkata'), MONTH) AS month_start_date,
     tripId,
 
+    ARRAY_AGG(customerId IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS customerId,
     ANY_VALUE(tripType) AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
@@ -23,6 +24,7 @@ trips_monthly AS (
     month_start_date,
 
     COUNT(DISTINCT tripId) AS created_trips,
+    COUNT(DISTINCT customerId) AS customers_creating_trips,
 
     COUNT(DISTINCT IF(
       connected_call_count > 0,
@@ -81,6 +83,7 @@ SELECT
   LAST_DAY(t.month_start_date) AS month_end_date,
 
   t.created_trips,
+  t.customers_creating_trips,
   COALESCE(c.confirmed_trips, 0) AS confirmed_trips,
   t.connected_trips,
   t.tried_trips,

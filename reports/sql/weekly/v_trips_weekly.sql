@@ -5,6 +5,7 @@ WITH trips_dedup AS (
     DATE_TRUNC(DATE(MIN(CAST(createdAt AS TIMESTAMP)), 'Asia/Kolkata'), WEEK(MONDAY)) AS week_start_date,
     tripId,
 
+    ARRAY_AGG(customerId IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS customerId,
     ARRAY_AGG(tripType IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
@@ -23,6 +24,7 @@ trips_weekly AS (
     week_start_date,
 
     COUNT(DISTINCT tripId) AS created_trips,
+    COUNT(DISTINCT customerId) AS customers_creating_trips,
 
     COUNT(DISTINCT IF(
       connected_call_count > 0,
@@ -89,6 +91,7 @@ SELECT
   DATE_ADD(t.week_start_date, INTERVAL 6 DAY) AS week_end_date,
 
   t.created_trips,
+  t.customers_creating_trips,
   COALESCE(c.confirmed_trips, 0) AS confirmed_trips,
 
   t.connected_trips,
