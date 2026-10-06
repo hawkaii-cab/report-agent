@@ -1,0 +1,333 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Cabswale — Lead Engine Report v2 (explainer)</title><style>
+:root{
+  --ink:#1b2733; --ink2:#55636f; --muted:#8a97a4;
+  --navy:#123a5e; --navy-d:#0d2a45;
+  --amber:#f2a900; --amber-d:#b9820a;
+  --pos:#1a7f52; --pos-bg:#e6f3ec; --pos-bd:#bfe2cd;
+  --watch:#c98a00; --watch-bg:#fdf3dc; --watch-bd:#f0d79a;
+  --neg:#c0392b; --neg-bg:#fbeae7; --neg-bd:#f0c9c2;
+  --steel:#2f6394; --steel-bg:#eef4fb;
+  --surface:#ffffff; --panel:#f4f8fc; --panel2:#eaf1f8;
+  --border:#dbe3ec; --border-d:#c3cfdc;
+}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+@page{size:A4;margin:0;}
+html,body{margin:0;padding:0;}
+body{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);font-size:11px;line-height:1.45;}
+.page{position:relative;width:210mm;height:297mm;padding:13mm 14mm 15mm 14mm;background:var(--surface);margin:0 auto;overflow:hidden;}
+.page:not(:last-child){page-break-after:always;}
+h1,h2,h3,h4{margin:0;font-weight:700;}
+.tnum{font-variant-numeric:tabular-nums;}
+b{font-weight:700;}
+
+.rh{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:6px;margin-bottom:12px;}
+.rh .brand{font-weight:800;letter-spacing:.5px;color:var(--navy);font-size:12px;}
+.rh .brand b{color:var(--amber-d);}
+.rh .meta{color:var(--muted);font-size:9.5px;text-align:right;}
+.ft{position:absolute;left:14mm;right:14mm;bottom:8mm;display:flex;justify-content:space-between;color:var(--muted);font-size:8.5px;border-top:1px solid var(--border);padding-top:5px;}
+.ft .conf{letter-spacing:.4px;text-transform:uppercase;}
+
+.mast{background:linear-gradient(135deg,var(--navy-d),var(--navy));color:#fff;border-radius:10px;padding:20px 22px;position:relative;overflow:hidden;}
+.mast:after{content:"";position:absolute;right:-40px;top:-40px;width:190px;height:190px;background:radial-gradient(circle,rgba(242,169,0,.28),transparent 65%);}
+.mast .kicker{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--amber);font-weight:700;}
+.mast h1{font-size:25px;margin:6px 0 4px;line-height:1.12;}
+.mast .sub{color:#cdddec;font-size:11px;}
+.mast .stripe{height:3px;width:70px;background:var(--amber);border-radius:2px;margin:12px 0 0;}
+
+.sec-h{display:flex;align-items:baseline;gap:8px;margin:16px 0 9px;}
+.sec-h .n{background:var(--navy);color:#fff;font-size:10px;font-weight:700;width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;}
+.sec-h h2{font-size:14px;color:var(--navy);}
+.sec-h .hint{color:var(--muted);font-size:9.5px;margin-left:auto;font-style:italic;}
+
+/* plain-language explainer */
+.explain{border:1px solid var(--border);border-radius:9px;background:var(--panel);padding:13px 15px;margin-top:14px;}
+.explain h3{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--amber-d);margin-bottom:6px;}
+.explain p{margin:0 0 6px;font-size:11.5px;line-height:1.55;color:var(--ink2);}
+.explain p b{color:var(--ink);}
+.explain p:last-child{margin-bottom:0;}
+
+/* verdict banner */
+.verdict{display:flex;gap:0;border-radius:9px;overflow:hidden;border:1px solid var(--pos-bd);margin-top:14px;}
+.verdict .flag{background:var(--pos);color:#fff;padding:14px 16px;display:flex;flex-direction:column;justify-content:center;min-width:150px;}
+.verdict .flag .lab{font-size:9px;letter-spacing:1.2px;text-transform:uppercase;opacity:.85;}
+.verdict .flag .st{font-size:18px;font-weight:800;line-height:1.05;margin-top:3px;}
+.verdict .body{background:var(--pos-bg);padding:11px 15px;flex:1;font-size:10.5px;color:var(--ink2);display:flex;flex-direction:column;justify-content:center;}
+.verdict .body ul{margin:0;padding-left:16px;}
+.verdict .body li{margin:2px 0;}
+.verdict .body li b{color:var(--ink);}
+
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:2px 9px;font-size:9px;font-weight:700;letter-spacing:.3px;}
+.chip .d{width:7px;height:7px;border-radius:50%;display:inline-block;}
+.chip.good{background:var(--pos-bg);color:var(--pos);} .chip.good .d{background:var(--pos);}
+.chip.watch{background:var(--watch-bg);color:var(--watch);} .chip.watch .d{background:var(--watch);}
+.chip.bad{background:var(--neg-bg);color:var(--neg);} .chip.bad .d{background:var(--neg);}
+
+/* KPI grid with plain framing */
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;}
+.kpi{border:1px solid var(--border);border-radius:8px;padding:11px 12px;background:var(--surface);position:relative;}
+.kpi .lab{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.6px;font-weight:600;}
+.kpi .val{font-size:22px;font-weight:800;color:var(--ink);margin:3px 0 1px;letter-spacing:-.5px;}
+.kpi .val.money{color:var(--amber-d);}
+.kpi .mean{color:var(--ink2);font-size:9.5px;line-height:1.35;}
+.kpi .chip{position:absolute;top:10px;right:10px;}
+
+/* funnel */
+.funnel{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--surface);}
+.frow{display:grid;grid-template-columns:150px 1fr 78px;align-items:center;gap:10px;margin:5px 0;}
+.frow .fl{font-size:10px;color:var(--ink2);}
+.ftrack{background:var(--panel2);border-radius:5px;height:18px;overflow:hidden;}
+.fbar{height:100%;border-radius:5px;background:var(--steel);}
+.fbar.money{background:var(--amber);}
+.frow .fv{text-align:right;font-size:10px;}
+.frow .fv b{font-size:12px;} .frow .fv span{color:var(--muted);}
+.floss{font-size:9px;color:var(--neg);margin:1px 0 6px 160px;}
+.floss b{color:var(--neg);}
+
+/* flow step cards */
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;}
+.step{border:1px solid var(--border);border-left:3px solid var(--steel);border-radius:0 7px 7px 0;padding:7px 10px;background:var(--surface);}
+.step.b{border-left-color:var(--amber);} .step.c{border-left-color:var(--pos);}
+.step .t{font-size:10.5px;font-weight:700;color:var(--ink);}
+.step .t .num{display:inline-block;background:var(--navy);color:#fff;font-size:8px;width:14px;height:14px;line-height:14px;text-align:center;border-radius:4px;margin-right:5px;font-weight:700;}
+.step .w{font-size:9px;color:var(--ink2);margin-top:2px;}
+.step .w b{color:var(--muted);text-transform:uppercase;letter-spacing:.4px;font-size:8px;}
+
+/* tables */
+table.rank{width:100%;border-collapse:collapse;font-size:10px;}
+table.rank th{background:var(--panel2);color:var(--navy);text-align:left;padding:7px 8px;font-size:9px;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid var(--border-d);}
+table.rank td{padding:7px 8px;border-bottom:1px solid var(--border);}
+table.rank tr.me{background:#fff8e8;} table.rank tr.me td{border-bottom:1px solid var(--amber);}
+table.rank td.r{text-align:right;font-variant-numeric:tabular-nums;} table.rank td.c{text-align:center;}
+.badge{display:inline-block;border-radius:4px;padding:1px 6px;font-size:8.5px;font-weight:700;}
+.t1{background:#e6f0f9;color:#1a4e7e;} .t2{background:#eef1f4;color:#5a6a78;} .t3{background:#f3eef6;color:#6b4f86;}
+.pill{display:inline-block;border-radius:20px;padding:1px 8px;font-size:8.5px;font-weight:600;}
+.pill.exch{background:var(--pos-bg);color:var(--pos);} .pill.call{background:#eaf1f8;color:var(--steel);}
+.pill.open{background:#f0f2f5;color:var(--ink2);} .pill.none{background:#f5f6f8;color:var(--muted);}
+.me-flag{color:var(--amber-d);font-weight:800;}
+
+/* lead card */
+.leadcard{border:1px solid var(--border-d);border-radius:9px;overflow:hidden;}
+.leadcard .top{background:var(--navy);color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;}
+.leadcard .route{font-size:14px;font-weight:800;} .leadcard .route .arw{color:var(--amber);margin:0 6px;}
+.leadcard .tag{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);border-radius:20px;padding:2px 9px;font-size:9px;font-weight:600;}
+.leadcard .body{display:grid;grid-template-columns:repeat(4,1fr);}
+.leadcard .cell{padding:8px 12px;border-right:1px solid var(--border);border-top:1px solid var(--border);}
+.leadcard .cell:nth-child(4n){border-right:none;}
+.leadcard .cell .l{color:var(--muted);font-size:8.5px;text-transform:uppercase;letter-spacing:.5px;}
+.leadcard .cell .v{font-size:12px;font-weight:700;margin-top:2px;}
+
+/* score */
+.scoreband{display:flex;gap:12px;align-items:stretch;margin-bottom:10px;}
+.scorebox{background:linear-gradient(135deg,var(--navy-d),var(--navy));color:#fff;border-radius:9px;padding:12px 16px;text-align:center;min-width:118px;display:flex;flex-direction:column;justify-content:center;}
+.scorebox .big{font-size:32px;font-weight:800;line-height:1;} .scorebox .big small{font-size:13px;opacity:.7;}
+.scorebox .cap{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--amber);margin-top:3px;}
+.scorefacts{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.sf{border:1px solid var(--border);border-radius:8px;padding:7px 10px;background:var(--surface);}
+.sf .l{color:var(--muted);font-size:8.5px;text-transform:uppercase;letter-spacing:.5px;}
+.sf .v{font-size:14px;font-weight:800;margin-top:2px;color:var(--ink);} .sf .v small{font-size:9px;color:var(--ink2);font-weight:600;}
+.wf{border:1px solid var(--border);border-radius:8px;padding:8px 12px 4px;background:var(--surface);}
+.legend{display:flex;gap:14px;font-size:9px;color:var(--ink2);margin:6px 0 0;flex-wrap:wrap;}
+.legend span{display:inline-flex;align-items:center;gap:4px;}
+.sw{width:10px;height:10px;border-radius:2px;display:inline-block;}
+
+table.fac{width:100%;border-collapse:collapse;font-size:10px;margin-top:2px;}
+table.fac th{background:var(--panel2);color:var(--navy);text-align:left;padding:6px 9px;font-size:9px;text-transform:uppercase;letter-spacing:.5px;}
+table.fac td{padding:6px 9px;border-bottom:1px solid var(--border);vertical-align:top;}
+table.fac td.eff{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.eff.p{color:var(--pos);} .eff.n{color:var(--neg);} .eff.b{color:var(--steel);}
+table.fac .grp{font-weight:700;color:var(--ink);} table.fac .sig{color:var(--ink2);}
+table.fac tr.base td{background:#f2f7fb;}
+table.fac tr.tot td{background:var(--navy);color:#fff;font-weight:800;border:none;} table.fac tr.tot td.eff{color:var(--amber);}
+
+/* scorecard */
+table.sc{width:100%;border-collapse:collapse;font-size:10.5px;}
+table.sc th{background:var(--panel2);color:var(--navy);text-align:left;padding:7px 10px;font-size:9px;text-transform:uppercase;letter-spacing:.5px;}
+table.sc td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
+table.sc td.dim{font-weight:700;color:var(--ink);width:135px;}
+table.sc td.st{width:92px;}
+table.sc td.rd{color:var(--ink2);}
+
+.callout{display:flex;gap:10px;background:var(--neg-bg);border:1px solid var(--neg-bd);border-radius:8px;padding:10px 12px;font-size:10px;margin-top:10px;}
+.callout .ic{color:var(--neg);font-weight:800;font-size:14px;line-height:1;}
+.callout b{color:var(--neg);}
+.gloss{display:grid;grid-template-columns:1fr 1fr;gap:5px 18px;font-size:9.5px;}
+.gloss div b{color:var(--navy);}
+.card{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--surface);}
+.card h3{font-size:11px;color:var(--navy);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px;}
+.note{color:var(--muted);font-size:9px;font-style:italic;margin-top:8px;}
+.tiny{font-size:9px;color:var(--muted);}
+</style></head><body>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="mast">
+  <div class="kicker">Daily Business Report · Plain-language edition</div>
+  <h1>How Cabswale Matched Leads to Drivers Yesterday</h1>
+  <div class="sub">Friday, 13 September 2026 &nbsp;·&nbsp; a report you can read with zero prior context</div>
+  <div class="stripe"></div>
+</div>
+
+<div class="explain">
+  <h3>Start here — the business in 60 seconds</h3>
+  <p><b>What Cabswale is.</b> An online marketplace for <b>outstation cab trips</b> in India — long trips between
+  cities, like Delhi→Jaipur. Two kinds of people meet here: <b>customers</b> who need a cab, and <b>drivers</b> who want the trip.</p>
+  <p><b>What a "lead" is.</b> Every time a customer asks for a cab, that request is a <b>lead</b>. Cabswale's whole job is to
+  put each lead in front of the <b>right drivers, fast</b>.</p>
+  <p><b>How money is made.</b> A driver calls the customer (off the platform). If they agree and swap phone numbers, Cabswale
+  charges the driver a small fee. That swap is called a <b>number exchange</b> — it is the <b>only</b> event that earns revenue.
+  So the number of exchanges is the score that matters most.</p>
+  <p><b>What this report answers.</b> How many leads came in, how the matching engine handled them, where customers and drivers
+  drop off, and — for one example lead — <b>exactly why a particular driver was recommended</b>.</p>
+</div>
+
+<div class="sec-h" style="margin-top:16px"><span class="n">1</span><h2>Bottom line — is the engine working?</h2>
+  <span class="hint">illustrative reading on sample data</span></div>
+<div class="verdict">
+  <div class="flag"><div class="lab">Verdict</div><div class="st">Working —<br>one fixable leak</div></div>
+  <div class="body"><ul>
+    <li><b>Fast &amp; wide:</b> every lead reached at least one driver, first push in ~<b>4.2 seconds</b>.</li>
+    <li><b>Matching looks right:</b> the drivers the engine ranked highest are the ones who actually convert.</li>
+    <li><b>The leak:</b> only about <b>1 in 10</b> drivers who see a lead actually call the customer — this is where revenue is lost.</li>
+    <li><b>It learns:</b> yesterday's outcomes are fed back to retune the scoring, so matching should improve over time.</li>
+  </ul></div>
+</div>
+
+<div class="sec-h" style="margin-top:16px"><span class="n">2</span><h2>The day in six numbers</h2>
+  <span class="hint">each with what it means &amp; whether it's healthy</span></div>
+<div class="kpis">
+  <div class="kpi"><span class="chip good"><span class="d"></span>Healthy</span><div class="lab">Leads handled</div><div class="val tnum">1,536</div>
+    <div class="mean">Real customer requests the engine processed.</div></div>
+  <div class="kpi"><div class="lab">Number exchanges</div><div class="val money tnum">207</div>
+    <div class="mean">Paid bookings — the only revenue event. ▲6% vs 7-day avg.</div></div>
+  <div class="kpi"><span class="chip watch"><span class="d"></span>Watch</span><div class="lab">Conversion</div><div class="val tnum">13.5%</div>
+    <div class="mean">Share of leads that ended in a paid connection.</div></div>
+  <div class="kpi"><span class="chip good"><span class="d"></span>Fast</span><div class="lab">Speed to first driver</div><div class="val tnum">4.2s</div>
+    <div class="mean">How quickly a new lead reaches a driver.</div></div>
+  <div class="kpi"><span class="chip good"><span class="d"></span>Full</span><div class="lab">Reach</div><div class="val tnum">100%</div>
+    <div class="mean">Leads that reached at least one driver.</div></div>
+  <div class="kpi"><span class="chip bad"><span class="d"></span>Leak</span><div class="lab">Call-through</div><div class="val tnum">10%</div>
+    <div class="mean">Drivers who called the customer after seeing a lead.</div></div>
+</div>
+<div class="note">All figures on every page are <b>dummy data</b> for layout review. The verdict and status colours show the format we'd use, not a real assessment.</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 1 of 6</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="sec-h"><span class="n">3</span><h2>How the model actually works</h2><span class="hint">follow the arrows: ingest → engine → serve, then it loops</span></div>
+<div style="border:1px solid var(--border);border-radius:9px;padding:10px 12px 6px;background:#fbfdff;"><svg viewBox="0 0 700 330" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,Segoe UI,Roboto,Arial,sans-serif"><defs><marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L7,3 L0,6 Z" fill="#123a5e"/></marker><marker id="arA" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L7,3 L0,6 Z" fill="#b9820a"/></marker></defs><text x="6" y="34" font-size="10" font-weight="800" fill="#1a4e7e" letter-spacing="0.5">PHASE 1 · INGEST — get the lead ready</text><text x="6" y="142" font-size="10" font-weight="800" fill="#9a6a00" letter-spacing="0.5">PHASE 2 · ENGINE — score &amp; match (the plug-and-play brain)</text><text x="6" y="250" font-size="10" font-weight="800" fill="#14663f" letter-spacing="0.5">PHASE 3 · SERVE &amp; LEARN — reach the driver, record the result</text><rect x="6" y="44" width="150" height="54" rx="8" fill="#eef4fb" stroke="#2f6394" stroke-width="1.3"/><circle cx="21" cy="59" r="9" fill="#2f6394"/><text x="21" y="62" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">1</text><text x="36" y="64" font-size="10.5" font-weight="700" fill="#1a4e7e">Lead appears</text><text x="81.0" y="84" font-size="8.5" fill="#55636f" text-anchor="middle">WhatsApp / duty</text><line x1="156" y1="71.0" x2="173" y2="71.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="174" y="44" width="150" height="54" rx="8" fill="#eef4fb" stroke="#2f6394" stroke-width="1.3"/><circle cx="189" cy="59" r="9" fill="#2f6394"/><text x="189" y="62" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">2</text><text x="204" y="64" font-size="10.5" font-weight="700" fill="#1a4e7e">AI structures it</text><text x="249.0" y="84" font-size="8.5" fill="#55636f" text-anchor="middle">route, vehicle, zone</text><line x1="324" y1="71.0" x2="341" y2="71.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="342" y="44" width="150" height="54" rx="8" fill="#eef4fb" stroke="#2f6394" stroke-width="1.3"/><circle cx="357" cy="59" r="9" fill="#2f6394"/><text x="357" y="62" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">3</text><text x="372" y="64" font-size="10.5" font-weight="700" fill="#1a4e7e">Trust gate</text><text x="417.0" y="84" font-size="8.5" fill="#55636f" text-anchor="middle">drop fraud & dupes</text><line x1="492" y1="71.0" x2="509" y2="71.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="510" y="44" width="150" height="54" rx="8" fill="#eef4fb" stroke="#2f6394" stroke-width="1.3"/><circle cx="525" cy="59" r="9" fill="#2f6394"/><text x="525" y="62" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">4</text><text x="540" y="64" font-size="10.5" font-weight="700" fill="#1a4e7e">Stored</text><text x="585.0" y="84" font-size="8.5" fill="#55636f" text-anchor="middle">Lead DB + search</text><line x1="585.0" y1="98" x2="585.0" y2="151" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="6" y="152" width="150" height="54" rx="8" fill="#fff5e6" stroke="#c98a00" stroke-width="1.3"/><circle cx="21" cy="167" r="9" fill="#c98a00"/><text x="21" y="170" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">8</text><text x="36" y="172" font-size="10.5" font-weight="700" fill="#9a6a00">AI match</text><text x="81.0" y="192" font-size="8.5" fill="#55636f" text-anchor="middle">best drivers ↔ lead</text><rect x="174" y="152" width="150" height="54" rx="8" fill="#fff5e6" stroke="#c98a00" stroke-width="1.3"/><circle cx="189" cy="167" r="9" fill="#c98a00"/><text x="189" y="170" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">7</text><text x="204" y="172" font-size="10.5" font-weight="700" fill="#9a6a00">Sorted lists</text><text x="249.0" y="192" font-size="8.5" fill="#55636f" text-anchor="middle">per lead & per driver</text><rect x="342" y="152" width="150" height="54" rx="8" fill="#fff5e6" stroke="#c98a00" stroke-width="1.3"/><circle cx="357" cy="167" r="9" fill="#c98a00"/><text x="357" y="170" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">6</text><text x="372" y="172" font-size="10.5" font-weight="700" fill="#9a6a00">Score everyone</text><text x="417.0" y="192" font-size="8.5" fill="#55636f" text-anchor="middle">driver × lead × weights</text><rect x="510" y="152" width="150" height="54" rx="8" fill="#fff5e6" stroke="#c98a00" stroke-width="1.3"/><circle cx="525" cy="167" r="9" fill="#c98a00"/><text x="525" y="170" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">5</text><text x="540" y="172" font-size="10.5" font-weight="700" fill="#9a6a00">Always-on loop</text><text x="585.0" y="192" font-size="8.5" fill="#55636f" text-anchor="middle">wakes on any change</text><line x1="510" y1="179.0" x2="493" y2="179.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><line x1="342" y1="179.0" x2="325" y2="179.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><line x1="174" y1="179.0" x2="157" y2="179.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><line x1="81.0" y1="206" x2="81.0" y2="259" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="6" y="260" width="150" height="54" rx="8" fill="#e9f5ee" stroke="#1a7f52" stroke-width="1.3"/><circle cx="21" cy="275" r="9" fill="#1a7f52"/><text x="21" y="278" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">9</text><text x="36" y="280" font-size="10.5" font-weight="700" fill="#14663f">API serves list</text><text x="81.0" y="300" font-size="8.5" fill="#55636f" text-anchor="middle">recommended drivers</text><line x1="156" y1="287.0" x2="173" y2="287.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="174" y="260" width="150" height="54" rx="8" fill="#e9f5ee" stroke="#1a7f52" stroke-width="1.3"/><circle cx="189" cy="275" r="9" fill="#1a7f52"/><text x="189" y="278" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">10</text><text x="204" y="280" font-size="10.5" font-weight="700" fill="#14663f">Driver's app</text><text x="249.0" y="300" font-size="8.5" fill="#55636f" text-anchor="middle">sees / notified</text><line x1="324" y1="287.0" x2="341" y2="287.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="342" y="260" width="150" height="54" rx="8" fill="#e9f5ee" stroke="#1a7f52" stroke-width="1.3"/><circle cx="357" cy="275" r="9" fill="#1a7f52"/><text x="357" y="278" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">11</text><text x="372" y="280" font-size="10.5" font-weight="700" fill="#14663f">Driver calls</text><text x="417.0" y="300" font-size="8.5" fill="#55636f" text-anchor="middle">off-platform</text><line x1="492" y1="287.0" x2="509" y2="287.0" stroke="#123a5e" stroke-width="1.4" marker-end="url(#ar)"/><rect x="510" y="260" width="150" height="54" rx="8" fill="#e9f5ee" stroke="#1a7f52" stroke-width="1.3"/><circle cx="525" cy="275" r="9" fill="#1a7f52"/><text x="525" y="278" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">12</text><text x="540" y="280" font-size="10.5" font-weight="700" fill="#14663f">Ledger</text><text x="585.0" y="300" font-size="8.5" fill="#55636f" text-anchor="middle">outcome logged</text><path d="M 660 287.0 L 625.0 287.0 L 625.0 179.0 L 661 179.0" fill="none" stroke="#b9820a" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arA)"/><text x="629.0" y="236.0" font-size="8.5" font-weight="700" fill="#b9820a">learns</text></svg></div>
+<div class="tiny" style="margin:6px 0 2px">Read Phase 1 left-to-right, Phase 2 right-to-left, Phase 3 left-to-right. The dashed amber line is the <b>feedback loop</b>: results teach the scoring.</div>
+
+<div class="sec-h"><span class="n">4</span><h2>The same twelve steps, in plain words</h2></div>
+<div class="steps"><div class="step a"><div class="t"><span class="num">1</span>A lead appears</div><div class="w">A customer posts in a WhatsApp group, or a duty is created in the app. <br><b>Why it matters:</b> This is raw demand — and it arrives as messy free text.</div></div><div class="step a"><div class="t"><span class="num">2</span>AI structures it</div><div class="w">AI reads the message and pulls out the route (from/to zone), vehicle type and other fields. <br><b>Why it matters:</b> Turns a sentence into clean, usable data.</div></div><div class="step a"><div class="t"><span class="num">3</span>Trust gate</div><div class="w">Drops fraud, spam and duplicate posts; saves the clean lead to a fast search index. <br><b>Why it matters:</b> Keeps junk out so drivers only ever see real leads.</div></div><div class="step a"><div class="t"><span class="num">4</span>Stored</div><div class="w">The clean lead lands in the Lead database; drivers live in the Driver database. <br><b>Why it matters:</b> The engine's raw material to work from.</div></div><div class="step b"><div class="t"><span class="num">5</span>Always-on loop</div><div class="w">A continuously running loop wakes up whenever the data changes. <br><b>Why it matters:</b> Matching happens in near real-time, not on a slow schedule.</div></div><div class="step b"><div class="t"><span class="num">6</span>Score everyone</div><div class="w">Each driver is scored for each lead using a set of weighted factors. <br><b>Why it matters:</b> This decides who is the best fit for the trip.</div></div><div class="step b"><div class="t"><span class="num">7</span>Sorted lists</div><div class="w">Scores are saved and a ranked list is kept for every lead and every driver. <br><b>Why it matters:</b> Instant look-ups the moment a lead needs drivers.</div></div><div class="step b"><div class="t"><span class="num">8</span>AI match</div><div class="w">A model pairs the scored leads with the scored drivers. <br><b>Why it matters:</b> The final 'who gets shown this lead' decision.</div></div><div class="step c"><div class="t"><span class="num">9</span>API serves the list</div><div class="w">An API hands the app the recommended drivers for a lead. <br><b>Why it matters:</b> The bridge between the engine and the driver's phone.</div></div><div class="step c"><div class="t"><span class="num">10</span>Driver's app</div><div class="w">The driver is notified and sees the lead in the feed. <br><b>Why it matters:</b> The moment of truth — will they act?</div></div><div class="step c"><div class="t"><span class="num">11</span>Driver calls</div><div class="w">The driver calls the customer off-platform; a number swap earns revenue. <br><b>Why it matters:</b> This is where money is (or isn't) made.</div></div><div class="step c"><div class="t"><span class="num">12</span>Ledger + learning</div><div class="w">Notifications and outcomes are logged, then fed back to retune the weights. <br><b>Why it matters:</b> Closes the loop — the engine gets smarter each day.</div></div></div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 2 of 6</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="sec-h"><span class="n">5</span><h2>Where leads are won and lost</h2><span class="hint">the customer journey, top to bottom</span></div>
+<div class="funnel"><div class="frow"><div class="fl">Leads created</div><div class="ftrack"><div class="fbar " style="width:100.0%"></div></div><div class="fv"><b class="tnum">1,536</b> <span class="tnum">100.0%</span></div></div><div class="frow"><div class="fl">Reached ≥1 driver</div><div class="ftrack"><div class="fbar " style="width:100.0%"></div></div><div class="fv"><b class="tnum">1,536</b> <span class="tnum">100.0%</span></div></div><div class="frow"><div class="fl">A driver opened it</div><div class="ftrack"><div class="fbar " style="width:84.5%"></div></div><div class="fv"><b class="tnum">1,298</b> <span class="tnum">84.5%</span></div></div><div class="floss">↳ <b>Drop-off:</b> 238 leads (16%) were never even opened by a driver.</div><div class="frow"><div class="fl">A driver called</div><div class="ftrack"><div class="fbar " style="width:61.1%"></div></div><div class="fv"><b class="tnum">938</b> <span class="tnum">61.1%</span></div></div><div class="floss">↳ <b>Drop-off:</b> 360 more leads lost here — opened but no call attempt.</div><div class="frow"><div class="fl">Number exchanged (paid)</div><div class="ftrack"><div class="fbar money" style="width:13.5%"></div></div><div class="fv"><b class="tnum">207</b> <span class="tnum">13.5%</span></div></div><div class="floss">↳ <b>Drop-off:</b> Only 1 in 7 leads becomes revenue. The call step is the biggest drop.</div>
+<div class="note" style="margin-top:8px">How to read this: every lead starts at the top. Each bar is how many survive to the next step. The gaps are where we lose the trip — the widest gap is the biggest opportunity. Call numbers use the reliable <b>callMeta*</b> source, not the broken <b>callsCount</b> field.</div>
+</div>
+
+<div class="sec-h"><span class="n">6</span><h2>Engine &amp; supply health</h2><span class="hint">is the machinery keeping up?</span></div>
+<div class="kpis">
+  <div class="kpi"><span class="chip good"><span class="d"></span>Fast</span><div class="lab">Median time to first push</div><div class="val tnum">4.2s</div><div class="mean">A lead reaches a driver almost instantly.</div></div>
+  <div class="kpi"><span class="chip good"><span class="d"></span>OK</span><div class="lab">Notification delivery</div><div class="val tnum">90.1%</div><div class="mean">Pushes that actually landed on a phone.</div></div>
+  <div class="kpi"><span class="chip watch"><span class="d"></span>Watch</span><div class="lab">Push → open rate</div><div class="val tnum">18.7%</div><div class="mean">Of drivers pushed, how many opened the lead.</div></div>
+  <div class="kpi"><span class="chip good"><span class="d"></span>Spread</span><div class="lab">Avg drivers per lead</div><div class="val tnum">284</div><div class="mean">Healthy pool competing for each trip.</div></div>
+  <div class="kpi"><span class="chip watch"><span class="d"></span>Thin</span><div class="lab">Zero-quotation leads</div><div class="val tnum">15.7%</div><div class="mean">Leads no driver quoted on at all.</div></div>
+  <div class="kpi"><span class="chip good"><span class="d"></span>On</span><div class="lab">Learning loop</div><div class="val" style="font-size:18px">Active</div><div class="mean">Weights retuned from yesterday's ledger.</div></div>
+</div>
+
+<div class="sec-h"><span class="n">7</span><h2>Two waves — how each lead is pushed out</h2></div>
+<div class="steps" style="grid-template-columns:1fr 1fr">
+  <div class="step b"><div class="t"><span class="num">A</span>Instant wave</div><div class="w">The moment a lead is created, the top few ranked drivers get it — within seconds. Carried <b>62%</b> of dispatch yesterday.<br><b>Why:</b> speed wins outstation trips.</div></div>
+  <div class="step c"><div class="t"><span class="num">B</span>Grouped wave</div><div class="w">Every 15 minutes, still-unbooked leads are re-sent to more drivers. Recovered a further <b>38%</b>.<br><b>Why:</b> gives a lead a second and third chance before it expires.</div></div>
+</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 3 of 6</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="sec-h"><span class="n">8</span><h2>One lead, from arrival to booking</h2><span class="hint">a worked example</span></div>
+<div class="leadcard">
+  <div class="top"><div class="route">Delhi <span class="arw">→</span> Jaipur</div>
+    <div><span class="tag">created 08:00</span> &nbsp;<span class="tag">Sedan</span> &nbsp;<span class="tag">B2C</span></div></div>
+  <div class="body"><div class="cell"><div class="l">Fare (est.)</div><div class="v">₹5,000</div></div><div class="cell"><div class="l">Distance</div><div class="v">280 km</div></div><div class="cell"><div class="l">Vehicle</div><div class="v">Sedan</div></div><div class="cell"><div class="l">Interested drivers</div><div class="v">320</div></div><div class="cell"><div class="l">Notifications</div><div class="v">40 sent</div></div><div class="cell"><div class="l">Quotations</div><div class="v">5 · 1 accepted</div></div><div class="cell"><div class="l">Number exchanges</div><div class="v">2</div></div><div class="cell"><div class="l">Result</div><div class="v">Booked</div></div></div>
+</div>
+<div class="tiny" style="margin:6px 0 0">This lead went through all 12 steps: ingested &amp; cleaned, scored against 320 drivers, pushed to the top 5 instantly, and booked after 2 number exchanges.</div>
+
+<div class="sec-h"><span class="n">9</span><h2>Who the engine picked, and how it went</h2><span class="hint">top 6 of 320 drivers</span></div>
+<table class="rank">
+<thead><tr><th style="width:26px">#</th><th>Driver</th><th style="width:44px" class="c">Match tier</th><th class="r" style="width:52px">Score</th><th class="c" style="width:64px">Wave</th><th>What happened</th></tr></thead>
+<tbody><tr class=""><td class="c">1</td><td>DR-4471</td><td class="c"><span class="badge t1">T1</span></td><td class="r"><b>78</b></td><td class="c">Instant</td><td><span class="pill exch">Booked ✓</span></td></tr><tr class=""><td class="c">2</td><td>DR-8820</td><td class="c"><span class="badge t1">T1</span></td><td class="r"><b>72</b></td><td class="c">Instant</td><td><span class="pill call">Called</span></td></tr><tr class="me"><td class="c">3</td><td><span class="me-flag">★ DR-12345</span></td><td class="c"><span class="badge t1">T1</span></td><td class="r"><b>70</b></td><td class="c">Instant</td><td><span class="pill call">Called</span></td></tr><tr class=""><td class="c">4</td><td>DR-3390</td><td class="c"><span class="badge t1">T1</span></td><td class="r"><b>65</b></td><td class="c">Instant</td><td><span class="pill open">Opened</span></td></tr><tr class=""><td class="c">5</td><td>DR-6612</td><td class="c"><span class="badge t2">T2</span></td><td class="r"><b>61</b></td><td class="c">Instant</td><td><span class="pill open">Opened</span></td></tr><tr class=""><td class="c">6</td><td>DR-2258</td><td class="c"><span class="badge t1">T1</span></td><td class="r"><b>52</b></td><td class="c">Grouped</td><td><span class="pill open">Opened</span></td></tr></tbody>
+</table>
+<div class="legend"><span><span class="badge t1">T1</span> full route match</span><span><span class="badge t2">T2</span> pickup only</span><span><span class="badge t3">T3</span> drop only</span>
+<span>Score is out of 100 — higher means a better fit.</span></div>
+
+<div class="sec-h"><span class="n">10</span><h2>Why did Driver 12345 score 70?</h2><span class="hint">the recommendation, explained</span></div>
+<div style="font-size:10.5px;color:var(--ink2);margin-bottom:8px">Every driver's score starts from how well they've converted this route before (the <b>base</b>), then the engine
+adds points for good signals and subtracts points for bad habits. Here is Driver 12345's full scorecard.</div>
+<div class="scoreband">
+  <div class="scorebox"><div class="big">70<small>/100</small></div><div class="cap">Match score</div></div>
+  <div class="scorefacts">
+    <div class="sf"><div class="l">Rank</div><div class="v">#3 <small>of 320</small></div></div>
+    <div class="sf"><div class="l">Started from (base)</div><div class="v">42 <small>past conversion</small></div></div>
+    <div class="sf"><div class="l">Good signals</div><div class="v" style="color:var(--pos)">+37</div></div>
+    <div class="sf"><div class="l">Bad habits</div><div class="v" style="color:var(--neg)">−9</div></div>
+    <div class="sf"><div class="l">Match tier</div><div class="v">T1</div></div>
+    <div class="sf"><div class="l">Shown via</div><div class="v" style="font-size:12px">Instant wave</div></div>
+  </div>
+</div>
+<div class="wf"><svg viewBox="0 0 700 244" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,Segoe UI,Roboto,Arial,sans-serif"><line x1="228.0" y1="4" x2="228.0" y2="236" stroke="#eef2f6" stroke-width="1"/><text x="228.0" y="241" font-size="8" fill="#8a97a4" text-anchor="middle">0</text><line x1="335.5" y1="4" x2="335.5" y2="236" stroke="#eef2f6" stroke-width="1"/><text x="335.5" y="241" font-size="8" fill="#8a97a4" text-anchor="middle">25</text><line x1="443.0" y1="4" x2="443.0" y2="236" stroke="#eef2f6" stroke-width="1"/><text x="443.0" y="241" font-size="8" fill="#8a97a4" text-anchor="middle">50</text><line x1="550.5" y1="4" x2="550.5" y2="236" stroke="#eef2f6" stroke-width="1"/><text x="550.5" y="241" font-size="8" fill="#8a97a4" text-anchor="middle">75</text><line x1="658.0" y1="4" x2="658.0" y2="236" stroke="#eef2f6" stroke-width="1"/><text x="658.0" y="241" font-size="8" fill="#8a97a4" text-anchor="middle">100</text><text x="218" y="17" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Base — past conversion</text><text x="218" y="26" font-size="7" fill="#8a97a4" text-anchor="end">how often they win this route</text><rect x="228.0" y="13" width="180.6" height="12" rx="3" fill="#2f6394"/><text x="666.0" y="22" font-size="10" font-weight="800" fill="#2f6394">42</text><line x1="408.6" y1="25" x2="408.6" y2="39" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="43" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Full route match (T1)</text><text x="218" y="52" font-size="7" fill="#8a97a4" text-anchor="end">exact Delhi→Jaipur</text><rect x="408.6" y="39" width="64.5" height="12" rx="3" fill="#1a7f52"/><text x="666.0" y="48" font-size="10" font-weight="800" fill="#1a7f52">+15</text><line x1="473.1" y1="51" x2="473.1" y2="65" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="69" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Close to pickup</text><text x="218" y="78" font-size="7" fill="#8a97a4" text-anchor="end">12 km away</text><rect x="473.1" y="65" width="34.4" height="12" rx="3" fill="#1a7f52"/><text x="666.0" y="74" font-size="10" font-weight="800" fill="#1a7f52">+8</text><line x1="507.5" y1="77" x2="507.5" y2="91" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="95" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Fairness boost</text><text x="218" y="104" font-size="7" fill="#8a97a4" text-anchor="end">had 0 pushes today</text><rect x="507.5" y="91" width="30.1" height="12" rx="3" fill="#1a7f52"/><text x="666.0" y="100" font-size="10" font-weight="800" fill="#1a7f52">+7</text><line x1="537.6" y1="103" x2="537.6" y2="117" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="121" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Recently active</text><text x="218" y="130" font-size="7" fill="#8a97a4" text-anchor="end">searched this route today</text><rect x="537.6" y="117" width="17.2" height="12" rx="3" fill="#1a7f52"/><text x="666.0" y="126" font-size="10" font-weight="800" fill="#1a7f52">+4</text><line x1="554.8" y1="129" x2="554.8" y2="143" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="147" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Trusted & able to pay</text><text x="218" y="156" font-size="7" fill="#8a97a4" text-anchor="end">premium · verified · wallet ok</text><rect x="554.8" y="143" width="12.9" height="12" rx="3" fill="#1a7f52"/><text x="666.0" y="152" font-size="10" font-weight="800" fill="#1a7f52">+3</text><line x1="567.7" y1="155" x2="567.7" y2="169" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="173" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Opens but rarely calls</text><text x="218" y="182" font-size="7" fill="#8a97a4" text-anchor="end">wasted pushes</text><rect x="546.2" y="169" width="21.5" height="12" rx="3" fill="#c0392b"/><text x="666.0" y="178" font-size="10" font-weight="800" fill="#c0392b">-5</text><line x1="546.2" y1="181" x2="546.2" y2="195" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="218" y="199" font-size="9" font-weight="600" fill="#1b2733" text-anchor="end">Skips feedback</text><text x="218" y="208" font-size="7" fill="#8a97a4" text-anchor="end">no after-call feedback</text><rect x="529.0" y="195" width="17.2" height="12" rx="3" fill="#c0392b"/><text x="666.0" y="204" font-size="10" font-weight="800" fill="#c0392b">-4</text><line x1="529.0" y1="207" x2="529.0" y2="221" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><rect x="228.0" y="221" width="301.0" height="12" rx="3" fill="#0d2a45"/><text x="218" y="229" font-size="10.5" font-weight="800" fill="#0d2a45" text-anchor="end">Final score</text><text x="666.0" y="230" font-size="11.5" font-weight="800" fill="#b9820a">= 70</text></svg></div>
+<div class="legend"><span><span class="sw" style="background:#2f6394"></span>Base (history)</span><span><span class="sw" style="background:#1a7f52"></span>Good signal (+)</span><span><span class="sw" style="background:#c0392b"></span>Bad habit (−)</span><span><span class="sw" style="background:#0d2a45"></span>Final score</span></div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 4 of 6</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="sec-h"><span class="n">11</span><h2>The full scorecard for Driver 12345</h2><span class="hint">every factor that moved the score</span></div>
+<table class="fac">
+<thead><tr><th style="width:170px">Factor</th><th>What we saw about this driver</th><th style="width:52px;text-align:right">Points</th></tr></thead>
+<tbody><tr class="base"><td class="grp">Past conversion on this route</td><td class="sig">Wins this route 42% of the time · answers 85% of calls · 120 lifetime deals</td><td class="eff b">42</td></tr><tr class=""><td class="grp">Route match</td><td class="sig">Exact Delhi→Jaipur (top tier)</td><td class="eff p">+15</td></tr><tr class=""><td class="grp">Location</td><td class="sig">12 km from pickup, in the Delhi zone</td><td class="eff p">+8</td></tr><tr class=""><td class="grp">Fairness</td><td class="sig">Had 0 pushes today — engine spreads the load</td><td class="eff p">+7</td></tr><tr class=""><td class="grp">Recently active</td><td class="sig">Searched this route + tapped it today</td><td class="eff p">+4</td></tr><tr class=""><td class="grp">Trusted & able to pay</td><td class="sig">Premium, verified, wallet ₹15,000, deposit ✓</td><td class="eff p">+3</td></tr><tr class=""><td class="grp">Opens but rarely calls</td><td class="sig">Opened 3 leads yesterday, called only 1</td><td class="eff n">−5</td></tr><tr class=""><td class="grp">Skips feedback</td><td class="sig">Skipped after-call feedback twice</td><td class="eff n">−4</td></tr><tr class="tot"><td>Final score</td><td>Ranked #3 of 320 · shown in the instant wave</td><td class="eff">70</td></tr></tbody>
+</table>
+<div class="note">Green factors are things the driver does well; red factors are habits that cost them. The engine is transparent — every number here comes straight from logged events, so a driver (or a manager) can see exactly what to improve.</div>
+
+<div class="sec-h" style="margin-top:14px"><span class="n">12</span><h2>Why the #1 driver beat #3</h2><span class="hint">DR-4471 vs Driver 12345</span></div>
+<table class="sc">
+<thead><tr><th style="text-align:left">Factor</th><th>DR-4471 (#1)</th><th>Driver 12345 (#3)</th><th>Difference</th></tr></thead>
+<tbody><tr class=""><td class="rd" style="text-align:left">Past conversion</td><td style="text-align:center">45</td><td style="text-align:center">42</td><td style="font-weight:800;color:#c0392b">−3</td></tr><tr class=""><td class="rd" style="text-align:left">Route match</td><td style="text-align:center">+15</td><td style="text-align:center">+15</td><td style="font-weight:800;color:#8a97a4">0</td></tr><tr class=""><td class="rd" style="text-align:left">Location</td><td style="text-align:center">+9</td><td style="text-align:center">+8</td><td style="font-weight:800;color:#c0392b">−1</td></tr><tr class="win"><td class="rd" style="text-align:left">Fairness</td><td style="text-align:center">+5</td><td style="text-align:center">+7</td><td style="font-weight:800;color:#1a7f52">+2</td></tr><tr class="win"><td class="rd" style="text-align:left">Recently active</td><td style="text-align:center">+3</td><td style="text-align:center">+4</td><td style="font-weight:800;color:#1a7f52">+1</td></tr><tr class=""><td class="rd" style="text-align:left">Trusted & able to pay</td><td style="text-align:center">+3</td><td style="text-align:center">+3</td><td style="font-weight:800;color:#8a97a4">0</td></tr><tr class=""><td class="rd" style="text-align:left">Opens but rarely calls</td><td style="text-align:center">0</td><td style="text-align:center">−5</td><td style="font-weight:800;color:#c0392b">−5</td></tr><tr class=""><td class="rd" style="text-align:left">Skips feedback</td><td style="text-align:center">−2</td><td style="text-align:center">−4</td><td style="font-weight:800;color:#c0392b">−2</td></tr><tr class="tot"><td class="rd" style="text-align:left">Final score</td><td style="text-align:center">78</td><td style="text-align:center">70</td><td style="text-align:center">−8</td></tr></tbody>
+</table>
+<div style="border:1px solid var(--border);border-left:3px solid var(--amber);border-radius:0 7px 7px 0;background:var(--panel);padding:9px 12px;margin-top:10px;font-size:10.5px;color:var(--ink2)">
+<b>In plain words:</b> the two drivers are almost tied. Driver 12345 is actually <b>fairer to show</b> (fewer pushes today) and slightly more active.
+It slipped to #3 for one reason: <b>it opens leads but often doesn't call</b>, and skips feedback. Fix those two habits and it would rank at the top.
+</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 5 of 6</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">How the Lead Engine Performed</span></div><div class="meta">Daily report · Fri 13 Sep 2026<br>Covers the previous day · All-India</div></div>
+<div class="sec-h"><span class="n">13</span><h2>Is the model working? — the scorecard</h2><span class="hint">green = good · amber = watch · red = fix</span></div>
+<table class="sc">
+<thead><tr><th style="text-align:left">What we judge</th><th>Status</th><th>Reading</th></tr></thead>
+<tbody><tr><td class="dim">Speed</td><td class="st"><span class="chip good"><span class="d"></span>Healthy</span></td><td class="rd">Leads reach a driver in ~4.2 seconds.</td></tr><tr><td class="dim">Reach</td><td class="st"><span class="chip good"><span class="d"></span>Healthy</span></td><td class="rd">100% of leads reached at least one driver.</td></tr><tr><td class="dim">Match quality</td><td class="st"><span class="chip good"><span class="d"></span>Healthy</span></td><td class="rd">Higher-ranked drivers really do convert more often.</td></tr><tr><td class="dim">Fairness</td><td class="st"><span class="chip good"><span class="d"></span>Healthy</span></td><td class="rd">Leads are spread — no driver is over-pushed.</td></tr><tr><td class="dim">Learning loop</td><td class="st"><span class="chip good"><span class="d"></span>Active</span></td><td class="rd">Yesterday's outcomes retune today's scoring.</td></tr><tr><td class="dim">Driver call-through</td><td class="st"><span class="chip bad"><span class="d"></span>Leak</span></td><td class="rd">Only ~10% of drivers who see a lead actually call — biggest revenue loss.</td></tr><tr><td class="dim">Conversion</td><td class="st"><span class="chip watch"><span class="d"></span>Watch</span></td><td class="rd">13.5% of leads become paid; steady but improvable.</td></tr></tbody>
+</table>
+<div style="border:1px solid var(--pos-bd);background:var(--pos-bg);border-radius:8px;padding:10px 13px;margin-top:11px;font-size:10.5px;color:var(--ink2)">
+<b style="color:var(--pos)">Overall:</b> the engine is doing its core job well — it is fast, reaches everyone, matches sensibly and learns.
+The one thing holding back revenue is the <b>call step</b>: plenty of drivers see leads but don't pick up the phone.
+That is a driver-behaviour problem the scoring already flags (the "opens but rarely calls" penalty), so it can be targeted with nudges and coaching.
+</div>
+
+<div class="sec-h"><span class="n">14</span><h2>A note on data you can trust</h2></div>
+<div class="callout"><div class="ic">!</div><div>All call figures use the reliable <b>callMeta*</b> data, never <b>callsCount</b> — which reads zero on about 77% of trips and would make every driver look worse than they are. Fields known to be unreliable (leadPrice, leadAssigned*, processType) are left out.</div></div>
+
+<div class="card" style="margin-top:12px"><h3>Plain-English glossary</h3><div class="gloss"><div><b>Lead.</b> A single customer request for a cab.</div><div><b>Number exchange.</b> When a driver and customer swap numbers — the only paid event.</div><div><b>Match tier (T1/T2/T3).</b> How well a driver fits: T1 exact route, T2 pickup only, T3 drop only.</div><div><b>Base score.</b> How often a driver has won this route before — the starting point.</div><div><b>Instant vs grouped wave.</b> Instant = top drivers within seconds; grouped = re-sent every 15 min.</div><div><b>Fairness.</b> The engine lifts drivers who've had fewer pushes, to share leads.</div><div><b>Ledger.</b> The running log of notifications and outcomes that teaches the engine.</div><div><b>callMeta* vs callsCount.</b> We use callMeta* for call numbers; callsCount is broken (zero on ~77% of trips).</div></div></div>
+
+<div class="note" style="margin-top:14px">MOCKUP — every figure is dummy data for layout review. Flow based on the "Smart plug &amp; play recommendation system" board; data fields based on the sample schema (driver 12345 / lead trip123).
+For live reporting, the engine must log each driver's <b>score breakdown at the moment it decides</b>, so this report shows real reasons rather than guesses.</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 6 of 6</span></div>
+</div>
+
+</body></html>

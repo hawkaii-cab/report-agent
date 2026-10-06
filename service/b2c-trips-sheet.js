@@ -79,7 +79,7 @@ const COLUMNS = [
 const BANNER =
   "One row per B2C trip, bucketed on trip creation in IST. " +
   "Amounts are GROSS (GST-inclusive) — the daily B2C Report sheet shows the same figures pre-GST (/1.18). " +
-  "Highest/Lowest/Avg Quotation come from reporting.TripQuotations, HAND-LOADED (npm run load:quotations) — nothing syncs it, so a BLANK quotation cell means 'not in the dump', NOT 'no quotations on this trip'. Coverage is 87% of all trips overall, 75-94% in every month from 2025-09 onward, but only 45% in 2025-08 and ~0% in 2026-08. " +
+  "Highest/Lowest/Avg Quotation come from reporting.TripQuotations, hand-loaded once and now frozen — nothing syncs it, so a BLANK quotation cell means 'not in the dump', NOT 'no quotations on this trip'. Coverage is 87% of all trips overall, 75-94% in every month from 2025-09 onward, but only 45% in 2025-08 and ~0% in 2026-08. " +
   "Quotations Sent is a different field — production.trips.quotationsAcceptedCount, quotations ACCEPTED — and is populated for every trip regardless of the dump. " +
   "Exchange and lead columns are as of the export run, not as of the trip date. " +
   "Cities are raw customer input and are not canonicalised (Delhi != New Delhi). " +

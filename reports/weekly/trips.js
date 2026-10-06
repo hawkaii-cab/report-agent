@@ -8,7 +8,7 @@ async function build(reportWeekEnd) {
   const prior = weeks[weeks.length - 2];
 
   const rows = await query(
-    'SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
+    'SELECT CAST(week_start_date AS STRING) AS weekStart, created_trips, customers_creating_trips, confirmed_trips, connected_trips, one_way_trips, round_trips, missed_trips, tried_trips, google_ads_trips, organic_trips ' +
     'FROM `bwi-cabswalle.reporting.v_trips_weekly` ' +
     'WHERE week_start_date BETWEEN DATE(@start) AND DATE(@end) ' +
     'ORDER BY week_start_date',
@@ -25,6 +25,7 @@ async function build(reportWeekEnd) {
   const expWeek = (ws) => expRows.find((r) => r.weekStart === ws) || {};
 
   const tripsCreated = (ws) => Number(tripsWeek(ws).created_trips || 0);
+  const customersCreatingTrips = (ws) => Number(tripsWeek(ws).customers_creating_trips || 0);
   const tripsConfirmed = (ws) => Number(tripsWeek(ws).confirmed_trips || 0);
   const connectedTrips = (ws) => Number(tripsWeek(ws).connected_trips || 0);
   const oneWay = (ws) => Number(tripsWeek(ws).one_way_trips || 0);
@@ -46,6 +47,7 @@ async function build(reportWeekEnd) {
 
   const metrics = [
     mk('headline',  'trips_created',   'Trips Created',   tripsCreated(cur),   tripsCreated(prior),   'count'),
+    mk('headline',  'customers_creating_trips', 'Customers Creating Trips', customersCreatingTrips(cur), customersCreatingTrips(prior), 'count'),
     mk('headline',  'trips_confirmed', 'Trips Confirmed', tripsConfirmed(cur), tripsConfirmed(prior), 'count'),
     mk('headline',  'lead_cost',       'Lead Cost',       leadCost(cur),       leadCost(prior),       'inr'),
     mk('headline',  'trip_cost',       'Trip Cost',       tripCost(cur),       tripCost(prior),       'inr'),
@@ -61,6 +63,7 @@ async function build(reportWeekEnd) {
   const series = [];
   for (const ws of weeks) {
     series.push({ reportName: REPORT_NAME, seriesKey: 'trips_created',   pointDate: ws, value: tripsCreated(ws) });
+    series.push({ reportName: REPORT_NAME, seriesKey: 'customers_creating_trips', pointDate: ws, value: customersCreatingTrips(ws) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'trips_confirmed', pointDate: ws, value: tripsConfirmed(ws) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'lead_cost',       pointDate: ws, value: leadCost(ws) });
     series.push({ reportName: REPORT_NAME, seriesKey: 'trip_cost',       pointDate: ws, value: tripCost(ws) });

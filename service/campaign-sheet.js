@@ -16,7 +16,8 @@
 //
 // ── THE THREE COLUMNS THIS SCRIPT OWNS ──
 //   driverName        production.drivers.name for the row's driverId
-//   membership_bought TRUE if a 'Membership purchase' debit landed on/after the campaign date
+//   membership_bought TRUE if ANY membership debit landed on/after the campaign date — the in-app
+//                     flow, a pro-rata '(N days)' plan, or a back-office agent conversion
 //   app_active        TRUE if the driver used the app or made/received a call on/after it
 // It writes ONLY these three (matched by header name) plus a driverId column it filled in
 // itself on a phone-only tab. Every other cell is left untouched, and a re-run overwrites its
@@ -128,7 +129,28 @@ async function fetchStatus(ids, campaignDate) {
       SELECT DISTINCT partnerId AS id
       FROM \`bwi-cabswalle.production.driverWalletTransactions\`
       WHERE partnerId IN (SELECT id FROM ids)
-        AND type = 'debit' AND msg = 'Membership purchase'
+        AND type = 'debit'
+        -- ⚠ THE SAME PREDICATE AS reports/sql/v_membership_wallet_daily.sql — keep the two in sync.
+        -- Duplicated rather than shared because this query needs the rows PER DRIVER while the view
+        -- is aggregated per day; that view's header carries the full reasoning.
+        -- Widened 2026-09-17: it was msg = 'Membership purchase' alone, which reported 66 drivers
+        -- as a miss who had in fact converted — through a back-office agent, or on a pro-rata plan
+        -- ('Membership purchase (27 days)') the exact match could not see.
+        AND (
+          -- (a) the new flow's own fixed message, from 2026-09-16 — 'Membership purchase',
+          -- 'Membership purchase (27 days)' (any day count) or the bare 'membership'.
+          REGEXP_CONTAINS(TRIM(msg), r'(?i)^membership(\\s+purchase)?(\\s+\\(\\s*\\d+\\s*days?\\s*\\))?$')
+          -- (b) the free-text agent notes that preceded it, minus the three non-sale exclusions.
+          OR (
+            LOWER(msg) LIKE '%member%'
+            AND STRPOS(msg, '+91') = 0
+            AND LOWER(msg) NOT LIKE '%another number%'
+            AND LOWER(msg) NOT LIKE '%this no%'
+            AND LOWER(msg) NOT LIKE '%this number%'
+            AND LOWER(msg) NOT LIKE '%transfer from membership%'
+            AND LOWER(msg) NOT LIKE '%bonus%'
+          )
+        )
         AND createdAt >= DATE(@campaignDate)
     ),
     -- Deliberate use, nothing passive. See the header note on location pings / route edits.

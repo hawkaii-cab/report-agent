@@ -1,6 +1,6 @@
 // Weekly refresh of every bulk Google Sheet export — the Monday morning job.
 //
-//   npm run sheet:weekly                       refresh all six exports
+//   npm run sheet:weekly                       refresh all eight exports
 //   WEEKLY_SHEETS_DRY=true npm run sheet:weekly    print the plan + row counts, write nothing
 //   WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly    run a subset (debugging / retry)
 //
@@ -18,9 +18,16 @@
 // CREATES the new month's spreadsheet automatically on the first Monday of the month.
 // To rebuild an older month, run it by hand: B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips
 //
-// ⚠ The other four exports are single-file and are rewritten IN FULL every run — they are
-// snapshots of current state (routes, driver preferences, the lead panel), not append-only history,
-// so a partial refresh would be meaningless.
+// ⚠ The other five exports are single-file and are rewritten IN FULL every run — they are
+// snapshots of current state (routes, driver preferences, the lead panel, the customer list), not
+// append-only history, so a partial refresh would be meaningless.
+//
+// ⚠ `gst` scopes ITSELF and takes no month argument. It rebuilds the whole financial year to date
+// every run — 1 April to yesterday IST — so a new month appears as a new row on the first Monday
+// inside it, and the current month's row is rewritten each week as the month fills. Consequence, by
+// design: its last row is always month-to-date, never final. A settled month never changes, so the
+// full-FY rebuild is cheap (two aggregate queries, a few seconds) and keeps the numbers immune to a
+// missed week. Filing from it means reading a month whose successor has already started.
 //
 // ⚠ Every export is isolated in its own try/catch. One failing export must not cost the others
 // their weekly refresh; failures are collected and reported, and the caller decides what to do.
@@ -31,7 +38,7 @@ const DRY = process.env.WEEKLY_SHEETS_DRY === "true";
 
 // ⚠ MUST run BEFORE the requires below. Each child export freezes its own dry-run flag into a
 // module-level const at load time, so setting these after requiring it would be read too late and
-// a "dry" weekly run would happily write to six live spreadsheet sets.
+// a "dry" weekly run would happily write to seven live spreadsheet sets.
 if (DRY) {
   process.env.LEADS_DRY = "true";
   process.env.B2C_TRIPS_DRY = "true";
@@ -39,6 +46,9 @@ if (DRY) {
   process.env.B2B_ROUTES_DRY = "true";
   process.env.DRIVER_ROUTES_DRY = "true";
   process.env.SUVIDHA_DRIVE_DRY = "true";
+  process.env.CUSTOMER_DATA_DRY = "true";
+  process.env.GST_DRY = "true";
+  process.env.SUBSCRIPTION_USAGE_DRY = "true";
 }
 
 const { istDateString } = require("../reports/lib");
@@ -48,6 +58,9 @@ const { syncB2bRoutesSheet } = require("./b2b-routes-sheet");
 const { syncDriverRoutesSheet } = require("./driver-routes-sheet");
 const { syncLeadSheets } = require("./lead-purchase-sheet");
 const { refreshSuvidhaDrive } = require("./suvidha-drive-export");
+const { syncCustomerDataSheet } = require("./customer-data-sheet");
+const { syncGstSheets } = require("./gst-drive-export");
+const { syncSubscriptionUsageSheets } = require("./subscription-usage-sheet");
 
 // The current IST month and the one before it, as 'YYYY-MM'. Derived from the IST day rather than
 // UTC: between 18:30 and 24:00 UTC on the last of a month, UTC is still in the old month while IST
@@ -65,10 +78,18 @@ const EXPORTS = [
   { key: "b2c_trips", label: "B2C trips (2 months)", run: (months) => syncB2cTripsSheets({ months }) },
   { key: "b2c_calls", label: "B2C calls (2 months)", run: (months) => syncB2cCallsSheets({ months }) },
   { key: "b2b_routes", label: "B2B calls by route", run: () => syncB2bRoutesSheet() },
+  { key: "subscription_usage", label: "Subscription usage by driver + cycle", run: () => syncSubscriptionUsageSheets() },
+  // Self-scoping: rebuilds the whole FY to yesterday IST, so it takes no month argument. Two
+  // aggregate queries over ~84k source rows — the cheapest export here, hence its place near the
+  // front. See BUSINESS_REPORT_LOGIC.md §39.
+  { key: "gst", label: "GST summary + working papers (FY to date)", run: () => syncGstSheets() },
   // Per-month like b2c_*, so it takes `want` — [prev, current]. Moved here from the 04:00 daily job
   // on 2026-09-07: aggregate month files with no same-day consumer, and the daily run was at 1341s
   // of 1500s with this export near the end of the chain. SUVIDHA_LOGIC.md §11.
   { key: "suvidha_drive", label: "Suvidha per-service sheets (2 months)", run: (months) => refreshSuvidhaDrive(months) },
+  // Takes no month argument: a full snapshot of every customer ever, cut at yesterday IST. ~324k
+  // rows in one file (~2.6M cells, well inside the 10M cap), so it needs no month splitting.
+  { key: "customer_data", label: "Customer data + UTM attribution", run: () => syncCustomerDataSheet() },
   { key: "driver_routes", label: "Driver routes top 5", run: () => syncDriverRoutesSheet() },
 ];
 

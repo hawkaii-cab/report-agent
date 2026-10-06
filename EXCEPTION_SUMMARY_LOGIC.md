@@ -92,8 +92,10 @@ Excluded in code (`EXCLUDE_KEYS`):
 - **The whole `support_tickets` report** — both its five headlines (`total_tickets` ran
   47,381 → 49,207 over seven days with `priorValue` always null) and its 150 per-category
   breakdown rows (`Wallet` ran `category_total_tickets` 2,533 → 2,596 and
-  `category_open_count` 203 → 227, never once falling). These are **all-time cumulative
-  counters**, not the daily or queue figures their labels suggest. The structural
+  `category_open_count` 203 → 227, never once falling). These were **all-time cumulative
+  counters**, not the daily or queue figures their labels suggest. Since 2026-09-11 they are
+  **month-to-date** counters instead (tickets raised 1st of the month → report day) — still
+  cumulative, climbing all month and resetting on the 1st, so the exclusion stands. The structural
   `isCumulative()` guard catches the fast-moving ones, but it needs 5 strict rises inside the
   window, so a category ticking up two or three times a week slips through and — scored as a
   level — reads as a record backlog every single day.

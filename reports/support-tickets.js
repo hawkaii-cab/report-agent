@@ -1,13 +1,33 @@
-// Support Tickets — rollup metrics for all-time support tickets.
-// Computes overall totals + category-wise breakdown of ticket counts and statuses.
+// Support Tickets — month-to-date rollup: tickets RAISED from the 1st of the report month
+// (IST) through the report day, each counted once at its LATEST status.
+// Computes overall totals + category-wise breakdown + a fixed three-agent performance table.
 const { query } = require('./lib');
 
 const REPORT_NAME = 'support_tickets';
 
+// The agents shown in the performance table, in display order. Exact assignedTo_name values:
+// the older accounts 'Himani Sharma' (Apr–Jun 2026) and 'Tanisha' (Apr–May 2026) are separate
+// logins and deliberately not merged in. 'Raahi' (3 tickets, 25 Aug 2026) is not 'Raahi Auto'.
+const AGENTS = ['Raahi Auto', 'himani (A)', 'tanisha (B)'];
+
+// production.supportTickets holds one row per ticket UPDATE, so a ticket that moved
+// open → resolved has two rows. Reduce each ticket to its most recent row, so every ticket
+// counts exactly once and the status columns sum to the total. The status is the ticket's
+// CURRENT one (as of the last sync), not its status at the end of the report day — the table
+// does not keep every version, so an as-of cut would drop tickets whose only row is newer.
+const LATEST = `
+  latest AS (
+    SELECT *
+    FROM \`bwi-cabswalle.production.supportTickets\`
+    WHERE DATE(createdAt, 'Asia/Kolkata') BETWEEN @monthStart AND @reportDate
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY ticketId ORDER BY updatedAt DESC, remarksCount DESC) = 1
+  )`;
+
 const q = `
-  WITH categorized AS (
+  WITH ${LATEST},
+  categorized AS (
     SELECT
-      CASE 
+      CASE
         WHEN LOWER(category) IN ('border tax', 'state tax', 'aitp', 'puc', 'rc change') THEN 'Tax'
         WHEN LOWER(category) IN ('profile', 'photos/videos', 'photos & videos', 'intro video') THEN 'Profile'
         WHEN LOWER(category) IN ('language', 'language selection') THEN 'Language'
@@ -16,44 +36,44 @@ const q = `
         WHEN LOWER(category) IN ('social links', 'social wall') THEN 'Social'
         ELSE category
       END AS merged_category,
-      ticketId,
       status
-    FROM \`bwi-cabswalle.production.supportTickets\`
+    FROM latest
   )
   SELECT
     merged_category AS category,
-    COUNT(DISTINCT ticketId) AS total_tickets,
-    COUNT(DISTINCT IF(status = 'open', ticketId, NULL)) AS open_count,
-    COUNT(DISTINCT IF(status = 'inProgress', ticketId, NULL)) AS in_progress_count,
-    COUNT(DISTINCT IF(status = 'hold', ticketId, NULL)) AS hold_count,
-    COUNT(DISTINCT IF(status = 'resolved', ticketId, NULL)) AS resolved_count
+    COUNT(*) AS total_tickets,
+    COUNTIF(status = 'open') AS open_count,
+    COUNTIF(status = 'inProgress') AS in_progress_count,
+    COUNTIF(status = 'hold') AS hold_count,
+    COUNTIF(status = 'resolved') AS resolved_count
   FROM categorized
   GROUP BY category
   ORDER BY total_tickets DESC
 `;
 
-// Per-agent stats (all-time), grouped by the agent a ticket is ASSIGNED to
-// (assignedTo_name), ordered by most resolved. Same distinct-per-status counting as the
-// category query above (so status columns can slightly exceed Assigned when a ticket moved
-// through more than one status). Unassigned tickets (blank assignee) are excluded.
+// Per-agent stats over the same month-to-date ticket set, grouped by the agent the ticket is
+// ASSIGNED to (latest row). Only the AGENTS above; unassigned tickets are not in this table
+// (they still count in the headline totals).
 const agentQ = `
+  WITH ${LATEST}
   SELECT
     assignedTo_name AS agent,
-    COUNT(DISTINCT ticketId) AS assigned,
-    COUNT(DISTINCT IF(status = 'open', ticketId, NULL)) AS open_count,
-    COUNT(DISTINCT IF(status = 'inProgress', ticketId, NULL)) AS in_progress_count,
-    COUNT(DISTINCT IF(status = 'hold', ticketId, NULL)) AS hold_count,
-    COUNT(DISTINCT IF(status = 'resolved', ticketId, NULL)) AS resolved_count
-  FROM \`bwi-cabswalle.production.supportTickets\`
-  WHERE assignedTo_name IS NOT NULL AND TRIM(assignedTo_name) != ''
+    COUNT(*) AS assigned,
+    COUNTIF(status = 'open') AS open_count,
+    COUNTIF(status = 'inProgress') AS in_progress_count,
+    COUNTIF(status = 'hold') AS hold_count,
+    COUNTIF(status = 'resolved') AS resolved_count
+  FROM latest
+  WHERE assignedTo_name IN UNNEST(@agents)
   GROUP BY agent
-  ORDER BY resolved_count DESC
 `;
 
 async function build(reportDate) {
+  const params = { monthStart: `${reportDate.slice(0, 7)}-01`, reportDate };
+
   let rows = [];
   try {
-    rows = await query(q);
+    rows = await query(q, params);
   } catch (e) {
     console.error(`  support_tickets — query failed: ${e.message}`);
   }
@@ -80,7 +100,7 @@ async function build(reportDate) {
     reportName: REPORT_NAME,
     section: 'headline',
     metricKey: 'total_tickets',
-    metricLabel: 'Total Tickets',
+    metricLabel: 'Tickets Raised (MTD)',
     value: totalTickets,
     priorValue: null,
     pctDelta: null,
@@ -91,7 +111,7 @@ async function build(reportDate) {
     reportName: REPORT_NAME,
     section: 'headline',
     metricKey: 'total_open',
-    metricLabel: 'Total Open',
+    metricLabel: 'Total Open (MTD)',
     value: totalOpen,
     priorValue: null,
     pctDelta: null,
@@ -102,7 +122,7 @@ async function build(reportDate) {
     reportName: REPORT_NAME,
     section: 'headline',
     metricKey: 'total_in_progress',
-    metricLabel: 'Total In Progress',
+    metricLabel: 'Total In Progress (MTD)',
     value: totalInProgress,
     priorValue: null,
     pctDelta: null,
@@ -113,7 +133,7 @@ async function build(reportDate) {
     reportName: REPORT_NAME,
     section: 'headline',
     metricKey: 'total_hold',
-    metricLabel: 'Total Hold',
+    metricLabel: 'Total Hold (MTD)',
     value: totalHold,
     priorValue: null,
     pctDelta: null,
@@ -124,7 +144,7 @@ async function build(reportDate) {
     reportName: REPORT_NAME,
     section: 'headline',
     metricKey: 'total_resolved',
-    metricLabel: 'Total Resolved',
+    metricLabel: 'Total Resolved (MTD)',
     value: totalResolved,
     priorValue: null,
     pctDelta: null,
@@ -198,17 +218,19 @@ async function build(reportDate) {
     });
   });
 
-  // 4. Per-agent stats (all-time), ordered by most resolved. Section 'agent_data';
-  // metricLabel = agent name; priorValue = display rank (resolved DESC).
+  // 4. Per-agent stats (month-to-date) for the fixed AGENTS list. Section 'agent_data';
+  // metricLabel = agent name; priorValue = display rank (AGENTS order). Every agent gets a
+  // row, zeros included, so a quiet month shows 0 rather than a missing agent.
   let agentRows = [];
   try {
-    agentRows = await query(agentQ);
+    agentRows = await query(agentQ, { ...params, agents: AGENTS });
   } catch (e) {
     console.error(`  support_tickets (agents) — query failed: ${e.message}`);
   }
+  const byAgent = new Map(agentRows.map((r) => [r.agent, r]));
 
-  agentRows.forEach((r, i) => {
-    const agent = r.agent || '(unassigned)';
+  AGENTS.forEach((agent, i) => {
+    const r = byAgent.get(agent) || {};
     const rank = i + 1;
     const pushAgent = (metricKey, value) => metrics.push({
       reportName: REPORT_NAME, section: 'agent_data', metricKey,

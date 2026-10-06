@@ -40,8 +40,9 @@
 //                              owned by whoever consented; that account needs Editor on the
 //                              target folders but need NOT own them. Since 2026-09-08 it is
 //                              vivek@cabswale.ai, while the folders stay owned by
-//                              vivek.rawat@cabswale.in / htvanj@gmail.com — so cleanup's
-//                              files.delete 403s on files it doesn't own (caught + logged).
+//                              vivek.rawat@cabswale.in / htvanj@gmail.com — so cleanup can
+//                              never remove a file uploaded by the PREVIOUS identity. See
+//                              cleanupOldReports().
 //   REPORT_DATE=YYYY-MM-DD     (CLI only; default: yesterday IST)
 const path = require("path");
 require("dotenv").config({
@@ -117,13 +118,15 @@ function driveClient() {
 }
 
 // Every dated <prefix>-*.pdf currently in the kind's folder (paged; excludes trashed).
+// capabilities(canDelete) is requested on every row because cleanupOldReports() needs it to tell
+// a file it can remove from one it never will — see the note there.
 async function listReports(drive, kind) {
   const files = [];
   let pageToken;
   do {
     const res = await drive.files.list({
       q: `'${kind.folderId}' in parents and trashed = false`,
-      fields: "nextPageToken, files(id, name)",
+      fields: "nextPageToken, files(id, name, capabilities(canDelete))",
       pageSize: 1000,
       pageToken,
       supportsAllDrives: true,
@@ -136,10 +139,12 @@ async function listReports(drive, kind) {
 }
 
 // The <prefix>-latest.pdf file in the kind's folder (or null if not created yet).
+// `ownedByMe` comes back because uploadReport() reclaims a -latest file owned by a previous
+// identity — see the RECLAIM note there.
 async function findLatestFile(drive, kind) {
   const res = await drive.files.list({
     q: `'${kind.folderId}' in parents and name = '${kind.latestName}' and trashed = false`,
-    fields: "files(id, name)",
+    fields: "files(id, name, ownedByMe)",
     pageSize: 1,
     supportsAllDrives: true,
     includeItemsFromAllDrives: true,
@@ -193,7 +198,45 @@ async function uploadReport(kind, reportDate, outDir) {
   const isNewest = reports.every((f) => kind.dateOf(f.name) <= reportDate);
   if (isNewest) {
     const latestMedia = { mimeType: "application/pdf", body: fs.createReadStream(pdfPath) };
-    const latest = await findLatestFile(drive, kind);
+    let latest = await findLatestFile(drive, kind);
+
+    // ⚠ RECLAIM — a -latest.pdf owned by a PREVIOUS identity is stood down and replaced by one the
+    // writer owns. Editor is enough to update such a file's content, which is why this went
+    // unnoticed, but not to delete or trash it (see cleanupOldReports()). That makes it a single
+    // point of failure: the owner is an account the automation no longer uses, and if it is ever
+    // suspended or deleted Drive may trash or reassign the file — killing all three closing-page
+    // buttons at once. Editor DOES grant canRename, so the old file is renamed aside and the create
+    // branch below mints a fresh one owned by the writer.
+    //
+    // ⚠ RENAMED, NOT DELETED — deliberately, and not only because the writer could not delete it.
+    // Reports ALREADY SENT to executives carry the OLD fileId in their buttons; leaving the file
+    // live (it keeps the folder's `anyone: reader`) means those links still resolve, to a copy
+    // frozen at this date, instead of 404ing. Today's content is pushed into it first so the report
+    // rendered minutes ago — which captured the old id — still opens the right PDF.
+    //
+    // One-shot by construction: the replacement IS owned by the writer, so every later run takes
+    // the plain update path below. It re-arms by itself if the Drive identity ever changes again.
+    // The superseded name matches neither kind.latestName nor kind.nameRe, so neither this lookup
+    // nor cleanup ever considers it again.
+    if (latest && latest.ownedByMe === false) {
+      await drive.files.update({
+        fileId: latest.id,
+        media: { mimeType: "application/pdf", body: fs.createReadStream(pdfPath) },
+        supportsAllDrives: true,
+      });
+      const supersededName = `${kind.prefix}-latest-superseded-${reportDate}.pdf`;
+      await drive.files.update({
+        fileId: latest.id,
+        requestBody: { name: supersededName },
+        supportsAllDrives: true,
+      });
+      console.log(
+        `  drive: ${kind.latestName} (${latest.id}) was owned by another account — renamed to ` +
+          `${supersededName}; minting a fresh ${kind.latestName} owned by the writer`,
+      );
+      latest = null;
+    }
+
     if (latest) {
       await drive.files.update({ fileId: latest.id, media: latestMedia, supportsAllDrives: true });
       console.log(`  drive: refreshed ${kind.latestName} (${latest.id})`);
@@ -215,16 +258,35 @@ async function uploadReport(kind, reportDate, outDir) {
 }
 
 // Keep the KEEP_COUNT newest reports (by filename date), permanently delete the rest.
-// Per-file failures are logged and skipped so one stuck delete never fails the run —
-// the next day's cleanup retries it anyway.
+//
+// ⚠ A STALE FILE THE WRITER DOES NOT OWN CAN NEVER BE REMOVED HERE — and trashing it instead is
+// not a workaround: canDelete and canTrash come back FALSE together on every such row (checked
+// 2026-09-18 across all three folders), because both need OWNERSHIP, not Editor. The Drive
+// identity moved to vivek@cabswale.ai on 2026-09-08, so the 20 reports uploaded by
+// vivek.rawat@cabswale.in before that date are permanently stuck. Retrying them every morning
+// cost ~13s and printed 20 "insufficient permissions" lines per run — noise that would hide a
+// REAL delete failure. They are skipped up front now and reported once, as a count.
+// Clearing them for good is a HUMAN action: their owner deletes them, or transfers ownership.
+//
+// ⚠ Retention itself is NOT broken. Every file uploaded since the identity change IS owned by the
+// writer and deletes normally, so the rolling KEEP_COUNT window still holds — the stuck files sit
+// below it and only inflate the folder listing.
+//
+// Per-file failures are still logged and skipped so one stuck delete never fails the run — the
+// next day's cleanup retries it anyway.
 async function cleanupOldReports(kind) {
   const drive = driveClient();
   const reports = (await listReports(drive, kind)).sort((a, b) =>
     b.name.localeCompare(a.name),
   ); // name embeds YYYY-MM-DD, so lexicographic desc === newest first
   const stale = reports.slice(KEEP_COUNT);
+  // Only an explicit `false` means "not ours". A missing capabilities block means Drive did not
+  // say, so the delete is still attempted — the old behaviour, retried and logged as before.
+  const orphaned = stale.filter((f) => f.capabilities?.canDelete === false);
+  const orphanIds = new Set(orphaned.map((f) => f.id));
   const deleted = [];
   for (const f of stale) {
+    if (orphanIds.has(f.id)) continue;
     try {
       await drive.files.delete({ fileId: f.id, supportsAllDrives: true });
       console.log(`  drive: deleted ${f.name}`);
@@ -233,7 +295,13 @@ async function cleanupOldReports(kind) {
       console.error(`  drive: delete ${f.name} failed — ${e.message || e}`);
     }
   }
-  return { kept: reports.length - deleted.length, deleted };
+  if (orphaned.length)
+    console.log(
+      `  drive: skipped ${orphaned.length} stale ${kind.prefix} file(s) the writer does not own ` +
+        `(${orphaned[orphaned.length - 1].name} .. ${orphaned[0].name}) — not deletable OR ` +
+        `trashable through the API; their owner must remove them`
+    );
+  return { kept: reports.length - deleted.length, deleted, orphaned: orphaned.map((f) => f.name) };
 }
 
 // --- per-kind wrappers (the public API) ---

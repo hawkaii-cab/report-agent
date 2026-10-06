@@ -146,10 +146,11 @@ const REGISTRY = {
 // Never scored as movement in their own right.
 //   profit_revenue          — the profit section's copy of total_revenue (double-reporting)
 //   driver_ltv              — cumulative all-time; only ever ratchets, every framing is noise
-//   total_tickets & friends — ALL-TIME CUMULATIVE COUNTERS (total_tickets ran 47,381 ->
-//                             49,077 over seven days, priorValue always null), not the daily
-//                             or queue-level figures their labels suggest. Support is still
-//                             covered through support_funnel, which carries true daily steps.
+//   total_tickets & friends — CUMULATIVE COUNTERS (were all-time: total_tickets ran 47,381 ->
+//                             49,077 over seven days, priorValue always null; since 2026-09-11
+//                             month-to-date, which still only climbs until it resets on the 1st),
+//                             not the daily or queue-level figures their labels suggest. Support
+//                             is still covered through support_funnel, which carries true daily steps.
 //   expense components      — rolled into EXPENSE_TOTAL_KEY; still stall-checked separately.
 const EXCLUDE_KEYS = new Set([
   'profit_revenue', 'driver_ltv',
@@ -241,7 +242,8 @@ function classify(row) {
   if (STOCK_KEYS.has(row.metricKey)) return { good: 'up', tier: 2, basis: 'stock' };
   if (row.reportName === 'subscription' && COHORT_LABEL.test(String(row.metricLabel || ''))) return null;
 
-  // support_tickets breakdown is ALL-TIME CUMULATIVE, per category — 'Wallet' ran
+  // support_tickets breakdown is CUMULATIVE per category (all-time until 2026-09-11, now
+  // month-to-date — still only climbs within a month) — 'Wallet' ran
   // category_total_tickets 2,533 -> 2,596 and category_open_count 203 -> 227 over seven days,
   // never once falling. The structural isCumulative() guard catches the fast-moving ones but
   // needs 5 strict rises in the window, so a category that ticks up two or three times a week

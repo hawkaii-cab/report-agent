@@ -16,8 +16,6 @@ EXCEPTION_AI=false npm run report:exception:run   # skip its AI prose (numbers s
 FORECAST=false   npm run report:run      # skip AI.FORECAST (no projection + grounding)
 npm run sheet:b2c                        # B2C Google Sheet: insert yesterday's row at the top + fill it
 B2C_SHEET_DRY=true npm run sheet:b2c     # print the plan, write nothing
-npm run load:quotations -- <csv>         # REPLACE reporting.TripQuotations from a per-trip CSV dump
-npm run load:quotations -- --table testing1.qut_trip_stats   # ADD only missing tripIds, never overwrite
 npm run finance:fy -- 2025               # FY metric CSVs -> Drive Finance/FY folder + local summary
 FINANCE_FY_DRY=true npm run finance:fy -- 2025     # write locally, upload nothing
 npm run finance:daily                    # refresh current month (+ previous month on days 1-3): 36 Drive CSVs + the Financials sheet column
@@ -26,8 +24,6 @@ FINANCE_DAILY_DRY=true npm run finance:daily        # print the plan, write noth
 npm run finance:daily -- 2026-07         # a specific month
 npm run finance:backfill -- 2025         # fill FY 2025-26's 12 sheet columns from that FY folder's CSVs
 FINANCE_BACKFILL_DRY=true npm run finance:backfill -- 2025   # print the plan, write nothing
-npm run finance:split                    # split a FY folder's year files into April/May/... subfolders
-FINANCE_SPLIT_DRY=true npm run finance:split       # print the plan, write nothing
 npm run sheet:b2c-trips                  # row-level B2C trip export -> one Google Sheet per month in Drive
 B2C_TRIPS_DRY=true npm run sheet:b2c-trips        # print the month plan + row counts, write nothing
 B2C_TRIPS_MONTHS=2026-04,2026-05 npm run sheet:b2c-trips   # limit to those months
@@ -38,11 +34,18 @@ B2B_ROUTES_DRY=true npm run sheet:b2b-routes       # print coverage + top routes
 B2B_ROUTES_MIN_CALLS=5 npm run sheet:b2b-routes    # drop the long tail (>=5 calls covers 95% of calls)
 npm run sheet:driver-routes              # per-driver top-5 B2C routes + top-5 B2B notification cities -> Sheet
 DRIVER_ROUTES_DRY=true npm run sheet:driver-routes # print coverage + a sample, write nothing
+npm run sheet:customers                  # every B2C customer + signup UTMs -> "customerData" Sheet (root Cabswale folder)
+CUSTOMER_DATA_DRY=true npm run sheet:customers     # print coverage, write nothing
+CUSTOMER_DATA_TO=2026-08-31 npm run sheet:customers # cut at a specific IST day (default: yesterday)
 npm run sheet:campaign                   # wallet-reactivation campaign sheet: driverName + membership_bought + app_active
 CAMPAIGN_DRY=true npm run sheet:campaign           # print per-tab counts, write nothing
 CAMPAIGN_TABS="450-549(26 aug)" npm run sheet:campaign   # limit to named tabs
 npm run sheet:leads                      # lead panel -> "Lead Purchases" + "Lead Vendors" Sheets in Drive
 LEADS_DRY=true npm run sheet:leads                 # print counts + the reconciliation check, write nothing
+npm run sheet:gst                        # GST summary + working papers -> Drive "Cabswale/GST data"
+                                         # FY to date (1 Apr -> yesterday IST); runs in the MONDAY weekly job
+GST_DRY=true npm run sheet:gst                     # print the summary + the deductions, write nothing
+GST_FROM=2025-04-01 GST_TO=2026-03-31 npm run sheet:gst   # rebuild an earlier FY into its own sheet
 npm run sheet:refunds                    # Suvidha refunds + completions, last 30 IST days -> CSV in out/ + a Google Sheet
 REFUND_DRY=true npm run sheet:refunds              # write the CSV only, create no Sheet
 REFUND_FROM=2026-08-02 REFUND_TO=2026-08-31 npm run sheet:refunds   # an explicit window
@@ -51,7 +54,9 @@ npm run suvidha:drive                    # Suvidha per-service Google Sheets -> 
 npm run suvidha:drive -- 2026-07         # one specific month
 npm run suvidha:drive:fy -- 2026         # every month of FY 2026-27
 SUVIDHA_DRIVE_DRY=true npm run suvidha:drive       # print the plan, write nothing
-npm run sheet:weekly                     # refresh ALL five bulk exports (what the Monday cron runs)
+npm run sheet:subscription-usage         # subscription plan-fit: per-driver + per-cycle usage -> 2 Sheets in Drive
+SUBSCRIPTION_USAGE_DRY=true npm run sheet:subscription-usage   # print the usage/renewal summary, write nothing
+npm run sheet:weekly                     # refresh ALL nine bulk exports (what the Monday cron runs)
 WEEKLY_SHEETS_DRY=true npm run sheet:weekly        # dry-run every child export
 WEEKLY_SHEETS_ONLY=leads,b2b_routes npm run sheet:weekly   # retry a subset after a failure
 ```
@@ -115,15 +120,15 @@ These are re-runnable bulk exports and are NOT part of the 04:00 IST job — unl
 
 ## Weekly sheet refresh (`service/weekly-sheets.js`)
 
-`sheet:weekly` refreshes all six bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, the Suvidha per-service month sheets, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
+`sheet:weekly` refreshes all nine bulk exports in one pass — lead purchases + vendors, B2C trips, B2C calls, B2B calls by route, subscription usage, the GST summary + working papers, the Suvidha per-service month sheets, customer data, driver routes. In production the **`weekly-sheets-trigger`** Cloud Scheduler job fires `POST /?type=sheets-weekly` **Mondays 05:30 IST**. BUSINESS_REPORT_LOGIC.md §35 documents it.
 
 **Its own scheduler job, deliberately not folded into the 04:00 daily run.** It takes ~10 minutes, shares nothing with the report (no rollup, no PDF, no WhatsApp; it reads source tables, not `reporting.*`), so neither job can delay the other.
 
 **The three per-month exports (B2C trips, B2C calls, Suvidha per-service) refresh the CURRENT and PREVIOUS IST month only** — a March trip is settled and cannot change, while all of history is ~500k trip rows + ~390k call rows and would blow the 1500s timeout. The previous month is in scope because its last days are still collecting late-settling columns (a lead sold weeks after the trip). Crossing a month boundary auto-creates the new month's spreadsheet. Rebuild an older month by hand: `B2C_TRIPS_MONTHS=2026-03 npm run sheet:b2c-trips`. The month pair comes from `istDateString()`, not UTC — between 18:30 and 24:00 UTC on the last of a month the two disagree.
 
-⚠ `WEEKLY_SHEETS_DRY` must be read **before** the child `require()`s, and is: each child export freezes its own `*_DRY` flag into a module-level const at load time, so setting them afterwards would be too late and a "dry" run would write to five live spreadsheets.
+⚠ `WEEKLY_SHEETS_DRY` must be read **before** the child `require()`s, and is: each child export freezes its own `*_DRY` flag into a module-level const at load time, so setting them afterwards would be too late and a "dry" run would write to seven live spreadsheets.
 
-⚠ Every export is isolated in its own try/catch, so the route returns **200 with a non-empty `failed` array** on a partial failure — alert on that array, not on the status code. `driver_routes` is the slow one (391k rows, ~200s of query alone, ~79 chunked Sheets writes); if it ever threatens the timeout, split it onto its own trigger rather than shrinking the other four.
+⚠ Every export is isolated in its own try/catch, so the route returns **200 with a non-empty `failed` array** on a partial failure — alert on that array, not on the status code. `driver_routes` is the slow one (391k rows, ~200s of query alone, ~79 chunked Sheets writes), with `customer_data` now second (324k rows, ~115s to query and fetch); if the job ever threatens the 1500s timeout, split `driver_routes` onto its own trigger rather than shrinking the others.
 
 ## Suvidha Drive export (`service/suvidha-drive-export.js`)
 
@@ -174,11 +179,71 @@ and names any month that holds nothing, so a zero is never silent.
 ⚠ Data goes up to **yesterday IST, never today** — today is still accumulating. Later days in the
 month are written as 0.00 so each file still spans the full calendar month.
 
+## GST working papers (`service/gst-drive-export.js`)
+
+`sheet:gst` writes `Cabswale / GST data / GST Summary FY <y>-<yy>` plus the working in
+`Calculations / FY <y>-<yy> /`. **Runs in the Monday 05:30 IST weekly job** (key `gst`, ~3s) and is
+idempotent. One rule on all six streams: `net = base / 1.18`, `GST = base − net` (18%, one
+`GST_RATE` constant). BUSINESS_REPORT_LOGIC.md §39 is the full spec.
+
+Six streams: **Subscription** (`Payments category='subscription'`), **Booking** (`Wallet` debit
+`category='booking'`), **Suvidha Wallet** (`Wallet` debit `category='suvidha'`), **Suvidha Direct**
+(`Payments category='suvidha'` — gateway), **Wallet Subscription** (`v_membership_wallet_daily` — every
+membership debit, in-app or agent-keyed) and **Lead** (`LeadPayments` — 100%
+wallet-funded, so no rail split; zero before the panel launched 2026-08-11).
+None can double-count: the two suvidha rails share no rows (0 of 36,659 checked), and the wallet
+membership and lead debits both sit in `category='others'`, which no other stream reads — and they
+share no ledger ids with each other.
+
+⚠ **The ₹5,000 lead panel advance deposits are excluded** — a refundable deposit is not
+consideration for a supply. ₹5,40,000 across Aug+Sep 2026 (~₹82,373 GST) sits outside the sheet by
+decision, not oversight; revisit with the CA if the deposit terms change.
+
+⚠ **Naming is deliberately odd.** Per-stream "Revenue" columns are **GROSS** (GST-inclusive); the
+closing "Total Revenue" is **NET**. Chain: `Total Gross Revenue / 1.18 = Total Revenue`, difference is
+`Total GST`. **This clashes with §3/§31 and the Financials sheet**, where Revenue means ex-GST — so
+`Subscription Revenue` here is 1.18x the one there. Meant to differ; do not "fix" either side.
+
+⚠ **Both suvidha Revenue columns are the SERVICE CHARGE only**; the government tax inside a suvidha
+payment (~₹17 lakh/month) is a pass-through and is excluded from `Total Gross Revenue` too. GST is
+15.25% of the revenue beside it in all six streams — the one-glance check.
+
+⚠ **The base is deliberately NOT the gross.** Refunded charges and test drivers come out first, so
+these sit ~₹24,600 below the Financials sheet's raw Collection rows over Apr–Aug. Shown per day on
+the four Daily sheets that have deductions. (There is **no Reconciliation sheet** — removed
+2026-09-16 on the owner's instruction; do not reinstate it without asking.)
+
+⚠ **April's Suvidha WALLET figure is a floor and unfixable** — `Wallet.suvidhaServiceCharge` is NULL
+before 2026-04-15 and those rows carry no `referenceId`, so ~₹32,000 of charge (~₹4,900 GST) is
+reported as `Unallocated` rather than imputed. The direct rail has no such hole.
+
+⚠ **`IFNULL(driverId IN (...), FALSE)`, never a bare `NOT IN`** — a bare one returns NULL for a NULL
+`driverId` and would silently drop every driver-less (vendor) subscription payment, which *is*
+taxable.
+
+⚠ **Wallet Subscription reads `v_membership_wallet_daily`, which since 2026-09-17 is the SINGLE
+definition of "a membership bought from wallet"** — shared with the daily report's "Membership (part
+of Other)" card (previous-day, MTD and FY) and, via a duplicated predicate, with
+`service/campaign-sheet.js`. **One number everywhere.** Two branches since 2026-09-18: **(a) the
+flow's own fixed message** — `Membership purchase`, `Membership purchase (N days)` for a pro-rata
+plan, or the bare `membership` — matched by an anchored regex that takes any day count and either
+case, and **(b)** the free-text agent notes that preceded it (`LOWER(msg) LIKE '%member%'` minus
+phone-number transfers, the reverse direction and bonuses). Never a literal list: the rule cannot
+silently miss a new spelling or day count. **BUSINESS_REPORT_LOGIC §5.2 owns the reasoning; do not
+narrow it back to an exact match.**
+
+⚠ **The window moves itself: 1 April of the current FY → yesterday IST.** A new month appears as a
+new row on the first run inside it, so **the last row is always month-to-date, never final**. Both the
+summary title and the Calculations subfolder carry the FY *deliberately* — `openOrCreate()` matches on
+name, so without it 1 April would overwrite the whole previous year with an empty April.
+
 ## Campaign sheet tracker (`service/campaign-sheet.js`)
 
 `sheet:campaign` writes conversion status back into the wallet-reactivation campaign sheet, and **does** run inside the 04:00 IST job (`function.js`, non-fatal, after the finance refresh). It owns exactly three columns per tab — `driverName`, `membership_bought`, `app_active` — locates them by header name, and leaves every other cell alone, so a re-run is a pure overwrite.
 
-**The conversion is a wallet DEBIT, not a recharge.** Drivers are contacted to spend an idle balance on a membership, so `msg = 'Membership purchase'` is the signal; tracking `'Wallet recharge'` reports a permanent zero (the 1,500-driver tab had **zero** recharges in the 14 days around its campaign).
+**The conversion is a wallet DEBIT, not a recharge.** Drivers are contacted to spend an idle balance on a membership, so a membership debit is the signal; tracking `'Wallet recharge'` reports a permanent zero (the 1,500-driver tab had **zero** recharges in the 14 days around its campaign).
+
+⚠ **Any membership debit counts, widened 2026-09-17** — the same two-branch predicate as `reports/sql/v_membership_wallet_daily.sql` (the new flow's fixed message, or a pre-2026-09-16 agent note), duplicated here because this query needs rows per driver while the view is per day. **Keep the two in sync.** It was `msg = 'Membership purchase'` alone, which reported **66 drivers as a miss who had actually converted** through a back-office agent or on a pro-rata `(N days)` plan.
 
 **Each tab is measured from its OWN campaign date**, cumulatively — a driver targeted 26 Aug who converts 29 Aug still counts. The date comes from the tab's `campaignDate` column, else it is parsed out of the tab title (`450-549(26 aug)` → 2026-08-26; the regex requires the day digits to sit immediately before the month word, so `(2nd 27 aug)` resolves to the 27th). **A tab whose date resolves to nothing is skipped**, never silently measured against today.
 

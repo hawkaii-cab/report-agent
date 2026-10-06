@@ -54,7 +54,9 @@ async function build(reportDate) {
     Number((leadWalletRows.find((r) => r.istDate === ds) || {}).lead_wallet_spend || 0);
 
   // Membership bought from the wallet — reports/sql/v_membership_wallet_daily.sql
-  // (production.driverWalletTransactions, msg = 'Membership purchase'). Read from that table
+  // (production.driverWalletTransactions: the flow's fixed message since 2026-09-16 — 'Membership
+  // purchase', 'Membership purchase (N days)', bare 'membership' — or a free-text agent note from
+  // before it, minus the three that are not a sale). Read from that table
   // rather than from Wallet for the same reason as the lead spend above: inside Wallet a
   // membership debit is category='others' with a NULL subcategory and nothing that names it,
   // and Wallet carries no message column. So this too is a NAMED SUB-PART of

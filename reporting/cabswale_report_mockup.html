@@ -1,0 +1,305 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Cabswale — Lead Distribution Report (mockup)</title>
+<style>
+:root{
+  --ink:#1b2733; --ink2:#55636f; --muted:#8a97a4;
+  --navy:#123a5e; --navy-d:#0d2a45;
+  --amber:#f2a900; --amber-d:#c98a00;
+  --pos:#1a7f52; --pos-bg:#e6f3ec;
+  --neg:#c0392b; --neg-bg:#fbeae7;
+  --steel:#2f6394; --steel-l:#5b86ac;
+  --surface:#ffffff; --panel:#f4f8fc; --panel2:#eaf1f8;
+  --border:#dbe3ec; --border-d:#c3cfdc;
+}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+@page{size:A4;margin:0;}
+html,body{margin:0;padding:0;}
+body{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);
+     font-size:11px;line-height:1.45;}
+.page{position:relative;width:210mm;height:297mm;padding:13mm 14mm 15mm 14mm;
+      background:var(--surface);margin:0 auto;overflow:hidden;}
+.page:not(:last-child){page-break-after:always;}
+h1,h2,h3,h4{margin:0;font-weight:700;}
+.tnum{font-variant-numeric:tabular-nums;}
+
+/* running header */
+.rh{display:flex;justify-content:space-between;align-items:center;
+    border-bottom:1px solid var(--border);padding-bottom:6px;margin-bottom:12px;}
+.rh .brand{font-weight:800;letter-spacing:.5px;color:var(--navy);font-size:12px;}
+.rh .brand b{color:var(--amber-d);}
+.rh .meta{color:var(--muted);font-size:9.5px;text-align:right;}
+
+/* footer */
+.ft{position:absolute;left:14mm;right:14mm;bottom:8mm;display:flex;justify-content:space-between;
+    color:var(--muted);font-size:8.5px;border-top:1px solid var(--border);padding-top:5px;}
+.ft .conf{letter-spacing:.4px;text-transform:uppercase;}
+
+/* cover masthead */
+.mast{background:linear-gradient(135deg,var(--navy-d),var(--navy));color:#fff;border-radius:10px;
+      padding:20px 22px;position:relative;overflow:hidden;}
+.mast:after{content:"";position:absolute;right:-40px;top:-40px;width:180px;height:180px;
+      background:radial-gradient(circle,rgba(242,169,0,.28),transparent 65%);}
+.mast .kicker{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--amber);font-weight:700;}
+.mast h1{font-size:26px;margin:6px 0 4px;line-height:1.1;}
+.mast .sub{color:#cdddec;font-size:11px;}
+.mast .stripe{height:3px;width:70px;background:var(--amber);border-radius:2px;margin:12px 0 0;}
+
+.lead-line{background:var(--panel);border-left:3px solid var(--amber);padding:9px 12px;border-radius:0 6px 6px 0;
+     margin:14px 0 4px;color:var(--ink2);font-size:11px;}
+.lead-line b{color:var(--ink);}
+
+.sec-h{display:flex;align-items:baseline;gap:8px;margin:18px 0 9px;}
+.sec-h .n{background:var(--navy);color:#fff;font-size:10px;font-weight:700;width:18px;height:18px;border-radius:5px;
+     display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;}
+.sec-h h2{font-size:14px;color:var(--navy);}
+.sec-h .hint{color:var(--muted);font-size:9.5px;margin-left:auto;font-style:italic;}
+
+/* KPI grid */
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;}
+.kpi{border:1px solid var(--border);border-radius:8px;padding:11px 12px;background:var(--surface);}
+.kpi .lab{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.6px;font-weight:600;}
+.kpi .val{font-size:23px;font-weight:800;color:var(--ink);margin:3px 0 1px;letter-spacing:-.5px;}
+.kpi .val.money{color:var(--amber-d);}
+.kpi .sub{color:var(--ink2);font-size:9.5px;}
+.kpi .up{color:var(--pos);font-weight:700;}
+.kpi .dn{color:var(--neg);font-weight:700;}
+
+/* funnel */
+.funnel{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--surface);}
+.frow{display:grid;grid-template-columns:150px 1fr 92px;align-items:center;gap:10px;margin:5px 0;}
+.frow .fl{font-size:10px;color:var(--ink2);}
+.ftrack{background:var(--panel2);border-radius:5px;height:18px;position:relative;overflow:hidden;}
+.fbar{height:100%;border-radius:5px;background:var(--steel);}
+.fbar.money{background:var(--amber);}
+.frow .fv{text-align:right;font-size:10px;color:var(--ink);}
+.frow .fv b{font-size:12px;}
+.frow .fv span{color:var(--muted);}
+
+/* two-col */
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+.card{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--surface);}
+.card h3{font-size:11px;color:var(--navy);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px;}
+.dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:10px;}
+.dl dt{color:var(--muted);}
+.dl dd{margin:0;text-align:right;color:var(--ink);font-weight:600;}
+
+/* lead card */
+.leadcard{border:1px solid var(--border-d);border-radius:9px;overflow:hidden;}
+.leadcard .top{background:var(--navy);color:#fff;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;}
+.leadcard .route{font-size:15px;font-weight:800;}
+.leadcard .route .arw{color:var(--amber);margin:0 6px;}
+.leadcard .tag{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);border-radius:20px;
+     padding:2px 10px;font-size:9.5px;font-weight:600;}
+.leadcard .body{display:grid;grid-template-columns:repeat(4,1fr);gap:0;}
+.leadcard .cell{padding:9px 12px;border-right:1px solid var(--border);border-top:1px solid var(--border);}
+.leadcard .cell:nth-child(4n){border-right:none;}
+.leadcard .cell .l{color:var(--muted);font-size:8.5px;text-transform:uppercase;letter-spacing:.5px;}
+.leadcard .cell .v{font-size:13px;font-weight:700;margin-top:2px;}
+
+/* tables */
+table.rank{width:100%;border-collapse:collapse;font-size:10px;}
+table.rank th{background:var(--panel2);color:var(--navy);text-align:left;padding:7px 8px;font-size:9px;
+     text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid var(--border-d);}
+table.rank td{padding:7px 8px;border-bottom:1px solid var(--border);}
+table.rank tr.me{background:#fff8e8;}
+table.rank tr.me td{border-bottom:1px solid var(--amber);}
+table.rank td.r{text-align:right;font-variant-numeric:tabular-nums;}
+table.rank td.c{text-align:center;}
+.badge{display:inline-block;border-radius:4px;padding:1px 6px;font-size:8.5px;font-weight:700;}
+.t1{background:#e6f0f9;color:#1a4e7e;} .t2{background:#eef1f4;color:#5a6a78;} .t3{background:#f3eef6;color:#6b4f86;}
+.pill{display:inline-block;border-radius:20px;padding:1px 8px;font-size:8.5px;font-weight:600;}
+.pill.exch{background:var(--pos-bg);color:var(--pos);}
+.pill.call{background:#eaf1f8;color:var(--steel);}
+.pill.open{background:#f0f2f5;color:var(--ink2);}
+.pill.none{background:#f5f6f8;color:var(--muted);}
+.pill.expl{background:#f3eef6;color:#6b4f86;}
+.me-flag{color:var(--amber-d);font-weight:800;}
+
+/* score header */
+.scoreband{display:flex;gap:12px;align-items:stretch;margin-bottom:12px;}
+.scorebox{background:linear-gradient(135deg,var(--navy-d),var(--navy));color:#fff;border-radius:9px;padding:12px 16px;
+     text-align:center;min-width:120px;display:flex;flex-direction:column;justify-content:center;}
+.scorebox .big{font-size:34px;font-weight:800;line-height:1;}
+.scorebox .big small{font-size:14px;opacity:.7;font-weight:600;}
+.scorebox .cap{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--amber);margin-top:3px;}
+.scorefacts{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.sf{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--surface);}
+.sf .l{color:var(--muted);font-size:8.5px;text-transform:uppercase;letter-spacing:.5px;}
+.sf .v{font-size:15px;font-weight:800;margin-top:2px;color:var(--ink);}
+.sf .v small{font-size:10px;color:var(--ink2);font-weight:600;}
+
+/* waterfall wrap */
+.wf{border:1px solid var(--border);border-radius:8px;padding:8px 12px 4px;background:var(--surface);}
+
+/* factor table */
+table.fac{width:100%;border-collapse:collapse;font-size:10px;margin-top:2px;}
+table.fac th{background:var(--panel2);color:var(--navy);text-align:left;padding:6px 9px;font-size:9px;
+     text-transform:uppercase;letter-spacing:.5px;}
+table.fac td{padding:6px 9px;border-bottom:1px solid var(--border);vertical-align:top;}
+table.fac td.eff{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.eff.p{color:var(--pos);} .eff.n{color:var(--neg);} .eff.b{color:var(--steel);}
+table.fac .grp{font-weight:700;color:var(--ink);}
+table.fac .sig{color:var(--ink2);}
+table.fac tr.base td{background:#f2f7fb;}
+table.fac tr.tot td{background:var(--navy);color:#fff;font-weight:800;border:none;}
+table.fac tr.tot td.eff{color:var(--amber);}
+
+/* comparison */
+table.cmp{width:100%;border-collapse:collapse;font-size:10px;}
+table.cmp th{background:var(--panel2);color:var(--navy);padding:6px 9px;font-size:9px;text-transform:uppercase;letter-spacing:.5px;}
+table.cmp th.a{color:var(--steel);} table.cmp th.b{color:var(--amber-d);}
+table.cmp td{padding:6px 9px;border-bottom:1px solid var(--border);text-align:center;font-variant-numeric:tabular-nums;}
+table.cmp td.f{text-align:left;color:var(--ink2);}
+table.cmp td.gap{font-weight:800;}
+table.cmp tr.win td{background:#fff8e8;}
+table.cmp tr.tot td{background:var(--navy);color:#fff;font-weight:800;}
+
+/* callout */
+.callout{display:flex;gap:10px;background:var(--neg-bg);border:1px solid #f0c9c2;border-radius:8px;padding:10px 12px;font-size:10px;}
+.callout .ic{color:var(--neg);font-weight:800;font-size:14px;line-height:1;}
+.callout b{color:var(--neg);}
+
+/* glossary */
+.gloss{display:grid;grid-template-columns:1fr 1fr;gap:5px 18px;font-size:9.5px;}
+.gloss div b{color:var(--navy);}
+.note{color:var(--muted);font-size:9px;font-style:italic;margin-top:6px;}
+.legend{display:flex;gap:14px;font-size:9px;color:var(--ink2);margin:6px 0 0;}
+.legend span{display:inline-flex;align-items:center;gap:4px;}
+.sw{width:10px;height:10px;border-radius:2px;display:inline-block;}
+</style></head><body>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">Lead Distribution Report</span></div><div class="meta">Daily · Fri 13 Sep 2026<br>Generated 06:00 IST · Zone: All-India</div></div>
+<div class="mast">
+  <div class="kicker">Daily Business Summary</div>
+  <h1>Lead Distribution &amp; Driver Scoring</h1>
+  <div class="sub">Friday, 13 September 2026 &nbsp;·&nbsp; covering 00:00–23:59 IST &nbsp;·&nbsp; v2 event-driven ranker</div>
+  <div class="stripe"></div>
+</div>
+
+<div class="lead-line"><b>Yesterday:</b> 1,536 leads created and dispatched to 8,240 drivers, producing
+<b>207 number exchanges</b> (13.5% conversion, ▲6% vs 7-day avg). Instant waves carried 62% of dispatch;
+grouped waves recovered a further 38% on still-active leads. Median driver got their first push in 4.2 seconds.</div>
+
+<div class="sec-h"><span class="n">1</span><h2>Headline metrics</h2><span class="hint">the day at a glance</span></div>
+<div class="kpis"><div class="kpi"><div class="lab">Leads created</div><div class="val ">1,536</div><div class="sub">genuine daily requests <span class='up'>▲ 4%</span></div></div><div class="kpi"><div class="lab">Number exchanges</div><div class="val money">207</div><div class="sub">monetized bookings <span class='up'>▲ 6%</span></div></div><div class="kpi"><div class="lab">Conversion</div><div class="val ">13.5%</div><div class="sub">created → exchanged</div></div><div class="kpi"><div class="lab">Drivers pushed</div><div class="val ">8,240</div><div class="sub">unique · 41.7k total pushes</div></div><div class="kpi"><div class="lab">Avg interested pool</div><div class="val ">284</div><div class="sub">drivers per lead</div></div><div class="kpi"><div class="lab">Instant / grouped</div><div class="val ">62% / 38%</div><div class="sub">dispatch wave split</div></div></div>
+
+<div class="sec-h"><span class="n">2</span><h2>Distribution funnel</h2><span class="hint">created → monetized</span></div>
+<div class="funnel"><div class="frow"><div class="fl">Leads created</div><div class="ftrack"><div class="fbar " style="width:100.0%"></div></div><div class="fv"><b class="tnum">1,536</b> <span class="tnum">100.0%</span></div></div><div class="frow"><div class="fl">Pushed to ≥1 driver</div><div class="ftrack"><div class="fbar " style="width:100.0%"></div></div><div class="fv"><b class="tnum">1,536</b> <span class="tnum">100.0%</span></div></div><div class="frow"><div class="fl">Opened by ≥1 driver</div><div class="ftrack"><div class="fbar " style="width:84.5%"></div></div><div class="fv"><b class="tnum">1,298</b> <span class="tnum">84.5%</span></div></div><div class="frow"><div class="fl">≥1 call attempt</div><div class="ftrack"><div class="fbar " style="width:61.1%"></div></div><div class="fv"><b class="tnum">938</b> <span class="tnum">61.1%</span></div></div><div class="frow"><div class="fl">Number exchanged</div><div class="ftrack"><div class="fbar money" style="width:13.5%"></div></div><div class="fv"><b class="tnum">207</b> <span class="tnum">13.5%</span></div></div>
+<div class="note">Number exchange is the only monetized event. Call metrics computed from the callMeta* family, not the (unreliable) callsCount.</div>
+</div>
+
+<div class="sec-h"><span class="n">3</span><h2>Dispatch &amp; supply health</h2></div>
+<div class="cols">
+  <div class="card"><h3>Dispatch engine</h3>
+<div class="dl">
+<dt>Instant waves fired</dt><dd>1,536</dd>
+<dt>Median instant latency</dt><dd>4.2 s</dd>
+<dt>Grouped cycles (15-min)</dt><dd>3,072</dd>
+<dt>Avg wave size k</dt><dd>5 (3–8)</dd>
+<dt>Notification delivery</dt><dd>90.1%</dd>
+<dt>Push→open rate</dt><dd>18.7%</dd>
+</div></div>
+  <div class="card"><h3>Driver supply</h3>
+<div class="dl">
+<dt>Active feed drivers</dt><dd>3,559</dd>
+<dt>Sent a quotation</dt><dd>934 (26%)</dd>
+<dt>Tapped "call"</dt><dd>345 (10%)</dd>
+<dt>Zero-quotation leads</dt><dd>241 (15.7%)</dd>
+<dt>Cold-start slots used</dt><dd>612</dd>
+<dt>Avg driver wallet</dt><dd>₹11,400</dd>
+</div></div>
+</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 1 of 4</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">Lead Distribution Report</span></div><div class="meta">Daily · Fri 13 Sep 2026<br>Generated 06:00 IST · Zone: All-India</div></div>
+<div class="sec-h"><span class="n">4</span><h2>Lead spotlight — how one lead was distributed</h2><span class="hint">Lead trip123</span></div>
+
+<div class="leadcard">
+  <div class="top"><div class="route">Delhi <span class="arw">→</span> Jaipur</div>
+     <div><span class="tag">B2C</span> &nbsp;<span class="tag">Sedan / SUV</span> &nbsp;<span class="tag">Pref: pet-friendly · Hindi</span></div></div>
+  <div class="body"><div class="cell"><div class="l">Fare (est.)</div><div class="v">₹5,000</div></div><div class="cell"><div class="l">Distance</div><div class="v">280 km</div></div><div class="cell"><div class="l">Vehicle</div><div class="v">Sedan</div></div><div class="cell"><div class="l">Trip type</div><div class="v">One-way</div></div><div class="cell"><div class="l">Interested pool</div><div class="v">320</div></div><div class="cell"><div class="l">Notifications</div><div class="v">40 sent · 36 del.</div></div><div class="cell"><div class="l">Quotations</div><div class="v">5 · 1 accepted</div></div><div class="cell"><div class="l">Number exchanges</div><div class="v">2</div></div><div class="cell"><div class="l">Quote range</div><div class="v">₹4,600–5,500</div></div><div class="cell"><div class="l">Customer trips</div><div class="v">4 (3 done)</div></div><div class="cell"><div class="l">Cancel rate</div><div class="v">25%</div></div><div class="cell"><div class="l">Repeat customer</div><div class="v">Yes</div></div></div>
+</div>
+<div class="note">Created 08:00 IST · pickup Delhi zone · 2 notification batches sent · lead closed after 2 confirmations.</div>
+
+<div class="sec-h"><span class="n">5</span><h2>Ranked driver pool</h2><span class="hint">top 8 of 320 · scored by the ranker</span></div>
+<table class="rank">
+<thead><tr><th style="width:26px">#</th><th>Driver</th><th style="width:44px">Tier</th>
+  <th class="r" style="width:44px">Base</th><th class="r" style="width:52px">Modifiers</th>
+  <th class="r" style="width:44px">Score</th><th class="c" style="width:66px">Wave</th><th>Outcome</th></tr></thead>
+<tbody><tr class=""><td class="c">1</td><td>DR-4471</td><td class="c"><span class="badge t1">T1</span></td><td class="r tnum">45</td><td class="r tnum">+33</td><td class="r tnum"><b>78</b></td><td class="c">Instant</td><td><span class="pill exch">Number exchanged</span></td></tr><tr class=""><td class="c">2</td><td>DR-8820</td><td class="c"><span class="badge t1">T1</span></td><td class="r tnum">44</td><td class="r tnum">+28</td><td class="r tnum"><b>72</b></td><td class="c">Instant</td><td><span class="pill call">Called</span></td></tr><tr class="me"><td class="c">3</td><td><span class="me-flag">★ DR-12345</span></td><td class="c"><span class="badge t1">T1</span></td><td class="r tnum">42</td><td class="r tnum">+28</td><td class="r tnum"><b>70</b></td><td class="c">Instant</td><td><span class="pill call">Called</span></td></tr><tr class=""><td class="c">4</td><td>DR-3390</td><td class="c"><span class="badge t1">T1</span></td><td class="r tnum">40</td><td class="r tnum">+25</td><td class="r tnum"><b>65</b></td><td class="c">Instant</td><td><span class="pill open">Opened</span></td></tr><tr class=""><td class="c">5</td><td>DR-6612</td><td class="c"><span class="badge t2">T2</span></td><td class="r tnum">43</td><td class="r tnum">+18</td><td class="r tnum"><b>61</b></td><td class="c">Instant</td><td><span class="pill open">Opened</span></td></tr><tr class=""><td class="c">6</td><td>DR-9014</td><td class="c"><span class="badge t2">T2</span></td><td class="r tnum">39</td><td class="r tnum">+16</td><td class="r tnum"><b>55</b></td><td class="c">Grouped</td><td><span class="pill none">—</span></td></tr><tr class=""><td class="c">7</td><td>DR-2258</td><td class="c"><span class="badge t1">T1</span></td><td class="r tnum">34</td><td class="r tnum">+18</td><td class="r tnum"><b>52</b></td><td class="c">Grouped</td><td><span class="pill expl">Opened · explore</span></td></tr><tr class=""><td class="c">8</td><td>DR-7743</td><td class="c"><span class="badge t3">T3</span></td><td class="r tnum">36</td><td class="r tnum">+12</td><td class="r tnum"><b>48</b></td><td class="c">Grouped</td><td><span class="pill none">—</span></td></tr></tbody>
+</table>
+<div class="legend">
+  <span><span class="sw" style="background:#2f6394"></span>Base = historical conversion</span>
+  <span><span class="sw" style="background:#1a7f52"></span>Modifiers = boosts − penalties</span>
+  <span><span class="badge t1">T1</span> full match</span>
+  <span><span class="badge t2">T2</span> pickup only</span>
+  <span><span class="badge t3">T3</span> drop only</span>
+</div>
+
+<div class="lead-line" style="margin-top:16px"><b>Driver 12345 ranked #3.</b> Same top tier and base as the winner,
+but two behavioural penalties cost it the instant top slot. The next page decomposes exactly why.</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 2 of 4</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">Lead Distribution Report</span></div><div class="meta">Daily · Fri 13 Sep 2026<br>Generated 06:00 IST · Zone: All-India</div></div>
+<div class="sec-h"><span class="n">6</span><h2>Score explainability — why Driver 12345 scored 70</h2>
+  <span class="hint">Lead trip123 · Delhi→Jaipur</span></div>
+
+<div class="scoreband">
+  <div class="scorebox"><div class="big">70<small>/100</small></div><div class="cap">Match score</div></div>
+  <div class="scorefacts">
+     <div class="sf"><div class="l">Rank in pool</div><div class="v">#3 <small>of 320</small></div></div>
+     <div class="sf"><div class="l">Match tier</div><div class="v">T1 <small>full route</small></div></div>
+     <div class="sf"><div class="l">Dispatched via</div><div class="v">Instant <small>wave · k=5</small></div></div>
+     <div class="sf"><div class="l">Base funnel</div><div class="v">42 <small>conversion</small></div></div>
+     <div class="sf"><div class="l">Boosts</div><div class="v" style="color:#1a7f52">+37</div></div>
+     <div class="sf"><div class="l">Penalties</div><div class="v" style="color:#c0392b">−9</div></div>
+  </div>
+</div>
+
+<div class="wf"><svg viewBox="0 0 700 320" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,Segoe UI,Roboto,Arial,sans-serif"><line x1="210.0" y1="6" x2="210.0" y2="310" stroke="#eef2f6" stroke-width="1"/><text x="210.0" y="316" font-size="8" fill="#8a97a4" text-anchor="middle">0</text><line x1="317.5" y1="6" x2="317.5" y2="310" stroke="#eef2f6" stroke-width="1"/><text x="317.5" y="316" font-size="8" fill="#8a97a4" text-anchor="middle">25</text><line x1="425.0" y1="6" x2="425.0" y2="310" stroke="#eef2f6" stroke-width="1"/><text x="425.0" y="316" font-size="8" fill="#8a97a4" text-anchor="middle">50</text><line x1="532.5" y1="6" x2="532.5" y2="310" stroke="#eef2f6" stroke-width="1"/><text x="532.5" y="316" font-size="8" fill="#8a97a4" text-anchor="middle">75</text><line x1="640.0" y1="6" x2="640.0" y2="310" stroke="#eef2f6" stroke-width="1"/><text x="640.0" y="316" font-size="8" fill="#8a97a4" text-anchor="middle">100</text><text x="200" y="22" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Base funnel score</text><text x="200" y="33" font-size="8" fill="#8a97a4" text-anchor="end">route conversion history</text><rect x="210.0" y="17" width="180.6" height="16" rx="3" fill="#2f6394"/><text x="648.0" y="27" font-size="10.5" font-weight="800" fill="#2f6394">42</text><line x1="390.6" y1="33" x2="390.6" y2="51" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="56" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Full route match — T1</text><text x="200" y="67" font-size="8" fill="#8a97a4" text-anchor="end">Delhi→Jaipur exact</text><rect x="390.6" y="51" width="64.5" height="16" rx="3" fill="#1a7f52"/><text x="648.0" y="61" font-size="10.5" font-weight="800" fill="#1a7f52">+15</text><line x1="455.1" y1="67" x2="455.1" y2="85" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="90" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Location boost</text><text x="200" y="101" font-size="8" fill="#8a97a4" text-anchor="end">12 km from pickup</text><rect x="455.1" y="85" width="34.4" height="16" rx="3" fill="#1a7f52"/><text x="648.0" y="95" font-size="10.5" font-weight="800" fill="#1a7f52">+8</text><line x1="489.5" y1="101" x2="489.5" y2="119" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="124" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Fairness</text><text x="200" y="135" font-size="8" fill="#8a97a4" text-anchor="end">0 instant pushes today</text><rect x="489.5" y="119" width="30.1" height="16" rx="3" fill="#1a7f52"/><text x="648.0" y="129" font-size="10.5" font-weight="800" fill="#1a7f52">+7</text><line x1="519.6" y1="135" x2="519.6" y2="153" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="158" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Interest / recency</text><text x="200" y="169" font-size="8" fill="#8a97a4" text-anchor="end">2 Raahi searches today</text><rect x="519.6" y="153" width="17.2" height="16" rx="3" fill="#1a7f52"/><text x="648.0" y="163" font-size="10.5" font-weight="800" fill="#1a7f52">+4</text><line x1="536.8" y1="169" x2="536.8" y2="187" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="192" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Status / capacity</text><text x="200" y="203" font-size="8" fill="#8a97a4" text-anchor="end">premium · verified · wallet ok</text><rect x="536.8" y="187" width="12.9" height="16" rx="3" fill="#1a7f52"/><text x="648.0" y="197" font-size="10.5" font-weight="800" fill="#1a7f52">+3</text><line x1="549.7" y1="203" x2="549.7" y2="221" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="226" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Opened-not-called</text><text x="200" y="237" font-size="8" fill="#8a97a4" text-anchor="end">opened 3, called 1 (yest.)</text><rect x="528.2" y="221" width="21.5" height="16" rx="3" fill="#c0392b"/><text x="648.0" y="231" font-size="10.5" font-weight="800" fill="#c0392b">-5</text><line x1="528.2" y1="237" x2="528.2" y2="255" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><text x="200" y="260" font-size="10" font-weight="600" fill="#1b2733" text-anchor="end">Skipped feedback</text><text x="200" y="271" font-size="8" fill="#8a97a4" text-anchor="end">2 skips after call</text><rect x="511.0" y="255" width="17.2" height="16" rx="3" fill="#c0392b"/><text x="648.0" y="265" font-size="10.5" font-weight="800" fill="#c0392b">-4</text><line x1="511.0" y1="271" x2="511.0" y2="289" stroke="#c3cfdc" stroke-width="1" stroke-dasharray="2,2"/><rect x="210.0" y="289" width="301.0" height="16" rx="3" fill="#0d2a45"/><text x="200" y="298" font-size="11" font-weight="800" fill="#0d2a45" text-anchor="end">Final match score</text><text x="648.0" y="299" font-size="12" font-weight="800" fill="#c98a00">= 70</text></svg></div>
+<div class="legend" style="margin:6px 0 2px">
+  <span><span class="sw" style="background:#2f6394"></span>Base</span>
+  <span><span class="sw" style="background:#1a7f52"></span>Boost (+)</span>
+  <span><span class="sw" style="background:#c0392b"></span>Penalty (−)</span>
+  <span><span class="sw" style="background:#0d2a45"></span>Final</span>
+</div>
+
+<div class="sec-h" style="margin-top:12px"><span class="n">7</span><h2>Factor breakdown</h2><span class="hint">every parameter that moved the score</span></div>
+<table class="fac">
+<thead><tr><th style="width:130px">Factor</th><th>Driver 12345's signal (from event stream)</th><th style="width:60px;text-align:center">Type</th><th style="width:52px;text-align:right">Effect</th></tr></thead>
+<tbody><tr class="base"><td class="grp">Historical conversion</td><td class="sig">Call answer 85% · 120 lifetime exchanges · 42% route conversion</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Base</td><td class="eff b">42</td></tr><tr class=""><td class="grp">Route match</td><td class="sig">Full match (T1) — pickup &amp; drop exact</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Tier</td><td class="eff p">+15</td></tr><tr class=""><td class="grp">Location</td><td class="sig">12 km from pickup · in Delhi zone</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Boost</td><td class="eff p">+8</td></tr><tr class=""><td class="grp">Fairness</td><td class="sig">0 instant pushes today — fewest in the pool</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Boost</td><td class="eff p">+7</td></tr><tr class=""><td class="grp">Interest / recency</td><td class="sig">2 Raahi searches + route-chip click today · active 3h ago</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Boost</td><td class="eff p">+4</td></tr><tr class=""><td class="grp">Status / capacity</td><td class="sig">Premium · verified · wallet ₹15,000 · advance deposit ✓</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Boost</td><td class="eff p">+3</td></tr><tr class=""><td class="grp">Opened-not-called</td><td class="sig">Opened 3 leads yesterday, called only 1</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Penalty</td><td class="eff n">−5</td></tr><tr class=""><td class="grp">Skipped feedback</td><td class="sig">Skipped after-call feedback twice</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">Penalty</td><td class="eff n">−4</td></tr><tr class=""><td class="grp">Reachability</td><td class="sig">B2C notifications ON · permission granted</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">—</td><td class="eff b">OK</td></tr><tr class=""><td class="grp">Exploration</td><td class="sig">Established driver — no cold-start slot</td><td style="text-align:center;color:#8a97a4;font-size:8.5px;text-transform:uppercase;letter-spacing:.4px">—</td><td class="eff b">—</td></tr><tr class="tot"><td>Final match score</td><td>Rank #3 of 320 · instant wave (k=5)</td><td></td><td class="eff">70</td></tr></tbody>
+</table>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 3 of 4</span></div>
+</div>
+
+<div class="page">
+<div class="rh"><div class="brand">cabswale<b>.</b> <span style="font-weight:600;color:#55636f;font-size:10px;">Lead Distribution Report</span></div><div class="meta">Daily · Fri 13 Sep 2026<br>Generated 06:00 IST · Zone: All-India</div></div>
+<div class="sec-h"><span class="n">8</span><h2>Head-to-head — why #1 beat #3</h2><span class="hint">DR-4471 vs Driver 12345</span></div>
+<table class="cmp">
+<thead><tr><th style="text-align:left">Factor</th><th class="a">DR-4471 (#1)</th><th class="b">Driver 12345 (#3)</th><th>Δ</th></tr></thead>
+<tbody><tr class=""><td class="f">Base funnel (conversion history)</td><td>45</td><td>42</td><td class="gap" style="color:#c0392b">−3</td></tr><tr class=""><td class="f">Route match (tier)</td><td>+15</td><td>+15</td><td class="gap" style="color:#8a97a4">0</td></tr><tr class=""><td class="f">Location boost</td><td>+9</td><td>+8</td><td class="gap" style="color:#c0392b">−1</td></tr><tr class="win"><td class="f">Fairness</td><td>+5</td><td>+7</td><td class="gap" style="color:#1a7f52">+2</td></tr><tr class="win"><td class="f">Interest / recency</td><td>+3</td><td>+4</td><td class="gap" style="color:#1a7f52">+1</td></tr><tr class=""><td class="f">Status / capacity</td><td>+3</td><td>+3</td><td class="gap" style="color:#8a97a4">0</td></tr><tr class=""><td class="f">Opened-not-called</td><td>0</td><td>−5</td><td class="gap" style="color:#c0392b">−5</td></tr><tr class=""><td class="f">Skipped feedback</td><td>−2</td><td>−4</td><td class="gap" style="color:#c0392b">−2</td></tr><tr class="tot"><td class="f">Final score</td><td>78</td><td>70</td><td>−8</td></tr></tbody>
+</table>
+<div class="lead-line" style="margin-top:10px"><b>Read-out:</b> the two drivers are tied on match tier and status.
+Driver 12345 actually scores <b>higher on fairness</b> (fewer pushes today). It lost the top slot almost entirely
+to <b>behavioural penalties</b> — the opened-not-called (−5) and skipped-feedback (−4) flags — plus a slightly lower
+conversion base. Coaching those two behaviours would close most of the gap.</div>
+
+<div class="sec-h"><span class="n">9</span><h2>Data quality &amp; notes</h2></div>
+<div class="callout"><div class="ic">!</div><div>All call-based factors are computed from the <b>callMeta*</b> family, never
+<b>callsCount</b> — which reads zero on ~77% of trips and would understate every driver's calling behaviour.
+Fields excluded as unreliable: leadPrice, leadAssigned*, processType, callMetaPopupCount.</div></div>
+
+<div class="card" style="margin-top:12px"><h3>Glossary — scoring factors</h3><div class="gloss"><div><b>Base funnel.</b> Driver's own sent→opened→called→exchanged rate on this route, blended with their overall rate.</div><div><b>Tier T1/T2/T3.</b> Match quality: T1 full route, T2 pickup-only, T3 drop-only (fallbacks).</div><div><b>Fairness.</b> Drivers with the fewest instant pushes today are lifted, to spread leads.</div><div><b>Exploration.</b> A reserved slot lets cold-start / new drivers be tried despite thin history.</div><div><b>Opened-not-called.</b> Penalty for opening leads without attempting a call — wasted pushes.</div><div><b>Wave / k.</b> Instant wave = top-k within seconds; grouped wave = every 15 min. k = ceil(3 / p_route), 3–8.</div></div></div>
+
+<div class="note" style="margin-top:14px">MOCKUP — all figures are dummy data for layout review only. Anchored on driver 12345 / lead trip123 from the sample schema.
+Score components must be logged by the ranker <b>at dispatch time</b> (a score_explanation record on the event stream);
+this report renders that record, it does not recompute it.</div>
+<div class="ft"><span class="conf">Confidential · Internal</span><span>Cabswale Analytics</span><span>Page 4 of 4</span></div>
+</div>
+
+</body></html>

@@ -89,8 +89,14 @@ const colLetter = (i) => {
 // Reuse the spreadsheet if it is already in the folder so its URL stays stable across re-runs,
 // otherwise create it. Renames the first tab to `tabName` on first touch.
 // Returns { id, sheetId, created }.
-async function openOrCreate(drive, sheets, folderId, title, tabName) {
-  const found = await drive.files.list({
+//
+// `opts.fileId` PINS the target and skips the name lookup entirely. The default search matches
+// on name AND parent, so an export whose file can legitimately end up OUTSIDE `folderId` --
+// someone drags it into a subfolder -- would otherwise miss it and create an empty duplicate
+// beside it instead of updating it. service/customer-data-sheet.js resolves an id and passes it
+// here. `folderId` is still where the file gets created if it does not exist yet.
+async function openOrCreate(drive, sheets, folderId, title, tabName, { fileId = null } = {}) {
+  const found = fileId ? null : await drive.files.list({
     // Escape single quotes: an unescaped one in a title would break out of the query literal.
     q: `'${folderId}' in parents and name = '${title.replace(/'/g, "\\'")}' and trashed = false`,
     fields: "files(id, name)",
@@ -98,7 +104,7 @@ async function openOrCreate(drive, sheets, folderId, title, tabName) {
     supportsAllDrives: true,
     includeItemsFromAllDrives: true,
   });
-  let id = (found.data.files || [])[0]?.id;
+  let id = fileId || (found ? (found.data.files || [])[0]?.id : undefined);
   const created = !id;
   if (!id) {
     const res = await drive.files.create({

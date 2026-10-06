@@ -8,6 +8,7 @@ WITH trips_dedup AS (
     DATE(MIN(CAST(createdAt AS TIMESTAMP)), 'Asia/Kolkata') AS istDate,
     tripId,
 
+    ARRAY_AGG(customerId IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS customerId,
     ARRAY_AGG(tripType IGNORE NULLS ORDER BY CAST(createdAt AS TIMESTAMP) LIMIT 1)[SAFE_OFFSET(0)] AS tripType,
 
     MAX(COALESCE(Connected_Call_Count, 0)) AS connected_call_count,
@@ -26,6 +27,7 @@ trips_daily AS (
     istDate,
 
     COUNT(DISTINCT tripId) AS created_trips,
+    COUNT(DISTINCT customerId) AS customers_creating_trips,
 
     COUNT(DISTINCT IF(
       connected_call_count > 0,
@@ -91,6 +93,7 @@ SELECT
   t.istDate,
 
   t.created_trips,
+  t.customers_creating_trips,
   COALESCE(c.confirmed_trips, 0) AS confirmed_trips,
 
   t.connected_trips,
